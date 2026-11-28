@@ -240,3 +240,38 @@ async def test_resend_anti_enumeration_for_unknown_or_already_active_email(
     )
     assert unknown.status_code == 202
     assert len(notifier.sent) == 0
+
+
+async def test_verify_email_is_isolated_between_accounts(
+    client: AsyncClient,
+    db: Database,
+    notifier: InMemoryNotifier,
+) -> None:
+    """O código de uma conta nunca confirma outra, e confirmar A não mexe em B"""
+    code_a = await _register_and_extract_code(client, notifier, email="conta-a@example.com")
+    code_b = await _register_and_extract_code(client, notifier, email="conta-b@example.com")
+
+    ok = await client.post(
+        "/auth/verify-email", json={"email": "conta-a@example.com", "code": code_a}
+    )
+    assert ok.status_code == 200
+
+    # A conta B continua pendente: nenhum estado de A vazou para ela
+    async with db.session_factory() as session:
+        b = await session.scalar(select(User).where(User.email == "conta-b@example.com"))
+        assert b is not None
+        assert b.status == UserStatus.PENDING_VERIFICATION
+        assert b.email_verified_at is None
+
+    # Repetir o código de A no e-mail de B só é aceito se for, por acaso, o próprio código de B
+    if code_a != code_b:
+        cross = await client.post(
+            "/auth/verify-email", json={"email": "conta-b@example.com", "code": code_a}
+        )
+        assert cross.status_code == 400
+        assert cross.json()["detail"]["attempts_remaining"] == 4
+
+    ok_b = await client.post(
+        "/auth/verify-email", json={"email": "conta-b@example.com", "code": code_b}
+    )
+    assert ok_b.status_code == 200
