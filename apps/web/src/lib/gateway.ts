@@ -18,7 +18,7 @@ type GatewayInit = {
 };
 
 /** Repassa o IP real do usuário: a auditoria precisa dele (ADR-001 / #11). */
-async function forwardedHeaders(): Promise<Record<string, string>> {
+export async function forwardedHeaders(): Promise<Record<string, string>> {
   const h = await headers();
   const out: Record<string, string> = {};
   const xff = h.get("x-forwarded-for");

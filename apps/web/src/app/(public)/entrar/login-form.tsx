@@ -15,7 +15,16 @@ import { loginSchema } from "@/lib/validation/auth";
 
 import { loginAction } from "./actions";
 
+/**
+ * /entrar também fica preservada num `<Activity>` (cacheComponents): sem o `key`, um erro
+ * ou o e-mail de uma tentativa anterior (conta A) apareceriam em /entrar?email=B.
+ */
 export function LoginForm() {
+  const params = useSearchParams();
+  return <LoginFormFor key={params.get("email")?.trim().toLowerCase() ?? ""} />;
+}
+
+function LoginFormFor() {
   const params = useSearchParams();
   const [state, formAction, pending] = useActionState(loginAction, initialFormState);
   const { errors, onSubmit } = useClientValidation(loginSchema, state.fieldErrors);

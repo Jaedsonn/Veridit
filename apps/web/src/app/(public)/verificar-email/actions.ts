@@ -17,7 +17,8 @@ export async function verifyEmailAction(_prev: FormState, form: FormData): Promi
     body: parsed.data,
   });
 
-  if (res.ok) return { status: "success", values: publicValues(values) };
+  // `verifiedEmail` amarra o sucesso à conta confirmada: a tela só o mostra para esse e-mail.
+  if (res.ok) return { status: "success", values: publicValues(values), meta: { verifiedEmail: parsed.data.email } };
 
   const { error } = res;
   const remaining = error.extra.attempts_remaining;

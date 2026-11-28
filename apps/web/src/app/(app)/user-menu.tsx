@@ -1,7 +1,5 @@
 import { getCurrentUser } from "@/lib/user";
 
-import { logoutAction } from "./actions";
-
 function initials(name: string) {
   const parts = name.trim().split(/\s+/);
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase();
@@ -25,7 +23,8 @@ export async function UserMenu() {
         </span>
         <span className="sr-only md:hidden">{user.name}</span>
       </div>
-      <form action={logoutAction}>
+      {/* Form nativo (sem Server Action): o logout recarrega o documento e zera o estado React. */}
+      <form method="post" action="/sair">
         <button
           type="submit"
           className="min-h-11 w-full rounded-button px-4 text-sm font-bold text-white ring-1 ring-white/40 hover:bg-white/10"

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { OtpInput } from "@/components/ui/otp-input";
 import { initialFormState } from "@/lib/form-state";
 import { verifyEmailSchema } from "@/lib/validation/auth";
+import { verifyEmailView } from "@/lib/verify-email-view";
 
 import { resendCodeAction, verifyEmailAction } from "./actions";
 
@@ -28,10 +29,17 @@ function useCountdown(initial: number) {
   return [left, setLeft] as const;
 }
 
+/**
+ * Com `cacheComponents` o Next preserva esta rota num `<Activity>` escondido e a reaproveita
+ * quando a URL volta com outro ?email=. O `key` remonta o formulário para cada conta,
+ * zerando o `useActionState`, o código digitado e a contagem do reenvio.
+ */
 export function VerifyEmailForm() {
-  const params = useSearchParams();
-  const emailFromUrl = params.get("email") ?? "";
+  const emailFromUrl = useSearchParams().get("email") ?? "";
+  return <VerifyEmailFormFor key={emailFromUrl.trim().toLowerCase()} emailFromUrl={emailFromUrl} />;
+}
 
+function VerifyEmailFormFor({ emailFromUrl }: { emailFromUrl: string }) {
   const [state, verify, verifying] = useActionState(verifyEmailAction, initialFormState);
   const [resendState, resend, resending] = useActionState(resendCodeAction, initialFormState);
   const { errors, onSubmit } = useClientValidation(verifyEmailSchema, state.fieldErrors);
@@ -46,9 +54,11 @@ export function VerifyEmailForm() {
     else if (typeof wait === "number") setCooldown(wait);
   }
 
-  const email = state.values?.email ?? emailFromUrl;
+  // Defesa extra além do `key`: o sucesso só aparece para o e-mail que foi de fato confirmado.
+  const view = verifyEmailView(state, emailFromUrl);
+  const email = view.email;
 
-  if (state.status === "success") {
+  if (view.kind === "success") {
     return (
       <div className="flex flex-col gap-5">
         <CardTitle as="h1">E-mail confirmado!</CardTitle>
