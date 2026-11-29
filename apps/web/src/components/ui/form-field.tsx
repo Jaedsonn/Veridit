@@ -3,50 +3,92 @@ import { cloneElement, isValidElement, type ReactElement, type ReactNode } from 
 type ControlProps = {
   id?: string;
   invalid?: boolean;
+  required?: boolean;
   "aria-describedby"?: string;
 };
 
-/**
- * Label + controle + dica + erro. Liga o erro ao campo com `aria-describedby`
- * para leitores de tela (#12).
- */
-export function FormField({
-  id,
-  label,
-  error,
-  hint,
-  children,
-}: {
+type Props = {
   id: string;
-  label: ReactNode;
+  /** Rótulo. Omita quando o próprio controle já traz o texto (ex.: `Checkbox`). */
+  label?: ReactNode;
   error?: string;
   hint?: ReactNode;
+  /** Mostra o indicador de obrigatório e repassa `required` ao controle. */
+  required?: boolean;
+  /**
+   * Grupo de controles (radios, checkboxes): usa `<fieldset>` + `<legend>` no lugar de
+   * `<label>`, e o controle filho só recebe `invalid`.
+   */
+  group?: boolean;
   children: ReactElement<ControlProps>;
-}) {
+};
+
+/**
+ * Label + controle + dica + erro. Liga a dica e o erro ao campo com `aria-describedby`
+ * para leitores de tela (#12); o erro usa `role="alert"` para ser anunciado ao aparecer.
+ */
+export function FormField({ id, label, error, hint, required, group, children }: Props) {
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
 
   const control = isValidElement(children)
-    ? cloneElement(children, { id, invalid: Boolean(error), "aria-describedby": describedBy })
+    ? cloneElement(
+        children,
+        group
+          ? { invalid: Boolean(error) }
+          : { id, invalid: Boolean(error), required: required || children.props.required, "aria-describedby": describedBy },
+      )
     : children;
 
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="label-mono">
-        {label}
-      </label>
-      {control}
+  const labelContent = label && (
+    <>
+      {label}
+      {required && (
+        <>
+          <span aria-hidden="true" className="ml-0.5 text-error">
+            *
+          </span>
+          <span className="sr-only"> (obrigatório)</span>
+        </>
+      )}
+    </>
+  );
+
+  const messages = (
+    <>
       {hint && (
-        <div id={hintId} className="text-sm text-muted-foreground">
+        <div id={hintId} className="text-body-sm">
           {hint}
         </div>
       )}
       {error && (
-        <p id={errorId} className="text-sm font-medium text-danger">
+        <p id={errorId} role="alert" className="text-sm font-medium text-error">
           {error}
         </p>
       )}
+    </>
+  );
+
+  if (group) {
+    return (
+      <fieldset aria-describedby={describedBy} aria-required={required || undefined} className="flex flex-col gap-1.5">
+        {labelContent && <legend className="label-mono mb-1.5">{labelContent}</legend>}
+        {control}
+        {messages}
+      </fieldset>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      {labelContent && (
+        <label htmlFor={id} className="label-mono">
+          {labelContent}
+        </label>
+      )}
+      {control}
+      {messages}
     </div>
   );
 }
