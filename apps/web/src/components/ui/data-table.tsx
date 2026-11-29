@@ -29,7 +29,7 @@ export function DataTable<Row>({
 }) {
   return (
     <>
-      <div className="hidden overflow-x-auto rounded-3 border border-border-1 sm:block">
+      <div className="hidden overflow-x-auto rounded-3 border border-border-1 bg-surface-container-1 sm:block">
         <table className="w-full text-left text-sm">
           <caption className="sr-only">{caption}</caption>
           <thead className="bg-surface-container-2">
