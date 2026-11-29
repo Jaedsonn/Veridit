@@ -37,7 +37,7 @@ export function RadioGroup({
             "flex min-h-11 cursor-pointer items-start gap-3 rounded-2 border-2 bg-surface-container-1 p-3",
             "has-[:checked]:border-brand has-[:checked]:bg-brand-soft has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus",
             "has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60",
-            invalid ? "border-error" : "border-border-1 hover:border-border-2",
+            invalid ? "border-error" : "border-border-2 hover:border-border-3",
           )}
         >
           <input
