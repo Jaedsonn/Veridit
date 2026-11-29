@@ -36,8 +36,8 @@ export function ForgotPasswordForm() {
     <form action={formAction} onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
       {state.message && <Alert tone="error">{state.message}</Alert>}
 
-      <FormField id="email" label="E-mail:" error={errors.email}>
-        <Input name="email" type="email" autoComplete="email" defaultValue={state.values?.email} required />
+      <FormField id="email" label="E-mail:" error={errors.email} required>
+        <Input name="email" type="email" autoComplete="email" defaultValue={state.values?.email} />
       </FormField>
 
       <Button type="submit" pending={pending} fullWidth>

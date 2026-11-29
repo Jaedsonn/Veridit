@@ -67,10 +67,10 @@ export function VerifyEmailForm() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <CardTitle as="h1">Verifique seu e-mail</CardTitle>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body-sm">
           {email ? (
             <>
-              Enviamos um código de 6 dígitos para <strong className="text-foreground">{email}</strong>. Ele
+              Enviamos um código de 6 dígitos para <strong className="text-on-surface-1">{email}</strong>. Ele
               vale por 15 minutos.
             </>
           ) : (
@@ -85,8 +85,8 @@ export function VerifyEmailForm() {
         {emailFromUrl ? (
           <input type="hidden" name="email" value={email} />
         ) : (
-          <FormField id="email" label="E-mail:" error={errors.email}>
-            <Input name="email" type="email" autoComplete="email" defaultValue={email} required />
+          <FormField id="email" label="E-mail:" error={errors.email} required>
+            <Input name="email" type="email" autoComplete="email" defaultValue={email} />
           </FormField>
         )}
 
@@ -97,13 +97,13 @@ export function VerifyEmailForm() {
             describedBy={errors.code ? "code-error" : undefined}
           />
           {errors.code && (
-            <p id="code-error" className="text-sm font-medium text-danger">
+            <p id="code-error" role="alert" className="text-sm font-medium text-error">
               {errors.code}
             </p>
           )}
         </div>
 
-        <Button type="submit" pending={verifying} fullWidth>
+        <Button type="submit" pending={verifying} pendingLabel="Verificando" fullWidth>
           Confirmar código
         </Button>
       </form>
@@ -111,11 +111,11 @@ export function VerifyEmailForm() {
       <form action={resend} className="flex flex-col items-center gap-2 text-sm">
         <input type="hidden" name="email" value={email} />
         {resendState.message && (
-          <p role="status" className={resendState.status === "error" ? "text-danger" : "text-success"}>
+          <p role="status" className={resendState.status === "error" ? "text-error" : "text-success"}>
             {resendState.message}
           </p>
         )}
-        <Button type="submit" variant="ghost" pending={resending} disabled={cooldown > 0 || !email}>
+        <Button type="submit" variant="ghost" pending={resending} pendingLabel="Reenviando" disabled={cooldown > 0 || !email}>
           {cooldown > 0 ? `Reenviar código em ${cooldown} s` : "Reenviar código"}
         </Button>
       </form>
