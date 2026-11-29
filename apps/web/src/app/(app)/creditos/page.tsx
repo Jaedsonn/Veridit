@@ -11,6 +11,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { getBalance, getPackages } from "@/lib/credits";
 import { creditsLabel, formatBRL } from "@/lib/money";
 
+import { PurchaseStepper } from "./purchase-stepper";
+
 export const metadata: Metadata = { title: "Créditos · Veriditi" };
 
 async function Balance() {
@@ -83,8 +85,9 @@ export default function CreditosPage() {
       </Suspense>
       <section aria-labelledby="pacotes-title" className="flex flex-col gap-4">
         <h2 id="pacotes-title" className="text-section-title">
-          1. Escolha o pacote
+          Escolha o pacote
         </h2>
+        <PurchaseStepper current={1} />
         <Suspense fallback={<Spinner label="Carregando pacotes" />}>
           <Packages />
         </Suspense>
