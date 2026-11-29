@@ -19,11 +19,11 @@ export function ProfileForm({ name }: { name: string }) {
   return (
     <form action={formAction} onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       {state.message && <Alert tone={state.status === "success" ? "success" : "error"}>{state.message}</Alert>}
-      <FormField id="name" label="Nome completo:" error={errors.name}>
-        <Input name="name" autoComplete="name" defaultValue={state.values?.name ?? name} maxLength={120} required />
+      <FormField id="name" label="Nome completo:" error={errors.name} required>
+        <Input name="name" autoComplete="name" defaultValue={state.values?.name ?? name} maxLength={120} />
       </FormField>
       <div>
-        <Button type="submit" pending={pending}>
+        <Button type="submit" pending={pending} pendingLabel="Salvando">
           Salvar nome
         </Button>
       </div>

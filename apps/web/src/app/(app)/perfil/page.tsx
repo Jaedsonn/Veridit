@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { Card, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
 import { Spinner } from "@/components/ui/spinner";
 import { getCurrentUser } from "@/lib/user";
 import { oabKindLabel } from "@/lib/validation/oab";
@@ -44,19 +45,21 @@ async function ProfileDetails() {
               <dd className="font-medium">
                 {user.oab.number}/{user.oab.uf} · {oabKindLabel(user.oab.kind)}
               </dd>
-              <dd className="text-sm text-muted-foreground">
+              <dd className="text-body-sm">
                 Informada no cadastro; ainda não conferimos a inscrição no Cadastro Nacional dos Advogados.
               </dd>
             </div>
           )}
         </dl>
-        <ProfileForm name={user.name} />
+        <div className="border-t border-border-1 pt-5">
+          <ProfileForm name={user.name} />
+        </div>
       </Card>
 
       <Card className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
           <CardTitle>Alterar senha</CardTitle>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-body-sm">
             Ao alterar a senha, as outras sessões abertas são encerradas.
           </p>
         </div>
@@ -69,7 +72,7 @@ async function ProfileDetails() {
 export default function PerfilPage() {
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-extrabold text-brand-strong sm:text-3xl">Perfil</h1>
+      <PageHeader title="Perfil" description="Seus dados e a segurança da conta." />
       <Suspense fallback={<Spinner label="Carregando perfil" />}>
         <ProfileDetails />
       </Suspense>

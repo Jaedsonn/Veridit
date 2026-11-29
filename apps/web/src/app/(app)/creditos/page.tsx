@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/components/ui/cn";
+import { PageHeader } from "@/components/ui/page-header";
 import { Spinner } from "@/components/ui/spinner";
 import { getBalance, getPackages } from "@/lib/credits";
 import { creditsLabel, formatBRL } from "@/lib/money";
@@ -19,7 +21,7 @@ async function Balance() {
         <h2 id="saldo-title" className="label-mono">
           Seu saldo:
         </h2>
-        <p className="text-3xl font-extrabold text-brand-strong">
+        <p className="text-metric">
           {balance === null ? "indisponível" : creditsLabel(balance)}
         </p>
       </div>
@@ -41,20 +43,18 @@ async function Packages() {
             className={cn("flex h-full flex-col gap-4", p.highlight && "ring-2 ring-brand")}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 id={`pacote-${p.code}`} className="text-xl font-extrabold text-brand-strong">
+              <h3 id={`pacote-${p.code}`} className="text-section-title">
                 {p.name}
               </h3>
-              {p.highlight && (
-                <span className="rounded-full bg-brand px-3 py-1 text-xs font-bold text-white">mais escolhido</span>
-              )}
+              {p.highlight && <Badge variant="brand">mais escolhido</Badge>}
             </div>
             <dl className="flex flex-col gap-1">
               <dt className="sr-only">Créditos</dt>
               <dd className="text-lg font-bold">{creditsLabel(p.credits)}</dd>
               <dt className="sr-only">Preço</dt>
-              <dd className="text-3xl font-extrabold text-brand-strong">{formatBRL(p.price_cents)}</dd>
+              <dd className="text-metric">{formatBRL(p.price_cents)}</dd>
               <dt className="sr-only">Valor por crédito</dt>
-              <dd className="text-sm text-muted-foreground">{formatBRL(p.unit_price_cents)} por crédito</dd>
+              <dd className="text-body-sm">{formatBRL(p.unit_price_cents)} por crédito</dd>
             </dl>
             <p className="flex-1 text-sm">{p.benefits}</p>
             <Link
@@ -74,18 +74,15 @@ async function Packages() {
 export default function CreditosPage() {
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-extrabold text-brand-strong sm:text-3xl">Créditos</h1>
-        <p className="text-muted-foreground">
-          Cada registro de ocorrência usa créditos. Escolha um pacote, informe os dados de faturamento e pague
-          com PIX.
-        </p>
-      </header>
+      <PageHeader
+        title="Créditos"
+        description="Cada registro de ocorrência usa créditos. Escolha um pacote, informe os dados de faturamento e pague com PIX."
+      />
       <Suspense fallback={<Spinner label="Carregando saldo" />}>
         <Balance />
       </Suspense>
       <section aria-labelledby="pacotes-title" className="flex flex-col gap-4">
-        <h2 id="pacotes-title" className="text-xl font-extrabold text-brand-strong">
+        <h2 id="pacotes-title" className="text-section-title">
           1. Escolha o pacote
         </h2>
         <Suspense fallback={<Spinner label="Carregando pacotes" />}>
