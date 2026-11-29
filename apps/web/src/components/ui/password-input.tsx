@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 
-import { inputClasses, type InputProps } from "./input";
+import { cn } from "./cn";
+import { fieldClasses, type InputProps } from "./input";
 
 export function PasswordInput({ invalid, className, ...rest }: Omit<InputProps, "type">) {
   const [visible, setVisible] = useState(false);
@@ -11,7 +12,7 @@ export function PasswordInput({ invalid, className, ...rest }: Omit<InputProps, 
       <input
         type={visible ? "text" : "password"}
         aria-invalid={invalid || undefined}
-        className={inputClasses(invalid, `pr-20 ${className ?? ""}`)}
+        className={cn("block min-h-11 w-full pr-20 pl-3 text-base", fieldClasses(invalid), className)}
         {...rest}
       />
       <button
@@ -19,7 +20,7 @@ export function PasswordInput({ invalid, className, ...rest }: Omit<InputProps, 
         onClick={() => setVisible((v) => !v)}
         aria-pressed={visible}
         aria-controls={rest.id}
-        className="absolute inset-y-1 right-1 rounded-input px-3 text-sm font-bold text-brand hover:bg-brand/10"
+        className="absolute inset-y-1.5 right-1.5 rounded-1 px-3 text-sm font-bold text-brand hover:bg-brand-soft"
       >
         {visible ? "Ocultar" : "Mostrar"}
         <span className="sr-only"> senha</span>
