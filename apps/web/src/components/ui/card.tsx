@@ -11,6 +11,19 @@ export function Card({ className, ...rest }: HTMLAttributes<HTMLElement>) {
   );
 }
 
-export function CardTitle({ children, as: Tag = "h2" }: { children: ReactNode; as?: "h1" | "h2" | "h3" }) {
-  return <Tag className="text-section-title">{children}</Tag>;
+export function CardTitle({
+  children,
+  as: Tag = "h2",
+  id,
+}: {
+  children: ReactNode;
+  as?: "h1" | "h2" | "h3";
+  /** Para o `aria-labelledby` do `Card`. */
+  id?: string;
+}) {
+  return (
+    <Tag id={id} className="text-section-title">
+      {children}
+    </Tag>
+  );
 }
