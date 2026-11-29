@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-
 import { Card, CardTitle } from "@/components/ui/card";
+import { TextLink } from "@/components/ui/text-link";
 
 import { RegisterForm } from "./register-form";
 
@@ -12,11 +11,9 @@ export default function CadastroPage() {
     <Card>
       <div className="mb-6 flex flex-col gap-1">
         <CardTitle as="h1">Criar conta</CardTitle>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body-sm">
           Já tem conta?{" "}
-          <Link href="/entrar" className="font-bold text-brand underline">
-            Entrar
-          </Link>
+          <TextLink href="/entrar">Entrar</TextLink>
         </p>
       </div>
       <RegisterForm />
