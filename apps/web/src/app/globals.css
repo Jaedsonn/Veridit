@@ -27,16 +27,14 @@
   --color-on-surface-2: #4b5563; /* secundário */
   --color-on-surface-3: #6b7280; /* terciário: só texto grande, placeholder e decoração */
 
-  /* Bordas */
+  /* Bordas: 1 = divisores e contornos decorativos (cards, tabelas); 2 e 3 = contorno de
+     controles (campos, rádios, etapas), com contraste >= 3:1 sobre as superfícies (WCAG 1.4.11) */
   --color-border-1: #d1d5db;
-  --color-border-2: #9ca3af;
+  --color-border-2: #868d98; /* 3,35:1 sobre branco */
+  --color-border-3: #4b5563; /* hover dos controles */
 
   /* Interação */
   --color-focus: #2563eb; /* contraste >= 3:1 sobre branco e sobre as superfícies claras */
-  --color-accent: #3b82f6;
-  --color-tab-active: #a3b1c6;
-  --color-media: #a6a6a6; /* preview de gravação, seleção de guia */
-  --color-media-strong: #6e6e6e;
 
   /* Feedback: texto/ícone, fundo e borda */
   --color-error: #b91c1c;
@@ -82,27 +80,6 @@
   --shadow-1: 0 1px 2px rgb(11 31 58 / 0.08);
   --shadow-2: 0 2px 8px rgb(11 31 58 / 0.1);
   --shadow-3: 0 8px 24px rgb(11 31 58 / 0.14);
-}
-
-/*
- * Aliases dos tokens antigos, apontando para os novos. Existem só até as páginas
- * migrarem (Ondas 2 a 4); depois de migradas, apagar. `inline` faz o utilitário
- * resolver direto para o token novo.
- * Atenção: `surface` era o cinza dos cards; hoje o card é `surface-container-1`.
- */
-@theme inline {
-  --color-brand-foreground: var(--color-on-brand);
-  --color-background: var(--color-surface-container-1);
-  --color-background-muted: var(--color-canvas);
-  --color-foreground: var(--color-on-surface-1);
-  --color-muted-foreground: var(--color-on-surface-2);
-  --color-surface: var(--color-surface-container-3);
-  --color-surface-strong: var(--color-border-1);
-  --color-danger: var(--color-error);
-  --radius-input: var(--radius-2);
-  --radius-button: var(--radius-2);
-  --radius-card: var(--radius-4);
-  --radius-modal: var(--radius-4);
 }
 
 @layer base {
