@@ -3,6 +3,7 @@
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 
 import { cn } from "./cn";
+import { fieldClasses } from "./input";
 
 /**
  * Código de N dígitos, um campo por dígito (#13). Reutilizado no MFA (#20).
@@ -96,9 +97,8 @@ export function OtpInput({
             aria-label={`Dígito ${i + 1} de ${length}`}
             aria-invalid={invalid || undefined}
             className={cn(
-              "h-14 w-full min-w-0 max-w-14 rounded-input border-2 bg-white text-center font-mono text-2xl font-bold text-brand-strong",
-              "focus:border-focus focus:outline-none",
-              invalid ? "border-danger" : "border-transparent",
+              "h-14 w-full min-w-0 max-w-14 text-center font-mono text-2xl font-bold",
+              fieldClasses(invalid),
             )}
           />
         ))}
