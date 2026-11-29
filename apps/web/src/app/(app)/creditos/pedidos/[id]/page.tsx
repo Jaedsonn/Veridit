@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { PageHeader } from "@/components/ui/page-header";
 import { Spinner } from "@/components/ui/spinner";
 import { getBalance, getOrder } from "@/lib/credits";
 
@@ -20,12 +20,7 @@ async function Order({ params }: { params: Promise<{ id: string }> }) {
 export default function PedidoPage({ params }: PageProps<"/creditos/pedidos/[id]">) {
   return (
     <div className="flex flex-col gap-6">
-      <nav aria-label="Etapas da compra">
-        <Link href="/creditos" className="text-sm font-bold text-brand underline">
-          ← Voltar para créditos
-        </Link>
-      </nav>
-      <h1 className="text-2xl font-extrabold text-brand-strong sm:text-3xl">3. Pagamento</h1>
+      <PageHeader title="Pagamento" back={{ href: "/creditos", label: "Voltar para créditos" }} />
       <Suspense fallback={<Spinner label="Carregando pedido" />}>
         <Order params={params} />
       </Suspense>

@@ -61,7 +61,7 @@ export function ResetPasswordForm() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-1">
         <CardTitle as="h1">Criar nova senha</CardTitle>
-        <p className="text-sm text-muted-foreground">Escolha uma senha que você não usa em outros sites.</p>
+        <p className="text-body-sm">Escolha uma senha que você não usa em outros sites.</p>
       </div>
 
       <form action={formAction} onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
@@ -73,6 +73,7 @@ export function ResetPasswordForm() {
           id="newPassword"
           label="Nova senha:"
           error={errors.newPassword}
+          required
           hint={<PasswordStrength value={newPassword} />}
         >
           <PasswordInput
@@ -80,15 +81,14 @@ export function ResetPasswordForm() {
             autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            required
           />
         </FormField>
 
-        <FormField id="confirmPassword" label="Confirmar nova senha:" error={errors.confirmPassword}>
-          <PasswordInput name="confirmPassword" autoComplete="new-password" required />
+        <FormField id="confirmPassword" label="Confirmar nova senha:" error={errors.confirmPassword} required>
+          <PasswordInput name="confirmPassword" autoComplete="new-password" />
         </FormField>
 
-        <Button type="submit" pending={pending} fullWidth>
+        <Button type="submit" pending={pending} pendingLabel="Redefinindo" fullWidth>
           Redefinir senha
         </Button>
       </form>

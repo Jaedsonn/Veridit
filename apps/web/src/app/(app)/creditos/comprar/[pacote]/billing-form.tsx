@@ -40,14 +40,14 @@ export function BillingForm({ packageCode, idempotencyKey, defaults }: Props) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
-          <FormField id="name" label="Nome completo:" error={errors.name}>
-            <Input name="name" autoComplete="name" defaultValue={v.name ?? defaults.name} maxLength={120} required />
+          <FormField id="name" label="Nome completo:" error={errors.name} required>
+            <Input name="name" autoComplete="name" defaultValue={v.name ?? defaults.name} maxLength={120} />
           </FormField>
         </div>
-        <FormField id="email" label="E-mail:" error={errors.email}>
-          <Input name="email" type="email" autoComplete="email" defaultValue={v.email ?? defaults.email} required />
+        <FormField id="email" label="E-mail:" error={errors.email} required>
+          <Input name="email" type="email" autoComplete="email" defaultValue={v.email ?? defaults.email} />
         </FormField>
-        <FormField id="phone" label="Telefone:" error={errors.phone}>
+        <FormField id="phone" label="Telefone:" error={errors.phone} required>
           <Input
             name="phone"
             type="tel"
@@ -57,10 +57,9 @@ export function BillingForm({ packageCode, idempotencyKey, defaults }: Props) {
             maxLength={15}
             value={phone}
             onChange={(e) => setPhone(formatPhoneInput(e.target.value))}
-            required
           />
         </FormField>
-        <FormField id="cpf" label="CPF:" error={errors.cpf}>
+        <FormField id="cpf" label="CPF:" error={errors.cpf} required>
           <Input
             name="cpf"
             inputMode="numeric"
@@ -69,10 +68,9 @@ export function BillingForm({ packageCode, idempotencyKey, defaults }: Props) {
             maxLength={14}
             value={cpf}
             onChange={(e) => setCpf(formatCpfInput(e.target.value))}
-            required
           />
         </FormField>
-        <FormField id="cep" label="CEP:" error={errors.cep}>
+        <FormField id="cep" label="CEP:" error={errors.cep} required>
           <Input
             name="cep"
             inputMode="numeric"
@@ -81,28 +79,27 @@ export function BillingForm({ packageCode, idempotencyKey, defaults }: Props) {
             maxLength={9}
             value={cep}
             onChange={(e) => setCep(formatCepInput(e.target.value))}
-            required
           />
         </FormField>
         <div className="sm:col-span-2">
-          <FormField id="street" label="Endereço:" error={errors.street}>
-            <Input name="street" autoComplete="address-line1" defaultValue={v.street} maxLength={120} required />
+          <FormField id="street" label="Endereço:" error={errors.street} required>
+            <Input name="street" autoComplete="address-line1" defaultValue={v.street} maxLength={120} />
           </FormField>
         </div>
-        <FormField id="number" label="Número:" error={errors.number}>
-          <Input name="number" autoComplete="off" defaultValue={v.number} maxLength={10} required />
+        <FormField id="number" label="Número:" error={errors.number} required>
+          <Input name="number" autoComplete="off" defaultValue={v.number} maxLength={10} />
         </FormField>
         <FormField id="complement" label="Complemento (opcional):" error={errors.complement}>
           <Input name="complement" autoComplete="address-line2" defaultValue={v.complement} maxLength={60} />
         </FormField>
-        <FormField id="district" label="Bairro:" error={errors.district}>
-          <Input name="district" autoComplete="address-level3" defaultValue={v.district} maxLength={60} required />
+        <FormField id="district" label="Bairro:" error={errors.district} required>
+          <Input name="district" autoComplete="address-level3" defaultValue={v.district} maxLength={60} />
         </FormField>
-        <FormField id="city" label="Cidade:" error={errors.city}>
-          <Input name="city" autoComplete="address-level2" defaultValue={v.city} maxLength={60} required />
+        <FormField id="city" label="Cidade:" error={errors.city} required>
+          <Input name="city" autoComplete="address-level2" defaultValue={v.city} maxLength={60} />
         </FormField>
-        <FormField id="state" label="Estado:" error={errors.state}>
-          <Select name="state" autoComplete="address-level1" value={uf} onChange={(e) => setUf(e.target.value)} required>
+        <FormField id="state" label="Estado:" error={errors.state} required>
+          <Select name="state" autoComplete="address-level1" value={uf} onChange={(e) => setUf(e.target.value)}>
             <option value="" disabled>
               UF
             </option>
@@ -115,7 +112,7 @@ export function BillingForm({ packageCode, idempotencyKey, defaults }: Props) {
         </FormField>
       </div>
 
-      <Button type="submit" pending={pending} fullWidth>
+      <Button type="submit" pending={pending} pendingLabel="Criando pedido" fullWidth>
         Continuar para o pagamento
       </Button>
     </form>
