@@ -1,6 +1,6 @@
 # ADR-020 – Banco Central compartilhado com posse por serviço e privilégio mínimo
 
-- Status: Aceita
+- Status: Substituída por ADR-027
 - Data: 2026-11-12
 - Afeta: ADR-005 (arquitetura baseada em serviços), ADR-010 (camada de dados), ADR-015 (Log Storage)
 

@@ -1,6 +1,6 @@
 # ADR-010 – Divisão dos bancos de dados
 
-- Status: Aceita
+- Status: Substituida por ADR-026
 - Data: Trabalho II (o documento não registra data)
 - Origem: "Estruturação do Veridit", seção 5 (Táticas e decisões); camada de dados na seção 4.1
 
