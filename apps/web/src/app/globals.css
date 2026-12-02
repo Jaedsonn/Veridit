@@ -142,3 +142,21 @@
     }
   }
 }
+
+/* Fundo das telas de entrada: grade de pontos discreta que esmaece para baixo */
+@layer components {
+  .bg-auth-texture {
+    background-image: radial-gradient(
+      circle at 1px 1px,
+      color-mix(in srgb, var(--color-brand) 16%, transparent) 1px,
+      transparent 0
+    );
+    background-size: 24px 24px;
+    mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 35%, transparent 100%);
+  }
+}
+
+/* Com o menu gaveta (<dialog> modal) aberto, a página de trás não rola */
+html:has(dialog[open]) {
+  overflow: hidden;
+}

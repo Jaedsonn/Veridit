@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { Card, CardTitle } from "@/components/ui/card";
+import { AuthCard } from "@/components/layout/auth-card";
+import { CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { TextLink } from "@/components/ui/text-link";
 
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: "Entrar · Veriditi" };
 
 export default function EntrarPage() {
   return (
-    <Card>
+    <AuthCard>
       <div className="mb-6 flex flex-col gap-1">
         <CardTitle as="h1">Entrar</CardTitle>
         <p className="text-body-sm">
@@ -22,6 +23,6 @@ export default function EntrarPage() {
       <Suspense fallback={<Spinner />}>
         <LoginForm />
       </Suspense>
-    </Card>
+    </AuthCard>
   );
 }

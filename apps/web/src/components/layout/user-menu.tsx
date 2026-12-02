@@ -1,3 +1,4 @@
+import { LogOutIcon } from "@/components/ui/icons";
 import { getCurrentUser } from "@/lib/user";
 
 function initials(name: string) {
@@ -5,33 +6,38 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase();
 }
 
-/** Nome do usuário + Sair. Lê a sessão, então fica atrás de Suspense no layout. */
+/** Cartão do usuário no rodapé da sidebar e do menu gaveta. Lê a sessão: fica atrás de Suspense. */
 export async function UserMenu() {
   const user = await getCurrentUser();
   return (
-    <div className="flex items-center gap-3 md:flex-col md:items-stretch">
+    <div className="flex flex-col gap-2 rounded-3 border border-border-1 bg-surface-container-2 p-3">
       <div className="flex min-w-0 items-center gap-3">
         <span
           aria-hidden="true"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand-strong text-sm font-extrabold text-on-brand"
+          className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-extrabold text-on-brand"
         >
           {initials(user.name)}
         </span>
-        <span className="hidden min-w-0 md:block">
-          <span className="block truncate text-sm font-bold text-on-brand">{user.name}</span>
-          <span className="block truncate text-xs text-on-brand-muted">{user.email}</span>
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-bold text-on-surface-1">{user.name}</span>
+          <span className="block truncate text-xs text-on-surface-2">{user.email}</span>
         </span>
-        <span className="sr-only md:hidden">{user.name}</span>
       </div>
       {/* Form nativo (sem Server Action): o logout recarrega o documento e zera o estado React. */}
       <form method="post" action="/sair">
         <button
           type="submit"
-          className="min-h-11 w-full rounded-2 px-4 text-sm font-bold text-on-brand ring-1 ring-on-brand-muted/50 hover:bg-brand-strong"
+          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2 px-3 text-sm font-bold text-on-surface-2 transition-colors hover:bg-surface-container-3 hover:text-on-surface-1"
         >
+          <LogOutIcon className="size-4" />
           Sair
         </button>
       </form>
     </div>
   );
+}
+
+/** Placeholder do cartão enquanto a sessão carrega. */
+export function UserMenuFallback() {
+  return <div aria-hidden="true" className="h-31 rounded-3 border border-border-1 bg-surface-container-2" />;
 }
