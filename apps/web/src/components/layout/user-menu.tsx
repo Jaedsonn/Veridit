@@ -6,7 +6,7 @@ function initials(name: string) {
 }
 
 /** Nome do usuário + Sair. Lê a sessão, então fica atrás de Suspense no layout. */
-export async function UserMenu({ logoutAction }: { logoutAction: () => Promise<void> }) {
+export async function UserMenu() {
   const user = await getCurrentUser();
   return (
     <div className="flex items-center gap-3 md:flex-col md:items-stretch">

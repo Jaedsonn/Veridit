@@ -2,7 +2,6 @@ import { AppShell } from "@/components/layout/app-shell";
 import type { NavItem } from "@/components/layout/app-nav";
 import { UserMenu } from "@/components/layout/user-menu";
 
-import { logoutAction } from "./actions";
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/painel", label: "Painel" },
@@ -14,7 +13,7 @@ const NAV_ITEMS: NavItem[] = [
 /** Área autenticada: sidebar azul-marinho (no celular vira barra no topo). */
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
-    <AppShell items={NAV_ITEMS} userMenu={<UserMenu logoutAction={logoutAction} />}>
+    <AppShell items={NAV_ITEMS} userMenu={<UserMenu />}>
       {children}
     </AppShell>
   );
