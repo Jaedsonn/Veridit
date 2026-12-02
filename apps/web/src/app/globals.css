@@ -84,8 +84,8 @@
 
 @layer base {
   body {
-    background: var(--color-background);
-    color: var(--color-foreground);
+    background: var(--color-canvas);
+    color: var(--color-on-surface-1);
     font-family: var(--font-sans);
   }
 
