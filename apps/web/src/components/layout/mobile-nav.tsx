@@ -23,8 +23,11 @@ export function MobileNav({ groups, userMenu }: { groups: readonly NavGroup[]; u
     setOpen(true);
   }
 
+  // O estado acompanha cada caminho de fechamento: o evento `close` do <dialog> é assíncrono
+  // e não chega de forma confiável em todos os navegadores.
   function hide() {
     dialogRef.current?.close();
+    setOpen(false);
   }
 
   function onDialogClick(e: MouseEvent<HTMLDialogElement>) {
@@ -51,6 +54,7 @@ export function MobileNav({ groups, userMenu }: { groups: readonly NavGroup[]; u
         ref={dialogRef}
         id={dialogId}
         aria-label="Menu principal"
+        onCancel={() => setOpen(false)}
         onClose={() => setOpen(false)}
         onClick={onDialogClick}
         className="m-0 h-dvh max-h-none w-80 max-w-[85vw] bg-surface-container-1 p-0 text-on-surface-1 shadow-3 backdrop:bg-on-surface-1/40 open:flex"

@@ -37,8 +37,8 @@ export function NavList({ groups, pathname }: { groups: readonly NavGroup[]; pat
                     <li key={item.label}>
                       <span aria-disabled="true" className={cn(itemBase, "cursor-not-allowed text-on-surface-3")}>
                         <span aria-hidden="true">{item.icon}</span>
-                        <span className="flex-1">{item.label}</span>
-                        <Badge>em breve</Badge>
+                        <span className="flex-1 whitespace-nowrap">{item.label}</span>
+                        <Badge className="px-2 text-[0.6875rem]">em breve</Badge>
                       </span>
                     </li>
                   );
