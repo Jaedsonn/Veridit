@@ -16,6 +16,7 @@ export function OtpInput({
   disabled,
   describedBy,
   label = "Código de verificação",
+  align = "start",
 }: {
   name: string;
   length?: number;
@@ -23,6 +24,8 @@ export function OtpInput({
   disabled?: boolean;
   describedBy?: string;
   label?: string;
+  /** `center` centraliza a legenda e os dígitos (tela de verificação). */
+  align?: "start" | "center";
 }) {
   const [digits, setDigits] = useState<string[]>(() => Array(length).fill(""));
   const refs = useRef<Array<HTMLInputElement | null>>([]);
@@ -76,8 +79,8 @@ export function OtpInput({
 
   return (
     <fieldset className="flex flex-col gap-2" aria-describedby={describedBy}>
-      <legend className="label-mono mb-2">{label}</legend>
-      <div className="flex gap-2 sm:gap-3">
+      <legend className={cn("label-mono mb-2", align === "center" && "w-full text-center")}>{label}</legend>
+      <div className={cn("flex gap-2 sm:gap-3", align === "center" && "justify-center")}>
         {digits.map((d, i) => (
           <input
             key={i}

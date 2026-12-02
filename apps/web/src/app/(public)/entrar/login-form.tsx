@@ -38,7 +38,11 @@ function LoginFormFor() {
       {state.message ? (
         <Alert tone="error">{state.message}</Alert>
       ) : (
-        expired && <Alert tone="info">Sua sessão expirou. Entre novamente.</Alert>
+        expired && (
+          <Alert tone="warning" title="Sua sessão expirou.">
+            Entre novamente para continuar de onde parou.
+          </Alert>
+        )
       )}
 
       {/* Validado de novo no servidor (safeNext) para evitar open redirect. */}
@@ -48,14 +52,15 @@ function LoginFormFor() {
         <Input name="email" type="email" autoComplete="username" defaultValue={email} />
       </FormField>
 
-      <div className="flex flex-col gap-2">
-        <FormField id="password" label="Senha:" error={errors.password} required>
-          <PasswordInput name="password" autoComplete="current-password" />
-        </FormField>
-        <TextLink href="/esqueci-senha" className="self-end text-sm">
-          Esqueci minha senha
-        </TextLink>
-      </div>
+      <FormField
+        id="password"
+        label="Senha:"
+        error={errors.password}
+        required
+        labelAction={<TextLink href="/esqueci-senha">Esqueci minha senha</TextLink>}
+      >
+        <PasswordInput name="password" autoComplete="current-password" />
+      </FormField>
 
       <Button type="submit" pending={pending} pendingLabel="Entrando" fullWidth>
         Entrar
