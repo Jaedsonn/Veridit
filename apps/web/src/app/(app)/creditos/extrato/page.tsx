@@ -3,10 +3,13 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { buttonClasses } from "@/components/ui/button";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/empty-state";
+import { CoinsIcon, HistoryIcon } from "@/components/ui/icons";
 import { PageHeader } from "@/components/ui/page-header";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getStatement, type LedgerEntry } from "@/lib/credits";
 import { creditsLabel } from "@/lib/money";
@@ -26,6 +29,14 @@ const REASONS: Record<LedgerEntry["reason"], string> = {
   adjustment: "Ajuste",
 };
 
+/** Tipo do movimento em selo: crédito (entrada), débito (uso), estorno e ajuste. */
+const KINDS: Record<LedgerEntry["reason"], { label: string; variant: BadgeVariant }> = {
+  purchase: { label: "Crédito", variant: "success" },
+  capture: { label: "Débito", variant: "neutral" },
+  refund: { label: "Estorno", variant: "brand" },
+  adjustment: { label: "Ajuste", variant: "warning" },
+};
+
 function signed(n: number): string {
   return n > 0 ? `+${n}` : String(n);
 }
@@ -34,27 +45,46 @@ const COLUMNS: DataTableColumn<LedgerEntry>[] = [
   { key: "date", header: "Data", cell: (e) => dateTime.format(new Date(e.created_at)) },
   { key: "reason", header: "Descrição", cell: (e) => <span className="font-medium">{REASONS[e.reason]}</span> },
   {
+    key: "kind",
+    header: "Tipo",
+    cell: (e) => <Badge variant={KINDS[e.reason].variant}>{KINDS[e.reason].label}</Badge>,
+  },
+  {
     key: "delta",
     header: "Créditos",
     align: "right",
-    cell: (e) => signed(e.delta),
+    cell: (e) => <span className="tabular-nums">{signed(e.delta)}</span>,
     cellClassName: (e) => (e.delta > 0 ? "font-bold text-success" : "font-bold text-error"),
   },
-  { key: "balance", header: "Saldo após", align: "right", cell: (e) => e.balance_after },
+  {
+    key: "balance",
+    header: "Saldo após",
+    align: "right",
+    cell: (e) => <span className="tabular-nums">{e.balance_after}</span>,
+  },
 ];
 
 async function Statement() {
   const { balance, entries } = await getStatement();
   return (
     <>
-      <Card aria-labelledby="saldo-title" className="flex flex-col gap-1">
-        <h2 id="saldo-title" className="label-mono">
-          Saldo atual:
-        </h2>
-        <p className="text-metric">{creditsLabel(balance)}</p>
+      <Card aria-labelledby="saldo-title" className="flex items-center gap-4">
+        <span
+          aria-hidden="true"
+          className="flex size-12 shrink-0 items-center justify-center rounded-3 bg-brand-soft text-brand [&_svg]:size-6"
+        >
+          <CoinsIcon />
+        </span>
+        <div className="flex flex-col">
+          <h2 id="saldo-title" className="text-body-sm font-bold">
+            Saldo atual
+          </h2>
+          <p className="text-metric tabular-nums">{creditsLabel(balance)}</p>
+        </div>
       </Card>
       {entries.length === 0 ? (
         <EmptyState
+          icon={<HistoryIcon />}
           title="Nenhum movimento ainda"
           description="As compras e os usos de créditos aparecem aqui."
           action={
@@ -77,9 +107,26 @@ async function Statement() {
 
 export default function ExtratoPage() {
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Extrato de créditos" back={{ href: "/creditos", label: "Voltar para créditos" }} />
-      <Suspense fallback={<Spinner label="Carregando extrato" />}>
+    <div className="flex flex-col gap-8">
+      <PageHeader
+        title="Extrato de créditos"
+        description="Compras, usos e estornos da sua carteira, do mais recente ao mais antigo."
+        back={{ href: "/creditos", label: "Voltar para créditos" }}
+        actions={
+          <Link href="/creditos" className={buttonClasses("primary")}>
+            Comprar créditos
+          </Link>
+        }
+      />
+      <Suspense
+        fallback={
+          <div className="flex flex-col gap-6">
+            <Spinner label="Carregando extrato" className="sr-only" />
+            <Skeleton className="h-28 rounded-4" />
+            <Skeleton className="h-72 rounded-4" />
+          </div>
+        }
+      >
         <Statement />
       </Suspense>
     </div>

@@ -59,7 +59,7 @@ export function CardHeader({
         divider && "-mx-6 border-b border-border-1 px-6 pb-5 sm:-mx-8 sm:px-8",
       )}
     >
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
         {icon && (
           <span
             aria-hidden="true"

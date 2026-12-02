@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { Card, CardTitle } from "@/components/ui/card";
+import { Card, CardHeader } from "@/components/ui/card";
+import { LockIcon, UserIcon } from "@/components/ui/icons";
 import { PageHeader } from "@/components/ui/page-header";
 import { Spinner } from "@/components/ui/spinner";
 import { getCurrentUser } from "@/lib/user";
@@ -14,15 +15,21 @@ export const metadata: Metadata = { title: "Perfil · Veriditi" };
 
 const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "long", timeZone: "America/Sao_Paulo" });
 
-const USER_TYPE_LABELS = { common: "Pessoa", lawyer: "Advogado(a)" } as const;
+const USER_TYPE_LABELS = { common: "Pessoa física", lawyer: "Advogado(a)" } as const;
 
 async function ProfileDetails() {
   const user = await getCurrentUser();
   return (
-    <div className="flex flex-col gap-6">
-      <Card className="flex flex-col gap-5">
-        <CardTitle>Dados da conta</CardTitle>
-        <dl className="grid gap-4 sm:grid-cols-2">
+    <div className="flex max-w-4xl flex-col gap-6">
+      <Card aria-labelledby="dados-title" className="flex flex-col gap-6">
+        <CardHeader
+          titleId="dados-title"
+          title="Dados da conta"
+          icon={<UserIcon />}
+          description="O e-mail, o CPF e a inscrição na OAB não podem ser alterados por aqui."
+          divider
+        />
+        <dl className="grid gap-x-6 gap-y-4 rounded-3 bg-surface-container-2 p-4 sm:grid-cols-2 sm:p-5">
           <div className="flex min-w-0 flex-col gap-1">
             <dt className="label-mono">E-mail:</dt>
             <dd className="break-words font-medium">{user.email}</dd>
@@ -51,18 +58,17 @@ async function ProfileDetails() {
             </div>
           )}
         </dl>
-        <div className="border-t border-border-1 pt-5">
-          <ProfileForm name={user.name} />
-        </div>
+        <ProfileForm name={user.name} />
       </Card>
 
-      <Card className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1">
-          <CardTitle>Alterar senha</CardTitle>
-          <p className="text-body-sm">
-            Ao alterar a senha, as outras sessões abertas são encerradas.
-          </p>
-        </div>
+      <Card aria-labelledby="senha-title" className="flex flex-col gap-6">
+        <CardHeader
+          titleId="senha-title"
+          title="Alterar senha"
+          icon={<LockIcon />}
+          description="Ao alterar a senha, as outras sessões abertas são encerradas."
+          divider
+        />
         <PasswordForm />
       </Card>
     </div>
@@ -71,7 +77,7 @@ async function ProfileDetails() {
 
 export default function PerfilPage() {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-8">
       <PageHeader title="Perfil" description="Seus dados e a segurança da conta." />
       <Suspense fallback={<Spinner label="Carregando perfil" />}>
         <ProfileDetails />
