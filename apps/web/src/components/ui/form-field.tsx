@@ -20,6 +20,8 @@ type Props = {
    * `<label>`, e o controle filho só recebe `invalid`.
    */
   group?: boolean;
+  /** Ação curta alinhada à direita do rótulo (ex.: "Esqueci minha senha"). */
+  labelAction?: ReactNode;
   children: ReactElement<ControlProps>;
 };
 
@@ -27,7 +29,7 @@ type Props = {
  * Label + controle + dica + erro. Liga a dica e o erro ao campo com `aria-describedby`
  * para leitores de tela (#12); o erro usa `role="alert"` para ser anunciado ao aparecer.
  */
-export function FormField({ id, label, error, hint, required, group, children }: Props) {
+export function FormField({ id, label, error, hint, required, group, labelAction, children }: Props) {
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
@@ -82,11 +84,19 @@ export function FormField({ id, label, error, hint, required, group, children }:
 
   return (
     <div className="flex flex-col gap-1.5">
-      {labelContent && (
-        <label htmlFor={id} className="label-mono">
-          {labelContent}
-        </label>
-      )}
+      {labelContent &&
+        (labelAction ? (
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <label htmlFor={id} className="label-mono">
+              {labelContent}
+            </label>
+            <div className="text-sm">{labelAction}</div>
+          </div>
+        ) : (
+          <label htmlFor={id} className="label-mono">
+            {labelContent}
+          </label>
+        ))}
       {control}
       {messages}
     </div>

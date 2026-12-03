@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { Card } from "@/components/ui/card";
+import { AuthCard } from "@/components/layout/auth-card";
 import { Spinner } from "@/components/ui/spinner";
 
 import { ResetPasswordForm } from "./reset-form";
@@ -15,11 +15,11 @@ export const metadata: Metadata = {
 
 export default function RedefinirSenhaPage() {
   return (
-    <Card>
+    <AuthCard>
       {/* O formulário lê ?token= da URL: fica atrás de Suspense (Cache Components). */}
       <Suspense fallback={<Spinner />}>
         <ResetPasswordForm />
       </Suspense>
-    </Card>
+    </AuthCard>
   );
 }
