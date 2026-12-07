@@ -392,13 +392,22 @@ services:
       redis:
         condition: service_healthy
 
-  # Mesmo código, outro entrypoint (ADR-005): parado, os jobs esperam no Redis
+  # Mesmo código, outro entrypoint (ADR-005), com o Chromium do Playwright (#30); parado,
+  # os jobs esperam no Redis
   capture-worker:
-    image: veriditi-capture
-    pull_policy: never
+    image: veriditi-capture-worker
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: services/capture/Dockerfile
+      target: worker
     restart: unless-stopped
-    command: ["arq", "capture_service.worker.WorkerSettings"]
-    environment: *capture-env
+    # Memória compartilhada do Chromium; o padrão de 64 MB derruba abas grandes
+    shm_size: 1gb
+    environment:
+      <<: *capture-env
+      CAPTURE_CONCURRENCY: ${CAPTURE_CONCURRENCY:-2}
+      CAPTURE_EGRESS_IP: ${CAPTURE_EGRESS_IP:-}
     healthcheck:
       disable: true
     depends_on:
