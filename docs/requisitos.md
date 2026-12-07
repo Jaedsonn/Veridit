@@ -22,10 +22,12 @@ Entregar a **fundação** sobre a qual todo o resto se apoia: identidade (Autent
 
 | Sprint | RFs | Quantidade | % |
 |---|---|---|---|
-| **1** | RF01, RF02, RF03, RF05, RF06, RF07, RF08 (sandbox), RF10 (parcial), RF11 (parcial), RF18, RF21, RF22 | **12 de 22** | **54,5%** |
-| 2 | RF04, RF08 (provedor real), RF09, RF10 (restante), RF11 (restante), RF12–RF17, RF19, RF20 | 10 de 22 | 45,5% |
+| **1** | RF01, RF02, RF03, RF05, RF06, RF07, RF08 (sandbox), RF10 (parcial), RF11 (parcial), RF18, RF21, RF22 | **12 de 23** | **52,2%** |
+| 2 | RF04, RF08 (provedor real e Mercado Pago), RF09, RF10 (restante), RF11 (restante), RF12–RF17, RF19, RF20, RF27 | 11 de 23 | 47,8% |
 
 O RF11 é contado na Sprint 1 porque os dois e-mails exigidos pelos RFs da sprint (verificação e boas-vindas) são entregues nela. Os demais templates ficam para a Sprint 2 (#33). A meta da disciplina é de pelo menos 30%.
+
+A contagem considera os RFs já descritos aqui (RF01–RF22 e RF27). Os números RF23–RF26 ficam reservados para a demanda de organizações, que entra neste documento pela #98; o RF27 (relatório do registro, REQ14) foi criado na #70.
 
 Em 2026-11-18 a Sprint 1 foi ampliada: o RF05 (recuperação de senha, #19) e o RF22 (tipos de conta, #60, criado nessa data) entraram nela. Em 2026-11-19 entrou o **REQ05 (comprar créditos)**: RF07 inteiro, RF08 com o provedor PIX sandbox ([ADR-025](adr/0025-provedor-pix-sandbox-e-faturamento.md)) e a parte do RF10 que a compra precisa (saldo, extrato e crédito na confirmação). O provedor real (#23) e o débito da captura (#24) seguem na Sprint 2. Os milestones mantêm o nome original.
 
@@ -56,7 +58,7 @@ Os itens que só se conferem no navegador foram conferidos na #69: cadastro com 
 | RF05 | Recuperação de senha por link via e-mail | Autenticação + Notificação | [008](adr/0008-recuperacao-da-conta-por-link-via-email.md) | 4.2.1 | 1 | implementado | #19, #20 |
 | RF06 | Perfil do usuário (ver/editar; tipo, CPF mascarado e OAB no RF22) | Autenticação | — | 4.2.1 | 1 | implementado | #10, #14 |
 | RF07 | Catálogo de pacotes de créditos (D2) | Pagamento | — | 4.2.2 | 1 | implementado | #21, #25 |
-| RF08 | Compra via PIX (checkout transparente), com os dados de faturamento do Apêndice A | Pagamento | [013](adr/0013-pagamento-por-servico-externo.md), [025](adr/0025-provedor-pix-sandbox-e-faturamento.md) | 4.2.2 | 1 (sandbox) / 2 (provedor real) | em andamento (sandbox implementado) | #22, #23, #25 |
+| RF08 | Compra via PIX (checkout transparente) ou pelo Mercado Pago (redirecionamento), com os dados de faturamento do Apêndice A | Pagamento | [013](adr/0013-pagamento-por-servico-externo.md), [025](adr/0025-provedor-pix-sandbox-e-faturamento.md), [029](adr/0029-dois-caminhos-de-pagamento-req06.md) | 4.2.2 | 1 (sandbox) / 2 (provedor real e Mercado Pago) | em andamento (sandbox implementado) | #22, #23, #25, #115, #116 |
 | RF09 | Confirmação de pagamento e faturamento | Pagamento | [013](adr/0013-pagamento-por-servico-externo.md) | 4.2.2 | 2 | planejado | #23 |
 | RF10 | Saldo e extrato de créditos | Pagamento | — | 4.2.2 | 1 (saldo, extrato, crédito da compra) / 2 (débito e estorno) | em andamento (débito, estorno e extrato paginado prontos no payment pela #24; falta a captura chamá-los, #29) | #73, #24, #25 |
 | RF11 | Notificações transacionais por e-mail | Notificação | [016](adr/0016-comunicacao-interna-http-fire-and-forget.md) | 4.2.3 | 1 (verificação, boas-vindas) / 2 (demais) | em andamento (parte da Sprint 1 implementada) | #6, #33 |
@@ -71,8 +73,9 @@ Os itens que só se conferem no navegador foram conferidos na #69: cadastro com 
 | RF20 | Consulta da trilha de auditoria | Monitoramento | [001](adr/0001-auditabilidade-registros-de-auditoria.md) | 4.2.6 | 2 | planejado | #34, #36 |
 | RF21 | API Gateway único com autenticação centralizada | Gateway | [005](adr/0005-arquitetura-baseada-em-servicos.md), [018](adr/0018-api-gateway-como-servico-fastapi.md) | 4 (item 7), 4.1 | 1 | implementado | #11 |
 | RF22 | Tipos de conta: pessoa e advogado, com CPF e inscrição na OAB | Autenticação | [024](adr/0024-cifragem-do-cpf.md) | — | 1 | implementado | #60 |
+| RF27 | Relatório do registro (REQ14), em PDF e no `.zip` do REQ15 | Armazenamento | [011](adr/0011-integridade-das-provas-por-hash.md), [024](adr/0024-cifragem-do-cpf.md) | — | 2 | planejado | #117, #32 |
 
-A coluna **Doc.** indica a seção do documento "Estruturação do Veridit" que descreve o módulo. O RF22 não está no documento: veio do dono do produto, que precisa distinguir advogados das demais pessoas.
+A coluna **Doc.** indica a seção do documento "Estruturação do Veridit" que descreve o módulo. O RF22 não está no documento: veio do dono do produto, que precisa distinguir advogados das demais pessoas. O RF27 também não: vem do REQ14 do Documento de Requisitos, decidido na #70.
 
 ## 3. Detalhamento dos RFs da Sprint 1
 
@@ -251,7 +254,7 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 | ID | Critério de verificação objetivo | Issues |
 |---|---|---|
 | RF04 | Primeiro login após verificar o e-mail exige configurar o TOTP; logins seguintes retornam `mfa_required: true` sem tokens até `POST /api/auth/mfa/verify` com código válido | #18, #20 |
-| RF08 (rest.) | Com `PAYMENT_PROVIDER` do provedor real, o pedido gera uma cobrança no sandbox do provedor e o webhook assinado confirma pela mesma `ConfirmPayment` | #23 |
+| RF08 (rest.) | Com `PAYMENT_PROVIDER` do provedor real, o pedido gera uma cobrança no sandbox do provedor e o webhook assinado confirma pela mesma `ConfirmPayment`; com `payment_method: "mercadopago"`, o pedido devolve o `checkout_url` do Mercado Pago e só o webhook credita (o retorno pela `back_url` não) | #23, #115, #116 |
 | RF09 | Webhook com assinatura inválida → `401`; o mesmo evento entregue N vezes credita uma única vez | #23 |
 | RF10 (rest.) | A captura debita a carteira; débito sem saldo → `402`; falha da captura estorna; duas capturas simultâneas não deixam o saldo negativo | #24 |
 | RF11 (rest.) | Cada template novo renderiza em teste de snapshot e chega ao Mailpit | #33 |
@@ -263,6 +266,7 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 | RF17 | A verificação pública aceita um arquivo ou hash e informa se corresponde a uma prova registrada | #28, #32 |
 | RF19 | O job de limpeza remove `operational_logs` mais antigos que a retenção, sem tocar em `audit_events` | #35 |
 | RF20 | `GET /api/audit/me` lista os eventos do usuário; `verify-chain` aponta o primeiro evento adulterado | #34, #36 |
+| RF27 | `GET /api/evidences/{id}/report` devolve o PDF com todos os campos do REQ14, o CPF mascarado e o SHA-256 de cada arquivo; outro usuário → `404`; o `.zip` do REQ15 inclui o relatório | #117, #32 |
 
 ## 5. Requisitos não funcionais
 
@@ -365,17 +369,17 @@ O Documento de Requisitos (v01.00, REQ01–REQ15) não divide o trabalho em spri
 | REQ03 | Logar no sistema (alta) | RF03 (+ RF02, RF21) | 1 | implementado | O login exige o e-mail verificado (RF02, ADR-007), regra que vem da "Estruturação do Veridit" |
 | REQ04 | Sair do sistema (alta) | RF03 | 1 | implementado | `POST /api/auth/logout` e "Sair" no menu |
 | REQ05 | Comprar créditos (alta), com a decisão D2 | RF07, RF08, RF10 | 1 | implementado (provedor sandbox) | Pacotes da D2 e dados de faturamento do Apêndice A; o pagamento usa o provedor sandbox ([ADR-025](adr/0025-provedor-pix-sandbox-e-faturamento.md)) até a #23 |
-| REQ06 | Efetuar pagamento de créditos (alta) | RF08, RF09 | 1 (sandbox) / 2 (provedor real) | em andamento | QR Code e PIX copia-e-cola gerados na plataforma pelo provedor sandbox; o Mercado Pago e o webhook ficam na #23 |
-| REQ07 | Confirmar pagamento por e-mail (alta) | RF09, RF11 | 2 | planejado | Template na #33 |
-| REQ08 | Iniciar registro de conteúdo (alta) | RF12, RF13, RF14 | 2 | planejado | Apêndice A: endereço do site e **título do registro** (#70) |
+| REQ06 | Efetuar pagamento de créditos (alta) | RF08, RF09 | 1 (sandbox) / 2 (provedor real e Mercado Pago) | em andamento | Dois caminhos ([ADR-029](adr/0029-dois-caminhos-de-pagamento-req06.md), decidido na #70): PIX na plataforma, hoje com o provedor sandbox (ADR-025) e o provedor real na #23; e redirecionamento para o Mercado Pago (#115, #116). Os dois confirmam pelo webhook da #23 |
+| REQ07 | Confirmar pagamento por e-mail (alta) | RF09, RF11 | 2 | planejado | Template `payment_receipt` na #33, enviado só na confirmação |
+| REQ08 | Iniciar registro de conteúdo (alta) | RF12, RF13, RF14 | 2 | planejado | Apêndice A: endereço do site e **título do registro**, obrigatórios em `POST /api/captures` (#29) e em `/capturas/nova` (#32) |
 | REQ09 | Concluir gravação de conteúdo (alta) | RF14 | 2 | planejado | |
-| REQ10 | Confirmar gravação por e-mail (alta) | RF11 | 2 | planejado | Template na #33 |
+| REQ10 | Confirmar gravação por e-mail (alta) | RF11 | 2 | planejado | `capture_receipt` com assunto e texto próprios para gravação (#33) |
 | REQ11a | Concluir captura de tela (alta) | RF13 | 2 | planejado | |
-| REQ11b | Confirmar captura de tela por e-mail (alta) | RF11 | 2 | planejado | Template na #33 |
-| REQ12 | Listar registros realizados (alta) | RF16 | 2 | planejado | Apêndice A: título, início, fim, detalhes e status |
-| REQ13 | Visualizar detalhes do registro (alta) | RF16 | 2 | planejado | Apêndice A: id, título, início, fim, tipos de dados, número de imagens e vídeos, usuário responsável |
-| REQ14 | Gerar relatório do registro (alta) | RF16 (a confirmar) | 2 | planejado | **Sem issue que o cubra.** O relatório pede, entre outros, CPF do usuário, duração e nome e tamanho do arquivo; decidir na #70 se amplia o RF16 ou vira RF novo |
-| REQ15 | Gerar arquivo zip do registro (alta) | RF16 | 2 | planejado | `GET /api/evidences/{id}/package` (#28) |
+| REQ11b | Confirmar captura de tela por e-mail (alta) | RF11 | 2 | planejado | `capture_receipt` com assunto e texto próprios para captura de tela (#33) |
+| REQ12 | Listar registros realizados (alta) | RF16 | 2 | planejado | Apêndice A: título, início, fim, detalhes e status (#28, #32) |
+| REQ13 | Visualizar detalhes do registro (alta) | RF16 | 2 | planejado | Apêndice A: id, título, início, fim, tipos de dados, número de imagens e vídeos, usuário responsável (#28, #32) |
+| REQ14 | Gerar relatório do registro (alta) | RF27 | 2 | planejado | Virou o RF27 na #70: PDF com os campos do REQ14 e o CPF mascarado (ADR-024), no back-end #117 e no botão "Gerar relatório" da #32 |
+| REQ15 | Gerar arquivo zip do registro (alta) | RF16, RF27 | 2 | planejado | `GET /api/evidences/{id}/package` (#28), com o relatório do RF27 dentro do `.zip` |
 | Segurança | Acesso só por usuários cadastrados | RNF01, RF21 | 1 | implementado | O gateway exige JWT nas rotas protegidas e o `proxy.ts` protege `/painel`, `/perfil` e `/creditos` |
 
 RFs sem REQ correspondente, vindos da "Estruturação do Veridit": RF02 (verificação de e-mail), RF04 (MFA), RF06 (perfil), RF10 (saldo e extrato), RF15 e RF17 (integridade por hash), RF18 a RF20 (auditoria) e RF21 (gateway).
