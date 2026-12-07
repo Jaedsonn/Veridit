@@ -125,6 +125,10 @@ async def test_validation(client: AsyncClient) -> None:
         (_body(extra=1), _user()),
         (_body(), _user(key=None)),
         (_body(), _user(key="curta")),
+        (_body(duration_seconds=20), _user()),
+        (_body(type="video", duration_seconds=9), _user()),
+        (_body(type="video", duration_seconds=61), _user()),
+        (_body(device="tablet"), _user()),
     ]:
         res = await client.post("/captures", json=body, headers=headers)
         assert res.status_code == 422, (body, headers, res.text)

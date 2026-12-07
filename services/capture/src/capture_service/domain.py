@@ -48,6 +48,8 @@ class Capture:
     started_at: datetime | None
     finished_at: datetime | None
     device: CaptureDevice = CaptureDevice.DESKTOP
+    # Só no vídeo (#31): quanto tempo a navegação é gravada
+    duration_seconds: int | None = None
 
 
 class CaptureError(Exception):

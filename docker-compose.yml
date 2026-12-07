@@ -408,6 +408,7 @@ services:
       <<: *capture-env
       CAPTURE_CONCURRENCY: ${CAPTURE_CONCURRENCY:-2}
       CAPTURE_EGRESS_IP: ${CAPTURE_EGRESS_IP:-}
+      MAX_VIDEO_MB: ${MAX_VIDEO_MB:-100}
     healthcheck:
       disable: true
     depends_on:

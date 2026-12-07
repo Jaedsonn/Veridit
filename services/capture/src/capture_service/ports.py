@@ -107,6 +107,7 @@ class CaptureJob:
     url: str
     workdir: Path
     device: CaptureDevice = CaptureDevice.DESKTOP
+    duration_seconds: int | None = None
 
 
 class CaptureStrategy(Protocol):

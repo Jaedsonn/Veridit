@@ -54,6 +54,7 @@ FAILURE_REASONS: Final[dict[str, str]] = {
     "storage_failed": "Não foi possível guardar a prova.",
     "queue_unavailable": "O serviço de captura estava indisponível.",
     "auth_required": "A página pede login; o Veriditi só captura páginas públicas.",
+    "video_too_large": "O vídeo da navegação ficou grande demais para ser guardado.",
 }
 
 
@@ -68,6 +69,7 @@ class RequestCaptureCommand:
     notes: str | None
     idempotency_key: str
     device: CaptureDevice = CaptureDevice.DESKTOP
+    duration_seconds: int | None = None
 
 
 class CaptureAudit:
@@ -144,6 +146,7 @@ class RequestCapture:
             started_at=None,
             finished_at=None,
             device=cmd.device,
+            duration_seconds=cmd.duration_seconds,
         )
         # 1. Débito: sem saldo é 402 e nada mais acontece
         await self._credits.debit(
@@ -193,11 +196,9 @@ class RequestCapture:
 
     @staticmethod
     def _replay(existing: Capture, cmd: RequestCaptureCommand) -> Capture:
-        same = (existing.type, existing.url, existing.title, existing.device) == (
-            cmd.type,
-            cmd.url,
-            cmd.title,
-            cmd.device,
+        mine = (existing.type, existing.url, existing.title, existing.device)
+        same = mine == (cmd.type, cmd.url, cmd.title, cmd.device) and (
+            existing.duration_seconds == cmd.duration_seconds
         )
         if not same:
             raise IdempotencyKeyReusedError()
@@ -338,7 +339,11 @@ class ProcessCapture:
 
         with tempfile.TemporaryDirectory(prefix="captura-", dir=self._workdir) as tmp:
             job = CaptureJob(
-                capture_id=capture.id, url=capture.url, workdir=Path(tmp), device=capture.device
+                capture_id=capture.id,
+                url=capture.url,
+                workdir=Path(tmp),
+                device=capture.device,
+                duration_seconds=capture.duration_seconds,
             )
             try:
                 result = await asyncio.wait_for(
