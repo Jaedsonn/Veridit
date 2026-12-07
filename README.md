@@ -32,7 +32,11 @@ flowchart LR
     OUTBOX["Outbox de notificação"]:::s2 -.-> NOTIF
     MFA["MFA"]:::s2 -.-> AUTH
     PIX["Provedor PIX real e webhook (#23)"]:::s2 -.-> PAY
-    OUTROS["Captura (#29)"]:::s2 -.-> STO
+    GW --> CAP["capture"]
+    CAP --> RED[("Redis: capture:jobs")]
+    RED --> WK["capture-worker"]
+    WK --> STO
+    CAP --> PAY
 
     classDef s2 stroke-dasharray: 5 5,fill:none
 ```
@@ -57,6 +61,7 @@ veriditi/
 │   ├── notification/         # Notificações por e-mail (banco veriditi)
 │   ├── payment/              # Pacotes, pedidos PIX e carteira de créditos (banco veriditi)
 │   ├── storage/              # Provas no MinIO com SHA-256 e manifest (banco veriditi)
+│   ├── capture/              # Pedido de captura, fila capture:jobs (Redis) e worker (banco veriditi)
 │   └── monitoring/           # Trilha de auditoria (banco veriditi_logs)
 ├── libs/
 │   └── python/common/        # Infra compartilhada: settings, conexão, tipos, health
@@ -183,6 +188,10 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `NOTIFICATION_URL` | URL do notification no `make dev` | [Logs](#logs-e-x-request-id) |
 | `PAYMENT_URL` | URL do payment para o gateway no `make dev` (no compose, `http://payment:8000`) | [API Gateway](#api-gateway) |
 | `STORAGE_URL` | URL do storage para o gateway no `make dev` (no compose, `http://storage:8000`) | [API Gateway](#api-gateway) |
+| `CAPTURE_URL` | URL do capture para o gateway no `make dev` (no compose, `http://capture:8000`) | [API Gateway](#api-gateway) |
+| `CAPTURE_DB_PASSWORD` | Senha do usuário de runtime do capture | [Banco](#banco) |
+| `REDIS_URL`, `REDIS_PORT` | Redis da fila `capture:jobs` (`make dev`) e a porta publicada em dev | [Captura de provas](#captura-de-provas) |
+| `CAPTURE_PRICE_SCREENSHOT`, `CAPTURE_PRICE_VIDEO` | Créditos por captura de tela e por vídeo (1 e 3) | [Captura de provas](#captura-de-provas) |
 | `AUDIT_ADMIN_EMAILS` | E-mails que recebem a âncora diária da trilha (`make audit-anchor`), separados por vírgula | [Trilha de auditoria](#trilha-de-auditoria) |
 | `PAYMENT_PROVIDER` | Provedor PIX; na Sprint 1 só `sandbox` (ADR-025) | [ADR-025](docs/adr/0025-provedor-pix-sandbox-e-faturamento.md) |
 | `INTERNAL_API_TOKEN` | Token das chamadas internas (mínimo de 16 caracteres) | [Logs](#logs-e-x-request-id) |
@@ -236,9 +245,9 @@ vazio**. Ao atualizar para esta versão, ou ao mudar o init:
 
 1. Atualize o `.env` a partir do `.env.example`. As senhas agora são por
    usuário (`DB_MIGRATOR_PASSWORD`, `AUTH_DB_PASSWORD`,
-   `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD`, `STORAGE_DB_PASSWORD`, `LOGS_DB_PASSWORD`), e o compose
+   `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD`, `STORAGE_DB_PASSWORD`, `CAPTURE_DB_PASSWORD`, `LOGS_DB_PASSWORD`), e o compose
    recusa subir sem elas. Quem não tinha `.env` pode rodar `make install`.
-   Para só acrescentar o `payment_svc` ou o `storage_svc` a um volume existente, sem apagar dados, recrie o
+   Para só acrescentar o `payment_svc`, o `storage_svc` ou o `capture_svc` a um volume existente, sem apagar dados, recrie o
    container do MySQL e reaplique o script de usuários:
    `docker compose up -d --no-deps mysql && docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`.
 2. Recrie o volume e suba de novo:
@@ -308,7 +317,7 @@ Use no destino um bucket também com Object Lock, para o backup ter a mesma gara
 ```bash
 make db                          # só o MySQL no Docker
 make migrate                     # migrations de todos os serviços (ou s=auth)
-make dev s=auth                  # terminal 1 (s=gateway|auth|notification|monitoring|payment|storage)
+make dev s=auth                  # terminal 1 (s=gateway|auth|notification|monitoring|payment|storage|capture)
 make dev-web                     # terminal 2
 make migration s=auth m="msg"    # nova revisão autogerada
 make test                        # testes sem MySQL (ou s=auth)
@@ -324,6 +333,7 @@ make db-test                     # contrato + migrations num MySQL descartável 
 | monitoring   | 8003       |
 | payment      | 8004       |
 | storage      | 8005       |
+| capture      | 8006       |
 
 `make help` lista todos os comandos.
 
@@ -611,6 +621,46 @@ POST /internal/credits/refund
 O extrato (`GET /api/credits/statement`) pagina por cursor: `?limit=` (1–100, padrão 50)
 e `?cursor=` com o `next_cursor` da página anterior, que vem `null` na última.
 
+### Captura de provas
+
+O usuário pede a captura pelo gateway; o serviço `capture` (#29) debita os créditos,
+grava a captura `queued` e enfileira o job em `capture:jobs` (Redis, com arq), e responde
+`202` na hora. O `capture-worker` (mesmo código, outro entrypoint) executa o job, entrega
+os arquivos ao `storage` e avisa por e-mail.
+
+```http
+POST /api/captures
+Idempotency-Key: <8 a 80 caracteres>
+{"type": "screenshot" | "video", "title": "Título do registro", "url": "https://...", "notes": "opcional"}
+```
+
+- **SSRF:** só endereços `http`/`https` da internet pública. Loopback, redes privadas,
+  link-local (inclusive os metadados de nuvem em `169.254.169.254`), usuário e senha na URL
+  ou um nome que resolve para qualquer IP interno dão `422 blocked_url`. O worker confere
+  de novo antes de abrir o site, porque o DNS pode mudar entre o pedido e a captura.
+- **Créditos:** 1 por captura de tela e 3 por vídeo (`CAPTURE_PRICE_SCREENSHOT` e
+  `CAPTURE_PRICE_VIDEO`); `GET /api/captures/prices` informa os valores. Sem saldo, `402`
+  e nada é gravado. Se a fila estiver fora, a captura vira `failed` (`queue_unavailable`) e
+  o débito volta.
+- **Status:** `queued → processing → storing → completed | failed`, em
+  `GET /api/captures/{id}` (o acompanhamento da web consulta aqui) e `GET /api/captures`.
+  A mesma `Idempotency-Key` com o mesmo pedido devolve a mesma captura sem cobrar de novo.
+- **Tentativas:** até 2, com tempo máximo de 60 s (tela) e 180 s (vídeo). Na falha
+  definitiva a captura fica `failed` com o `error_code`, os créditos voltam e sai o e-mail
+  `capture_failed`. Concluída, ela guarda o `evidence_id` e o hash da prova, e sai o
+  `capture_receipt`.
+- **Worker parado** (`docker compose stop capture-worker`): a API continua aceitando
+  pedidos, que ficam `queued` no Redis (com AOF) até ele voltar.
+- Auditoria: `capture.capture.requested`, `.started`, `.completed` e `.failed`.
+
+As estratégias que abrem o site entram com a #30 (tela) e a #31 (vídeo). Até lá o worker
+não tem estratégia registrada, e o job falha com `capture_type_unavailable` e estorno.
+
+```bash
+make dev s=capture   # API na 8006
+make dev-worker      # worker, com o Redis do compose (make up ou docker compose up -d redis)
+```
+
 ### Armazenamento das provas
 
 A captura (#29) entrega os arquivos de uma prova ao `storage` pela rede interna, com
@@ -682,8 +732,9 @@ Para cada `/api/...`, em ordem: recusa caminho inseguro (`%`, `//`, barra final,
 `.`/`..`) com 404, casa a rota na tabela (404/405), aplica o rate limit, valida o
 JWT nas rotas protegidas e repassa ao upstream em streaming. `/docs` e
 `/openapi.json` não existem; o notification não tem rota, e do monitoring só o histórico
-do próprio usuário (`/api/audit/me`). O `/health/ready` não agrega o monitoring nem o
-storage: com um deles fora, só o histórico ou as provas ficam indisponíveis.
+do próprio usuário (`/api/audit/me`). O `/health/ready` não agrega o monitoring, o
+storage nem o capture: com um deles fora, só o histórico, as provas ou as novas capturas
+ficam indisponíveis.
 
 **Rotas** (`services/gateway/src/gateway_service/routes.py`). O gateway tira o
 `/api`: `/api/me` chega ao auth como `/me`.
@@ -705,6 +756,7 @@ storage: com um deles fora, só o histórico ou as provas ficam indisponíveis.
 | `/api/audit/me` | GET | protegida | — (upstream monitoring, #34) |
 | `/api/evidences` (e `/{id}`, `/download`, `/package`, `/audit`) | GET | protegida | — (upstream storage, #28) |
 | `/api/verify` | POST | pública | 30 por IP por minuto; corpo até 200 MB só aqui |
+| `/api/captures` (e `/{id}`, `/prices`) | GET, POST | protegida | 60 por IP por minuto; repassa o `Idempotency-Key` |
 | `/api/me/password` | POST | protegida | — |
 | `/api/packages` | GET | pública | — (catálogo da D2, upstream payment) |
 | `/api/orders`, `/api/orders/{id}`, `/api/orders/{id}/simulate-payment` | POST, GET (prefixo) | protegida | 10 por IP por minuto; repassa o `Idempotency-Key` |
