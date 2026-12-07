@@ -4,6 +4,7 @@ import base64
 import binascii
 from functools import lru_cache
 
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from pydantic import Field, SecretStr, field_validator
 
@@ -57,12 +58,23 @@ class Settings(ServiceSettings):
     cpf_encryption_key: SecretStr | None = None
     cpf_hmac_key: SecretStr | None = None
 
+    # MFA (#18). Fernet do segredo TOTP; opcional pelo mesmo motivo das chaves JWT
+    mfa_encryption_key: SecretStr | None = None
+    # Primeiro acesso exige configurar o TOTP; quem já ativou é sempre desafiado
+    mfa_enforced: bool = True
+    mfa_audience: str = "mfa"
+    mfa_token_ttl_seconds: int = Field(default=300, ge=60, le=900)
+    mfa_max_attempts: int = Field(default=5, ge=1, le=10)
+    # Nome que o app autenticador mostra ao lado da conta
+    totp_issuer: str = "Veriditi"
+
     @field_validator(
         "jwt_private_key",
         "jwt_public_key",
         "verification_pepper",
         "cpf_encryption_key",
         "cpf_hmac_key",
+        "mfa_encryption_key",
         mode="before",
     )
     @classmethod
@@ -90,6 +102,19 @@ class Settings(ServiceSettings):
         if encryption == hmac_key:
             raise RuntimeError("CPF_ENCRYPTION_KEY e CPF_HMAC_KEY precisam ser diferentes")
         return encryption, hmac_key
+
+    def resolved_mfa_key(self) -> bytes:
+        """Chave Fernet do segredo TOTP; falha na subida se ausente ou inválida"""
+        if self.mfa_encryption_key is None:
+            raise RuntimeError("MFA_ENCRYPTION_KEY não definido (gere com `make keys`)")
+        raw = self.mfa_encryption_key.get_secret_value().strip().encode()
+        try:
+            Fernet(raw)
+        except ValueError:
+            raise RuntimeError(
+                "MFA_ENCRYPTION_KEY precisa ser uma chave Fernet (`make keys`)"
+            ) from None
+        return raw
 
     def resolved_jwt_private_key(self) -> str:
         """Retorna a chave privada RSA em formato PEM; falha na subida se ausente (#9)"""

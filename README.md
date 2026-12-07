@@ -109,6 +109,10 @@ e geram o índice que impede CPF repetido ([ADR-024](docs/adr/0024-cifragem-do-c
 nunca as troca, nem com `force=1`: com outra chave de cifra, os CPFs já gravados
 não podem mais ser lidos. Elas também ficam vazias no `.env.example`.
 
+O mesmo vale para a `MFA_ENCRYPTION_KEY` (chave Fernet que cifra o segredo TOTP de cada
+usuário, #18): o `make keys` a gera se estiver vazia e nunca a troca. Ao atualizar um
+`.env` antigo, rode `make keys` antes do `make up`, ou o auth não sobe.
+
 | O quê                     | URL                                |
 | ------------------------- | ---------------------------------- |
 | Web                       | http://localhost:3000              |
@@ -189,6 +193,8 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `VERIFICATION_PEPPER` | Pepper do HMAC dos códigos de verificação (mínimo de 16 caracteres) | [`docs/solid.md`](docs/solid.md) |
 | `CPF_ENCRYPTION_KEY` | Chave AES-256-GCM do CPF (base64 de 32 bytes), gerada por `make keys` e nunca trocada | [Setup](#setup) |
 | `CPF_HMAC_KEY` | Chave do índice HMAC do CPF (base64 de 32 bytes, diferente da anterior), gerada por `make keys` | [Setup](#setup) |
+| `MFA_ENCRYPTION_KEY` | Chave Fernet do segredo TOTP, gerada por `make keys` e nunca trocada | [MFA](#mfa-verificação-em-duas-etapas) |
+| `MFA_ENFORCED` | 1º login exige configurar o TOTP; `false` até as telas da web (#20) | [MFA](#mfa-verificação-em-duas-etapas) |
 | `SMTP_HOST` | Servidor SMTP do notification fora do Docker | [Notificações](#notificações-por-e-mail) |
 | `SMTP_PORT` | Porta SMTP fora do Docker | [Notificações](#notificações-por-e-mail) |
 | `SMTP_USER` | Usuário SMTP, vazio no Mailpit | [Notificações](#notificações-por-e-mail) |
@@ -509,6 +515,43 @@ compose deixa o envio terminar num `docker compose stop` (pior caso de 56 s, com
 4 × `SMTP_TIMEOUT_SECONDS`), e a conta e a consulta de detecção estão em
 `docs/banco-de-dados.md` §5.4.
 
+### MFA (verificação em duas etapas)
+
+O RF04 exige um segundo fator ([ADR-009](docs/adr/0009-verificacao-em-multiplas-etapas.md)).
+Com a senha certa, o `POST /api/auth/login` não devolve sessão para quem precisa de MFA:
+
+| Situação | Resposta `200` do login | Próximo passo |
+| --- | --- | --- |
+| 1º acesso, sem TOTP (com `MFA_ENFORCED=true`) | `{"mfa_setup_required": true, "mfa_token": "..."}` | `totp/setup` e `totp/confirm` |
+| TOTP ativo | `{"mfa_required": true, "mfa_token": "...", "methods": ["totp", "email", "recovery_code"]}` | `mfa/verify` |
+| Sem TOTP e `MFA_ENFORCED=false` | o par `access_token`/`refresh_token` de sempre | — |
+
+O `mfa_token` é um JWT de 5 minutos com `aud="mfa"`. O gateway só aceita `aud="veriditi"`,
+então ele não abre nenhuma rota protegida: vai no corpo das rotas `/api/auth/mfa/*`.
+
+```http
+POST /api/auth/mfa/totp/setup    {"mfa_token": "..."}                    → {"secret", "otpauth_uri"}
+POST /api/auth/mfa/totp/confirm  {"mfa_token": "...", "code": "123456"}  → tokens + 10 recovery_codes
+POST /api/auth/mfa/email/send    {"mfa_token": "..."}                    → 202 (código no e-mail)
+POST /api/auth/mfa/verify        {"mfa_token": "...", "method": "totp" | "email" | "recovery_code", "code": "..."}
+```
+
+- **TOTP** (app autenticador): 6 dígitos, passos de 30 s, tolera ±1 passo de relógio. O
+  mesmo código não entra duas vezes. O segredo fica cifrado com a `MFA_ENCRYPTION_KEY`.
+- **E-mail**: código de 6 dígitos (template `mfa_code`), 15 min de validade, um por minuto.
+- **Recuperação**: 10 códigos `XXXX-XXXX` exibidos uma única vez no `totp/confirm`, de uso
+  único, guardados só como HMAC.
+- Cada código errado responde `400 invalid_mfa_code` com `attempts_remaining`; na 5ª falha o
+  `mfa_token` deixa de valer (`401 mfa_locked`) e é preciso entrar de novo.
+- O `GET /api/me` passa a trazer `mfa_enabled`, para a web mandar quem não configurou para
+  a tela de configuração (#20).
+- Auditoria: `auth.mfa.enabled`, `auth.mfa.succeeded`, `auth.mfa.failed`,
+  `auth.mfa.recovery_code_used` e `auth.mfa.email_code_sent`.
+
+O `MFA_ENFORCED` fica `false` no compose e no `.env.example` até as telas da web (#20)
+entrarem, porque a web de hoje ainda espera tokens no login. Quem já ativou o TOTP é
+desafiado mesmo com `false`.
+
 ### Créditos: débito e estorno
 
 A captura (#29) consome créditos pelo payment, pela rede interna, com `X-Internal-Token`
@@ -592,6 +635,8 @@ JWT nas rotas protegidas e repassa ao upstream em streaming. `/docs` e
 | `/api/auth/verify-email/resend` | POST | pública | 10 por IP, bucket separado do cadastro |
 | `/api/auth/login` | POST | pública | 5 de rajada por IP + e-mail, 1 a cada 12 s |
 | `/api/auth/refresh` | POST | pública | — |
+| `/api/auth/mfa/totp/setup`, `/api/auth/mfa/totp/confirm`, `/api/auth/mfa/verify` | POST | pública (`mfa_token` no corpo) | 20 por IP por minuto; o auth trava o `mfa_token` na 5ª falha |
+| `/api/auth/mfa/email/send` | POST | pública (`mfa_token` no corpo) | 5 por IP por minuto, mais o cooldown de 60 s do auth |
 | `/api/auth/password/forgot` | POST | pública | 10 por IP e 3 por e-mail (qualquer IP), por hora; o de IP vem antes e conta também o pedido que o de e-mail nega |
 | `/api/auth/password/reset` | POST | pública | 10 por IP por hora |
 | `/api/auth/logout` | POST | protegida | — |

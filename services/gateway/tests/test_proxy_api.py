@@ -55,6 +55,10 @@ def _login(email: str = "ana@exemplo.com") -> dict[str, Any]:
         ("POST", "/api/auth/verify-email/resend", "/auth/verify-email/resend", 202),
         ("POST", "/api/auth/login", "/auth/login", 200),
         ("POST", "/api/auth/refresh", "/auth/refresh", 200),
+        ("POST", "/api/auth/mfa/totp/setup", "/auth/mfa/totp/setup", 200),
+        ("POST", "/api/auth/mfa/totp/confirm", "/auth/mfa/totp/confirm", 200),
+        ("POST", "/api/auth/mfa/email/send", "/auth/mfa/email/send", 202),
+        ("POST", "/api/auth/mfa/verify", "/auth/mfa/verify", 200),
         ("POST", "/api/auth/password/forgot", "/auth/password/forgot", 202),
         ("POST", "/api/auth/password/reset", "/auth/password/reset", 204),
         ("POST", "/api/auth/logout", "/auth/logout", 204),
@@ -83,7 +87,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 
 def test_routing_test_covers_the_whole_table() -> None:
-    assert sum(len(r.methods) for r in ROUTES) == 15
+    assert sum(len(r.methods) for r in ROUTES) == 19
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -203,6 +207,8 @@ def _bad_tokens(make_token: TokenFactory, keys: RsaKeys, intruder: Any) -> dict[
         "expirado": make_token(iat=now - 1000, exp=now - 60),
         "iss errado": make_token(iss="outro"),
         "aud errado": make_token(aud="outro"),
+        # mfa_token do auth (#18): só vale em /api/auth/mfa/*, que lê o token do corpo
+        "mfa_token": make_token(aud="mfa"),
         "outra chave": make_token(key=intruder),
         "alg none": none,
         "hs256 com a pública": f"{hs_input}.{b64(mac)}",

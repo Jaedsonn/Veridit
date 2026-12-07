@@ -11,9 +11,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth_service.domain.entities import (
+    MfaChallengeEntity,
     PasswordResetTokenEntity,
     RefreshTokenEntity,
     UserEntity,
+    UserMfaEntity,
     VerificationCodeEntity,
 )
 from auth_service.domain.errors import (
@@ -27,10 +29,14 @@ from auth_service.domain.errors import (
 from auth_service.domain.oab import Oab
 from auth_service.models import (
     EmailVerificationCode,
+    MfaChallenge,
+    MfaChallengePurpose,
+    MfaRecoveryCode,
     PasswordResetToken,
     RefreshToken,
     RevokeReason,
     User,
+    UserMfa,
     UserStatus,
     UserType,
     VerificationPurpose,
@@ -616,3 +622,186 @@ class SqlAlchemyPasswordResetTokenRepository:
             stmt = stmt.with_for_update()
         record = await self._session.scalar(stmt.execution_options(populate_existing=True))
         return _to_reset_entity(record) if record is not None else None
+
+
+def _to_mfa_entity(model: UserMfa) -> UserMfaEntity:
+    return UserMfaEntity(
+        user_id=model.user_id,
+        totp_secret_enc=model.totp_secret_enc,
+        totp_last_step=model.totp_last_step,
+        enabled_at=model.enabled_at,
+    )
+
+
+def _to_challenge_entity(model: MfaChallenge) -> MfaChallengeEntity:
+    return MfaChallengeEntity(
+        id=model.id,
+        user_id=model.user_id,
+        purpose=model.purpose,
+        failed_attempts=model.failed_attempts,
+        expires_at=model.expires_at,
+        consumed_at=model.consumed_at,
+        created_at=model.created_at,
+    )
+
+
+def _changed(result: object) -> bool:
+    return int(getattr(result, "rowcount", 0) or 0) == 1
+
+
+class SqlAlchemyMfaRepository:
+    """Implementação SQLAlchemy de `MfaRepository` (`user_mfa` e `mfa_recovery_codes`)"""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get(self, user_id: int) -> UserMfaEntity | None:
+        record = await self._session.get(UserMfa, user_id, populate_existing=True)
+        return _to_mfa_entity(record) if record is not None else None
+
+    async def save_pending_secret(self, user_id: int, *, secret_enc: bytes, now: datetime) -> bool:
+        stmt = (
+            update(UserMfa)
+            .where(UserMfa.user_id == user_id, UserMfa.enabled_at.is_(None))
+            .values(totp_secret_enc=secret_enc, updated_at=now)
+        )
+        if _changed(await self._session.execute(stmt)):
+            await self._session.commit()
+            return True
+        if await self._session.get(UserMfa, user_id) is not None:
+            # Já ativo: o segredo em uso não é trocado por um setup novo
+            await self._session.rollback()
+            return False
+        self._session.add(
+            UserMfa(user_id=user_id, totp_secret_enc=secret_enc, created_at=now, updated_at=now)
+        )
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # Outro setup do mesmo usuário inseriu antes: troca o segredo dele
+            await self._session.rollback()
+            return await self.save_pending_secret(user_id, secret_enc=secret_enc, now=now)
+        return True
+
+    async def enable(
+        self,
+        user_id: int,
+        *,
+        last_step: int,
+        recovery_code_hashes: list[str],
+        now: datetime,
+    ) -> bool:
+        stmt = (
+            update(UserMfa)
+            .where(UserMfa.user_id == user_id, UserMfa.enabled_at.is_(None))
+            .values(enabled_at=now, totp_last_step=last_step, updated_at=now)
+        )
+        if not _changed(await self._session.execute(stmt)):
+            await self._session.rollback()
+            return False
+        self._session.add_all(
+            MfaRecoveryCode(user_id=user_id, code_hash=code_hash, created_at=now)
+            for code_hash in recovery_code_hashes
+        )
+        await self._session.commit()
+        return True
+
+    async def advance_step(self, user_id: int, *, step: int, now: datetime) -> bool:
+        stmt = (
+            update(UserMfa)
+            .where(
+                UserMfa.user_id == user_id,
+                UserMfa.enabled_at.is_not(None),
+                (UserMfa.totp_last_step.is_(None)) | (UserMfa.totp_last_step < step),
+            )
+            .values(totp_last_step=step, updated_at=now)
+        )
+        changed = _changed(await self._session.execute(stmt))
+        await self._session.commit()
+        return changed
+
+    async def consume_recovery_code(self, user_id: int, *, code_hash: str, now: datetime) -> bool:
+        stmt = (
+            update(MfaRecoveryCode)
+            .where(
+                MfaRecoveryCode.user_id == user_id,
+                MfaRecoveryCode.code_hash == code_hash,
+                MfaRecoveryCode.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+        changed = _changed(await self._session.execute(stmt))
+        await self._session.commit()
+        return changed
+
+
+class SqlAlchemyMfaChallengeRepository:
+    """Implementação SQLAlchemy de `MfaChallengeRepository`"""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        *,
+        challenge_id: uuid.UUID,
+        user_id: int,
+        purpose: MfaChallengePurpose,
+        expires_at: datetime,
+        created_ip: str | None,
+        now: datetime,
+    ) -> MfaChallengeEntity:
+        record = MfaChallenge(
+            id=challenge_id,
+            user_id=user_id,
+            purpose=purpose,
+            failed_attempts=0,
+            expires_at=expires_at,
+            created_ip=created_ip,
+            created_at=now,
+        )
+        self._session.add(record)
+        await self._session.commit()
+        return _to_challenge_entity(record)
+
+    async def get(self, challenge_id: uuid.UUID) -> MfaChallengeEntity | None:
+        record = await self._session.get(MfaChallenge, challenge_id, populate_existing=True)
+        return _to_challenge_entity(record) if record is not None else None
+
+    async def register_failure(
+        self, challenge_id: uuid.UUID, *, max_attempts: int, now: datetime
+    ) -> MfaChallengeEntity:
+        next_attempts = MfaChallenge.failed_attempts + 1
+        # consumed_at antes: o MySQL avalia o SET da esquerda para a direita e veria o
+        # failed_attempts já somado; o SQLite usa sempre o valor antigo
+        stmt = (
+            update(MfaChallenge)
+            .where(MfaChallenge.id == challenge_id, MfaChallenge.consumed_at.is_(None))
+            .ordered_values(
+                (
+                    MfaChallenge.consumed_at,
+                    case((next_attempts >= max_attempts, now), else_=MfaChallenge.consumed_at),
+                ),
+                (MfaChallenge.failed_attempts, next_attempts),
+            )
+        )
+        await self._session.execute(stmt)
+        await self._session.commit()
+        record = await self._session.get(MfaChallenge, challenge_id, populate_existing=True)
+        if record is None:
+            raise ValueError(f"Desafio de MFA {challenge_id} não encontrado.")
+        return _to_challenge_entity(record)
+
+    async def consume(self, challenge_id: uuid.UUID, *, now: datetime) -> bool:
+        stmt = (
+            update(MfaChallenge)
+            .where(
+                MfaChallenge.id == challenge_id,
+                MfaChallenge.consumed_at.is_(None),
+                MfaChallenge.expires_at > now,
+            )
+            .values(consumed_at=now)
+        )
+        changed = _changed(await self._session.execute(stmt))
+        await self._session.commit()
+        return changed

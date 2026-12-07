@@ -245,3 +245,79 @@ class PasswordResetToken(Base):
         server_default=UtcNow(),
         nullable=False,
     )
+
+
+class UserMfa(Base):
+    """Segundo fator TOTP (#18): segredo cifrado e último passo aceito (anti-replay)"""
+
+    __tablename__ = "user_mfa"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    # Fernet (MFA_ENCRYPTION_KEY); preenchido no setup, ativo só depois do confirm
+    totp_secret_enc: Mapped[bytes] = mapped_column(VarBinary(255), nullable=False)
+    # Passo de 30 s do último código aceito: o mesmo código não entra duas vezes
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger(), nullable=True)
+    enabled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow(), nullable=False
+    )
+
+
+class MfaRecoveryCode(Base):
+    """Códigos de recuperação de uso único, só como HMAC-SHA256 (exibidos uma vez)"""
+
+    __tablename__ = "mfa_recovery_codes"
+    __table_args__ = (UniqueConstraint("user_id", "code_hash"),)
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    code_hash: Mapped[str] = mapped_column(HashHex(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+
+
+class MfaChallengePurpose(enum.StrEnum):
+    # Primeiro acesso: configurar o TOTP antes de liberar a sessão
+    SETUP = "setup"
+    # Login de quem já tem MFA: provar o segundo fator
+    VERIFY = "verify"
+
+
+class MfaChallenge(Base):
+    """Estado do `mfa_token` (o JWT só carrega o id): falhas, uso único e expiração"""
+
+    __tablename__ = "mfa_challenges"
+    __table_args__ = (
+        CheckConstraint("failed_attempts >= 0", name="failed_attempts_non_negative"),
+        Index(None, "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDStr(), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    purpose: Mapped[MfaChallengePurpose] = mapped_column(
+        str_enum(MfaChallengePurpose, "purpose"), nullable=False
+    )
+    failed_attempts: Mapped[int] = mapped_column(
+        SmallInteger().with_variant(mysql.TINYINT(), "mysql"),
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    # Sessão emitida (sucesso) ou desafio travado pelas falhas: o token não serve mais
+    consumed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )

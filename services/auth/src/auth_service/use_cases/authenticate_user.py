@@ -25,6 +25,7 @@ from auth_service.ports import (
     TokenIssuer,
     UserRepository,
 )
+from auth_service.use_cases.mfa import MfaGate, SessionIssuer
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 
 
@@ -54,24 +55,25 @@ class LogoutCommand:
 
 
 class AuthenticateUser:
-    """Autentica credenciais, verifica status da conta e emite par de tokens RS256 + Refresh (#9)
+    """Autentica credenciais e verifica o status da conta (#9); o MFA decide o resto (#18)
 
-    Retorna `LoginResult` (união de tipos preparada para `MfaRequiredResult` na Sprint 2).
+    Senha certa de quem precisa de MFA devolve o desafio (`MfaRequiredResult` ou
+    `MfaSetupRequiredResult`) sem sessão; os demais recebem o par de tokens na hora.
     """
 
     def __init__(
         self,
         users: UserRepository,
-        refresh_tokens: RefreshTokenRepository,
         hasher: PasswordHasher,
-        tokens: TokenIssuer,
+        mfa_gate: MfaGate,
+        sessions: SessionIssuer,
         audit: AuditLogger,
         clock: Clock,
     ) -> None:
         self._users = users
-        self._refresh_tokens = refresh_tokens
         self._hasher = hasher
-        self._tokens = tokens
+        self._mfa_gate = mfa_gate
+        self._sessions = sessions
         self._audit = audit
         self._clock = clock
 
@@ -149,48 +151,12 @@ class AuthenticateUser:
             )
             raise AccountBlockedError()
 
-        family_id = uuid.uuid4()
-        access_token = self._tokens.issue_access_token(
-            user_id=user.id,
-            email=user.email,
-            now=now,
-            session_id=family_id,
-        )
-        raw_refresh, refresh_hash = self._tokens.generate_refresh_token()
-        expires_at = now + timedelta(days=self._tokens.refresh_ttl_days)
+        challenge = await self._mfa_gate.challenge_for(user, ctx, now=now)
+        if challenge is not None:
+            return challenge
 
-        await self._refresh_tokens.create(
-            user_id=user.id,
-            token_hash=refresh_hash,
-            family_id=family_id,
-            expires_at=expires_at,
-            created_ip=ctx.actor_ip,
-            user_agent=ctx.user_agent,
-            now=now,
-        )
-
-        await self._audit.record(
-            AuditEvent(
-                occurred_at=now,
-                service="auth",
-                action="auth.session.login_succeeded",
-                outcome=AuditOutcome.SUCCESS,
-                actor_id=user.id,
-                actor_ip=ctx.actor_ip_address,
-                request_id=ctx.request_uuid,
-                resource_type="session",
-                resource_id=str(family_id),
-            )
-        )
-
-        return AuthenticatedResult(
-            tokens=TokenPairResult(
-                access_token=access_token,
-                refresh_token=raw_refresh,
-                expires_in=self._tokens.access_ttl_seconds,
-            ),
-            user=user,
-        )
+        tokens = await self._sessions.issue(user, ctx, now=now)
+        return AuthenticatedResult(tokens=tokens, user=user)
 
 
 class RefreshSession:

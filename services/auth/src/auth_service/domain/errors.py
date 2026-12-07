@@ -198,3 +198,51 @@ class InvalidResetTokenError(DomainError):
             message="Link inválido ou expirado. Solicite um novo.",
             field="token",
         )
+
+
+class InvalidMfaTokenError(DomainError):
+    """`mfa_token` inválido, expirado, já usado ou de outra etapa (`401`): volta ao login"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="invalid_mfa_token",
+            message="A verificação expirou. Entre novamente.",
+        )
+
+
+class MfaLockedError(DomainError):
+    """5 códigos errados no mesmo `mfa_token`: ele deixa de valer (`401`)"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="mfa_locked",
+            message="Muitas tentativas com código incorreto. Entre novamente.",
+        )
+
+
+class InvalidMfaCodeError(DomainError):
+    """Código do segundo fator não confere (`400`), com as tentativas que restam"""
+
+    def __init__(self, attempts_remaining: int) -> None:
+        super().__init__(code="invalid_mfa_code", message="Código incorreto.", field="code")
+        self.attempts_remaining = attempts_remaining
+
+
+class MfaSetupNotStartedError(DomainError):
+    """Confirmação sem `POST /auth/mfa/totp/setup` antes (`400`)"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="mfa_setup_not_started",
+            message="Gere o QR Code antes de confirmar o código.",
+        )
+
+
+class MfaAlreadyEnabledError(DomainError):
+    """Setup de quem já tem o TOTP ativo (`409`)"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="mfa_already_enabled",
+            message="A verificação em duas etapas já está ativa nesta conta.",
+        )

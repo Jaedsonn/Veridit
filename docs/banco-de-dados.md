@@ -35,6 +35,7 @@ erDiagram
   USERS ||--o{ REFRESH_TOKENS : "abre sessoes"
   USERS ||--o| USER_MFA : "configura"
   USERS ||--o{ MFA_RECOVERY_CODES : "possui"
+  USERS ||--o{ MFA_CHALLENGES : "desafia"
   USERS ||--o{ PASSWORD_RESET_TOKENS : "solicita"
   USERS ||..o| CREDIT_WALLETS : "ref logica"
   USERS ||..o{ ORDERS : "ref logica"
@@ -107,6 +108,14 @@ erDiagram
     varbinary totp_secret_enc
     bigint totp_last_step
     datetime enabled_at
+  }
+  MFA_CHALLENGES {
+    char id PK "UUID = jti do mfa_token"
+    bigint user_id FK
+    enum purpose "setup | verify"
+    tinyint failed_attempts
+    datetime expires_at
+    datetime consumed_at
   }
   CREDIT_PACKAGES {
     int id PK
@@ -617,6 +626,55 @@ CREATE TABLE evidence_files (
 - `retention_until` é a menor data de Object Lock entre os arquivos, lida do `HEAD` de cada versão gravada. O `storage-svc` não define retenção (a policy nega `PutObjectRetention`): vale a retenção padrão do bucket.
 - Com o Object Lock, objeto concluído não sai do bucket. Por isso os arquivos sobem por *multipart upload* e só são concluídos depois que todos chegaram com o hash conferido: um `X-Content-SHA256` divergente aborta os envios e nada fica gravado (422 `hash_mismatch`). Se o `INSERT` falhar depois do envio concluído, as versões ficam órfãs no bucket até o fim da retenção; o log registra a captura.
 
+### 5.11 `veriditi.user_mfa`, `mfa_recovery_codes` e `mfa_challenges` (dono: auth, #18)
+
+Migration `0007` do auth. O `auth_svc` tem `SELECT, INSERT, UPDATE` nas três, sem `DELETE`: o MFA não é desligado nesta entrega e códigos usados e desafios ficam como histórico.
+
+```sql
+CREATE TABLE user_mfa (
+  user_id         BIGINT         NOT NULL,
+  totp_secret_enc VARBINARY(255) NOT NULL,
+  totp_last_step  BIGINT         NULL,
+  enabled_at      DATETIME(6)    NULL,
+  created_at      DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at      DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_user_mfa PRIMARY KEY (user_id),
+  CONSTRAINT fk_user_mfa_user_id_users FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
+CREATE TABLE mfa_recovery_codes (
+  id         BIGINT      NOT NULL AUTO_INCREMENT,
+  user_id    BIGINT      NOT NULL,
+  code_hash  CHAR(64)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  used_at    DATETIME(6) NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_mfa_recovery_codes PRIMARY KEY (id),
+  CONSTRAINT uq_mfa_recovery_codes_user_id_code_hash UNIQUE (user_id, code_hash),
+  CONSTRAINT fk_mfa_recovery_codes_user_id_users FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
+CREATE TABLE mfa_challenges (
+  id              CHAR(36)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_id         BIGINT      NOT NULL,
+  purpose         ENUM('setup','verify') NOT NULL,
+  failed_attempts TINYINT     NOT NULL DEFAULT 0,
+  expires_at      DATETIME(6) NOT NULL,
+  consumed_at     DATETIME(6) NULL,
+  created_ip      VARCHAR(45) NULL,
+  created_at      DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_mfa_challenges PRIMARY KEY (id),
+  CONSTRAINT fk_mfa_challenges_user_id_users FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT ck_mfa_challenges_failed_attempts_non_negative CHECK (failed_attempts >= 0),
+  INDEX ix_mfa_challenges_user_id (user_id)
+);
+```
+
+- `user_mfa.totp_secret_enc` é um token Fernet (`MFA_ENCRYPTION_KEY`). A linha nasce no `totp/setup` com `enabled_at` nulo; repetir o setup troca o segredo só enquanto não ativado (`UPDATE … WHERE enabled_at IS NULL`). O `totp/confirm` ativa com `UPDATE … SET enabled_at = :now, totp_last_step = :passo WHERE user_id = :u AND enabled_at IS NULL` e grava os 10 códigos de recuperação na mesma transação.
+- **Anti-replay do TOTP**: `UPDATE user_mfa SET totp_last_step = :passo WHERE user_id = :u AND enabled_at IS NOT NULL AND (totp_last_step IS NULL OR totp_last_step < :passo)`. Zero linhas é código repetido ou de passo anterior, também com duas requisições simultâneas.
+- **Recuperação**: só o HMAC-SHA256 (`VERIFICATION_PEPPER`) do código normalizado. O uso é `UPDATE … SET used_at = :now WHERE user_id = :u AND code_hash = :h AND used_at IS NULL`.
+- **`mfa_challenges`** guarda o estado do `mfa_token`: o JWT leva o `id` no `jti` e não pode ser revogado sozinho. Cada código errado faz `UPDATE … SET consumed_at = CASE WHEN failed_attempts + 1 >= 5 THEN :now ELSE consumed_at END, failed_attempts = failed_attempts + 1 WHERE id = :id AND consumed_at IS NULL`. O `consumed_at` vem antes no `SET` porque o MySQL avalia as atribuições da esquerda para a direita (teste com MySQL real em `services/auth/tests/mysql/test_mfa_mysql.py`). O sucesso consome o desafio com `WHERE consumed_at IS NULL AND expires_at > :now`: só uma requisição leva a sessão.
+- O código de MFA por e-mail reaproveita `email_verification_codes` com `purpose = 'mfa'` (§5.2), com o mesmo cooldown e limite por hora do reenvio da verificação.
+
 ## 6. Índices e as consultas que eles atendem
 
 Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não aparecem na tabela. O InnoDB exige índice na coluna de FK, e os índices compostos abaixo já começam por ela.
@@ -661,7 +719,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `users` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: usuário vira `blocked`) | 1 |
 | `email_verification_codes`, `refresh_tokens` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE, DELETE (expurgo de expirados) | 1 |
 | `password_reset_tokens` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE, DELETE (expurgo de expirados) | 2 |
-| `user_mfa`, `mfa_recovery_codes` | veriditi | auth | `auth_svc` | a definir na issue (#18) | 2 |
+| `user_mfa`, `mfa_recovery_codes`, `mfa_challenges` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**) | 2 |
 | `notifications_sent` | veriditi | notification | `notification_svc` | SELECT, INSERT, UPDATE | 1 |
 | `credit_packages` | veriditi | payment | `payment_svc` | SELECT (o catálogo muda por migration) | 1 (REQ05) |
 | `orders`, `credit_wallets` | veriditi | payment | `payment_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: pedido muda de status) | 1 (REQ05) |
@@ -791,6 +849,7 @@ Já na Sprint 2:
 | payment | `0002` | `0001` | #22 | `orders` + GRANT `SELECT, INSERT, UPDATE` |
 | payment | `0003` | `0002` | #73 | `credit_wallets` (`SELECT, INSERT, UPDATE`) e `credit_ledger` (`SELECT, INSERT`) |
 | storage / `alembic_version_storage` | `0001` | — | #27 | `evidences` e `evidence_files` + GRANT `SELECT, INSERT` ao `storage_svc` |
+| auth | `0007` | `0006` | #18 | `user_mfa`, `mfa_recovery_codes` e `mfa_challenges` + GRANT `SELECT, INSERT, UPDATE` |
 | auth | `0006` | `0005` | #60 | `user_type`, `cpf_enc`, `cpf_hmac` e as colunas da OAB em `users`, com `uq_users_cpf_hmac`, `uq_users_oab_uf_oab_number` e `ck_users_oab_matches_type`; falha se `users` tiver linhas (dev: `make reset`) |
 
 ## 13. Sprint 2: notas do modelo lógico
@@ -837,11 +896,14 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #9 | `family_id` sem índice; o harness sugeria um | Sem índice na Sprint 1 | O reuso revoga por usuário; nenhuma consulta usa `family_id` |
 | #19 | `token_hash CHAR(64)`, `DATETIME`, `used_at`, FK sem regra, `requested_ip` sem tipo de charset | `CHAR(64)` ascii_bin (`HashHex`), `DATETIME(6)` UTC, `consumed_at`, FK `RESTRICT` nomeada, índice `(user_id, consumed_at)` | Convenções do #41. `consumed_at` cobre o token usado **e** o substituído, como em `email_verification_codes`; o índice atende a invalidação dos anteriores |
 | #19 | Revogar todas as sessões, sem motivo | `revoke_reason = 'password_reset'` (fim do ENUM) | Distingue o reset de logout e de roubo na trilha de sessões |
-| #19 | "O MFA continua exigido no próximo login" | Não se aplica ainda | O MFA (#18, `user_mfa`) não existe. O reset não toca em tabela de MFA; quando o #18 entrar, um teste precisa provar que o login depois do reset continua pedindo o 2º fator |
+| #19 | "O MFA continua exigido no próximo login" | O reset não toca em `user_mfa`; o login seguinte continua desafiado pelo #18 | O desafio depende só de `user_mfa.enabled_at`, que o reset não muda |
 | #19 | Auditoria só com os nomes das ações | `reset_requested` também com `outcome=failure` (conta inexistente ou não ativa) e `reset_failed` com `metadata.reason` (`malformed`, `not_found`, `expired`, `consumed`, `account_not_active`) | A resposta é a mesma para todos os casos; a trilha guarda o motivo, nunca o e-mail nem o token |
 | #60 | "CPF guardado cifrado" | `cpf_enc` (AES-256-GCM com byte de versão e AAD fixo) + `cpf_hmac` (HMAC-SHA256 com chave separada) | Cifra com nonce aleatório não serve de UNIQUE e hash sem chave é revertido por força bruta (ADR-024) |
 | #60 | OAB sem modelo físico | Colunas nulas em `users`, CHECK por tipo e UNIQUE `(oab_uf, oab_number)` | Uma inscrição por advogado nesta entrega; a tabela de várias inscrições e o status de verificação ficam para o #64 |
 | #60 | Usuários existentes sem CPF | A `0006` falha com mensagem se `users` não estiver vazia | Sem ambiente implantado (#17); em dev, `make reset` |
+| #18 | DDL com `user_mfa` e `mfa_recovery_codes` | Mais `mfa_challenges`, `created_at`/`updated_at`, `DATETIME(6)` UTC, hash em `CHAR(64)` ascii_bin, FKs nomeadas e `UNIQUE (user_id, code_hash)` | "5 falhas ⇒ `mfa_token` invalidado" precisa de estado: um JWT não é revogável. O desafio também torna o token de uso único |
+| #18 | `methods: ["totp","email"]` | `["totp", "email", "recovery_code"]` | O código de recuperação também é um método do `mfa/verify` (`RecoveryCodeFactor`) |
+| #18 | "O primeiro login exige configurar MFA" | Ligado por `MFA_ENFORCED` (padrão `true` no código, `false` no compose até a #20) | A web atual espera tokens no login; quem já ativou o TOTP é sempre desafiado |
 | #27 | `evidences` com `object_key`, `sha256`, `size_bytes`, `content_type` e `version_id` | Esses campos ficam em `evidence_files`, uma linha por arquivo (o manifest incluído); `evidences` guarda o `manifest_sha256` e a retenção. `content_type` entrou no DER | Uma prova tem vários arquivos (DER do #41); com o manifest como linha, um só índice atende a verificação por hash de arquivo e de prova |
 | #27 | `X-Content-SHA256` divergente: "objeto descartado" | Os arquivos só são concluídos (`CompleteMultipartUpload`) depois de todos os hashes conferidos; a divergência aborta os envios | Com Object Lock COMPLIANCE e a policy sem `DeleteObject`, objeto gravado não pode ser apagado |
 | #27 | `X-Content-SHA256` como header da requisição | Header de cada parte do multipart | Uma requisição leva vários arquivos, cada um com o seu hash |

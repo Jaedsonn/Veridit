@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth_service.adapters.clock import SystemClock
 from auth_service.adapters.password_hasher import Argon2PasswordHasher
 from auth_service.adapters.repositories import (
+    SqlAlchemyMfaChallengeRepository,
+    SqlAlchemyMfaRepository,
     SqlAlchemyPasswordResetTokenRepository,
     SqlAlchemyRefreshTokenRepository,
     SqlAlchemyUserRepository,
@@ -23,15 +25,20 @@ from auth_service.adapters.token_issuer import PyJwtTokenIssuer
 from auth_service.config import Settings
 from auth_service.domain.entities import RequestContext
 from auth_service.domain.password_policy import PasswordPolicy
+from auth_service.domain.recovery_code import RecoveryCodeService
 from auth_service.domain.reset_token import ResetTokenService
 from auth_service.domain.verification_code import VerificationCodeService
 from auth_service.ports import (
     Clock,
     CpfProtector,
+    MfaChallengeRepository,
+    MfaRepository,
     PasswordHasher,
     PasswordResetTokenRepository,
     RefreshTokenRepository,
+    SecretCipher,
     TokenIssuer,
+    TotpGenerator,
     UserRepository,
     VerificationCodeRepository,
 )
@@ -47,6 +54,19 @@ from auth_service.use_cases import (
     ResetPassword,
     UpdateProfile,
     VerifyEmail,
+)
+from auth_service.use_cases.mfa import (
+    ChallengeGuard,
+    ConfirmTotpSetup,
+    EmailCodeFactor,
+    MfaGate,
+    RecoveryCodeFactor,
+    SecondFactor,
+    SendMfaEmailCode,
+    SessionIssuer,
+    StartTotpSetup,
+    TotpFactor,
+    VerifyMfa,
 )
 from veriditi_common.audit import AuditLoggerDep, get_audit_logger
 from veriditi_common.middleware import client_ip, current_request_id
@@ -106,6 +126,22 @@ def get_cpf_protector(request: Request) -> CpfProtector:
     return protector
 
 
+def get_secret_cipher(request: Request) -> SecretCipher:
+    cipher: SecretCipher = request.app.state.secret_cipher
+    return cipher
+
+
+def get_totp(request: Request) -> TotpGenerator:
+    totp: TotpGenerator = request.app.state.totp
+    return totp
+
+
+def get_recovery_code_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> RecoveryCodeService:
+    return RecoveryCodeService(pepper=settings.pepper)
+
+
 def get_request_context(request: Request) -> RequestContext:
     raw_ua = request.headers.get("user-agent")
     user_agent = raw_ua.strip()[:255] if raw_ua and raw_ua.strip() else None
@@ -126,6 +162,9 @@ ResetTokenServiceDep = Annotated[ResetTokenService, Depends(get_reset_token_serv
 TokenIssuerDep = Annotated[TokenIssuer, Depends(get_token_issuer)]
 CpfProtectorDep = Annotated[CpfProtector, Depends(get_cpf_protector)]
 RequestContextDep = Annotated[RequestContext, Depends(get_request_context)]
+SecretCipherDep = Annotated[SecretCipher, Depends(get_secret_cipher)]
+TotpDep = Annotated[TotpGenerator, Depends(get_totp)]
+RecoveryCodeServiceDep = Annotated[RecoveryCodeService, Depends(get_recovery_code_service)]
 
 
 def get_user_repository(session: SessionDep) -> UserRepository:
@@ -144,7 +183,17 @@ def get_password_reset_token_repository(session: SessionDep) -> PasswordResetTok
     return SqlAlchemyPasswordResetTokenRepository(session)
 
 
+def get_mfa_repository(session: SessionDep) -> MfaRepository:
+    return SqlAlchemyMfaRepository(session)
+
+
+def get_mfa_challenge_repository(session: SessionDep) -> MfaChallengeRepository:
+    return SqlAlchemyMfaChallengeRepository(session)
+
+
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
+MfaRepoDep = Annotated[MfaRepository, Depends(get_mfa_repository)]
+ChallengeRepoDep = Annotated[MfaChallengeRepository, Depends(get_mfa_challenge_repository)]
 CodeRepoDep = Annotated[VerificationCodeRepository, Depends(get_verification_code_repository)]
 RefreshRepoDep = Annotated[RefreshTokenRepository, Depends(get_refresh_token_repository)]
 ResetRepoDep = Annotated[PasswordResetTokenRepository, Depends(get_password_reset_token_repository)]
@@ -213,22 +262,120 @@ def get_resend_code_use_case(
     )
 
 
+def get_session_issuer(
+    refresh_tokens: RefreshRepoDep, tokens: TokenIssuerDep, audit: AuditLoggerDep
+) -> SessionIssuer:
+    return SessionIssuer(refresh_tokens=refresh_tokens, tokens=tokens, audit=audit)
+
+
+def get_mfa_gate(
+    mfa: MfaRepoDep, challenges: ChallengeRepoDep, tokens: TokenIssuerDep, settings: SettingsDep
+) -> MfaGate:
+    return MfaGate(
+        mfa,
+        challenges,
+        tokens,
+        enforced=settings.mfa_enforced,
+        token_ttl_seconds=settings.mfa_token_ttl_seconds,
+    )
+
+
+def get_challenge_guard(
+    users: UserRepoDep,
+    challenges: ChallengeRepoDep,
+    tokens: TokenIssuerDep,
+    audit: AuditLoggerDep,
+    settings: SettingsDep,
+) -> ChallengeGuard:
+    return ChallengeGuard(users, challenges, tokens, audit, max_attempts=settings.mfa_max_attempts)
+
+
+SessionIssuerDep = Annotated[SessionIssuer, Depends(get_session_issuer)]
+MfaGateDep = Annotated[MfaGate, Depends(get_mfa_gate)]
+ChallengeGuardDep = Annotated[ChallengeGuard, Depends(get_challenge_guard)]
+
+
 def get_authenticate_user_use_case(
     users: UserRepoDep,
-    refresh_tokens: RefreshRepoDep,
     hasher: PasswordHasherDep,
-    tokens: TokenIssuerDep,
+    mfa_gate: MfaGateDep,
+    sessions: SessionIssuerDep,
     audit: AuditLoggerDep,
     clock: ClockDep,
 ) -> AuthenticateUser:
     return AuthenticateUser(
         users=users,
-        refresh_tokens=refresh_tokens,
         hasher=hasher,
-        tokens=tokens,
+        mfa_gate=mfa_gate,
+        sessions=sessions,
         audit=audit,
         clock=clock,
     )
+
+
+def get_start_totp_setup_use_case(
+    guard: ChallengeGuardDep,
+    mfa: MfaRepoDep,
+    cipher: SecretCipherDep,
+    totp: TotpDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+) -> StartTotpSetup:
+    return StartTotpSetup(guard, mfa, cipher, totp, clock, issuer=settings.totp_issuer)
+
+
+def get_confirm_totp_setup_use_case(
+    guard: ChallengeGuardDep,
+    mfa: MfaRepoDep,
+    cipher: SecretCipherDep,
+    totp: TotpDep,
+    recovery: RecoveryCodeServiceDep,
+    sessions: SessionIssuerDep,
+    audit: AuditLoggerDep,
+    clock: ClockDep,
+) -> ConfirmTotpSetup:
+    return ConfirmTotpSetup(guard, mfa, cipher, totp, recovery, sessions, audit, clock)
+
+
+def get_send_mfa_email_code_use_case(
+    guard: ChallengeGuardDep,
+    codes: CodeRepoDep,
+    code_service: CodeServiceDep,
+    notifier: NotifierDep,
+    audit: AuditLoggerDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+) -> SendMfaEmailCode:
+    return SendMfaEmailCode(
+        guard,
+        codes,
+        code_service,
+        notifier,
+        audit,
+        clock,
+        cooldown_seconds=settings.verification_resend_cooldown_seconds,
+        max_per_hour=settings.verification_max_resends_per_hour,
+    )
+
+
+def get_verify_mfa_use_case(
+    guard: ChallengeGuardDep,
+    mfa: MfaRepoDep,
+    cipher: SecretCipherDep,
+    totp: TotpDep,
+    codes: CodeRepoDep,
+    code_service: CodeServiceDep,
+    recovery: RecoveryCodeServiceDep,
+    sessions: SessionIssuerDep,
+    audit: AuditLoggerDep,
+    clock: ClockDep,
+) -> VerifyMfa:
+    factors: list[SecondFactor] = [
+        TotpFactor(mfa, cipher, totp),
+        EmailCodeFactor(codes, code_service),
+        RecoveryCodeFactor(mfa, recovery),
+    ]
+    return VerifyMfa(guard, factors, sessions, audit, clock)
 
 
 def get_refresh_session_use_case(
@@ -261,8 +408,10 @@ def get_logout_user_use_case(
     )
 
 
-def get_profile_use_case(users: UserRepoDep, cpf_protector: CpfProtectorDep) -> GetProfile:
-    return GetProfile(users=users, cpf_protector=cpf_protector)
+def get_profile_use_case(
+    users: UserRepoDep, cpf_protector: CpfProtectorDep, mfa: MfaRepoDep
+) -> GetProfile:
+    return GetProfile(users=users, cpf_protector=cpf_protector, mfa=mfa)
 
 
 def get_update_profile_use_case(
@@ -270,8 +419,11 @@ def get_update_profile_use_case(
     audit: AuditLoggerDep,
     clock: ClockDep,
     cpf_protector: CpfProtectorDep,
+    mfa: MfaRepoDep,
 ) -> UpdateProfile:
-    return UpdateProfile(users=users, audit=audit, clock=clock, cpf_protector=cpf_protector)
+    return UpdateProfile(
+        users=users, audit=audit, clock=clock, cpf_protector=cpf_protector, mfa=mfa
+    )
 
 
 def get_change_password_use_case(

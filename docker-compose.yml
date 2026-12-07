@@ -222,6 +222,9 @@ services:
       VERIFICATION_PEPPER: ${VERIFICATION_PEPPER:-change-me-verification-pepper}
       CPF_ENCRYPTION_KEY: ${CPF_ENCRYPTION_KEY:-}
       CPF_HMAC_KEY: ${CPF_HMAC_KEY:-}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+      # true quando as telas de MFA da web (#20) entrarem; quem já ativou é sempre desafiado
+      MFA_ENFORCED: ${MFA_ENFORCED:-false}
       JWT_ISSUER: ${JWT_ISSUER:-veriditi-auth}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-veriditi}
     healthcheck: *ready
