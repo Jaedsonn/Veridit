@@ -288,6 +288,7 @@ class EvidenceUpload:
             "user_agent": capture.user_agent,
             "egress_ip": capture.egress_ip,
             "system_version": self._owner.system_version,
+            "details": capture.details,
             "files": [
                 {
                     "kind": f.kind.value,

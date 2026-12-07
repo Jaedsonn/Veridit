@@ -24,7 +24,7 @@ from storage_service.schemas import CaptureMetadataIn
 from storage_service.use_cases.store_evidence import EvidenceUpload
 
 METADATA_FIELD: Final = "metadata"
-MAX_METADATA_BYTES: Final = 16 * 1024
+MAX_METADATA_BYTES: Final = 96 * 1024
 SHA256_HEADER: Final = b"x-content-sha256"
 _HEX = frozenset("0123456789abcdef")
 
@@ -117,7 +117,7 @@ class _Reader:
         if self._part == METADATA_FIELD:
             self._metadata += data
             if len(self._metadata) > MAX_METADATA_BYTES:
-                raise InvalidEvidenceError("Metadados acima de 16 KiB.")
+                raise InvalidEvidenceError("Metadados acima de 96 KiB.")
             return
         assert self.upload is not None
         await self.upload.write(data)

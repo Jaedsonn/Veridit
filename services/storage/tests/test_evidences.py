@@ -253,7 +253,7 @@ async def test_metadata_must_come_first_and_only_once(client: AsyncClient) -> No
         (body(), "Faltou"),
         (body(("metadata", "application/json", meta)), "ao menos um arquivo"),
         (body(("metadata", "application/json", b"{nao json")), "metadata"),
-        (body(("metadata", "application/json", b"x" * (17 * 1024))), "16 KiB"),
+        (body(("metadata", "application/json", b"x" * (97 * 1024))), "96 KiB"),
         (f"--{boundary}\r\nlixo sem headers".encode(), "malformado"),
     ]:
         res = await client.post("/internal/evidences", content=content, headers=headers)
@@ -312,3 +312,19 @@ async def test_object_store_down_is_503_and_aborts(
     assert res.json()["detail"]["code"] == "object_store_unavailable"
     assert [u.state for u in store.uploads] == ["aborted"]
     assert await _count(db, EvidenceRecord) == 0
+
+
+async def test_browser_details_go_into_the_manifest(
+    client: AsyncClient, store: InMemoryObjectStore
+) -> None:
+    details = {"final_url": "https://exemplo.com.br/x", "http_status": 200, "requests_total": 3}
+
+    res = await _post(client, {"html": _part(HTML, "text/html")}, _metadata(details=details))
+
+    assert res.status_code == 201, res.text
+    manifest = json.loads(store.latest(f"7/{CAPTURE_ID}/manifest.json"))
+    assert manifest["details"] == details
+
+    too_big = _metadata(capture_id=str(uuid.uuid4()), details={"x": "a" * (65 * 1024)})
+    res = await _post(client, {"html": _part(HTML, "text/html")}, too_big)
+    assert res.status_code == 422
