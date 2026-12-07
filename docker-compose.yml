@@ -8,6 +8,8 @@ x-secrets:
   payment-db-password: &payment-db-password "${PAYMENT_DB_PASSWORD:?defina PAYMENT_DB_PASSWORD no .env (make install copia o .env.example)}"
   logs-db-password: &logs-db-password "${LOGS_DB_PASSWORD:?defina LOGS_DB_PASSWORD no .env (make install copia o .env.example)}"
   internal-api-token: &internal-api-token "${INTERNAL_API_TOKEN:?defina INTERNAL_API_TOKEN no .env (make install copia o .env.example)}"
+  minio-root-password: &minio-root-password "${MINIO_ROOT_PASSWORD:?defina MINIO_ROOT_PASSWORD no .env (make install copia o .env.example)}"
+  storage-s3-secret-key: &storage-s3-secret-key "${STORAGE_S3_SECRET_KEY:?defina STORAGE_S3_SECRET_KEY no .env (make install copia o .env.example)}"
 
 x-db: &db
   DB_HOST: mysql
@@ -69,6 +71,50 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+  # Object Storage das provas (#26, ADR-019): MinIO compilado do código oficial em
+  # docker/minio. Console em :9001 só em dev; em produção só a rede interna (#17)
+  minio:
+    image: veriditi-minio
+    pull_policy: build
+    build:
+      context: docker/minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-veriditi-admin}
+      MINIO_ROOT_PASSWORD: *minio-root-password
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  # Bucket evidences com Object Lock COMPLIANCE, privado, e o usuário do serviço de
+  # armazenamento (docker/minio/init.sh, idempotente)
+  minio-init:
+    image: veriditi-minio
+    pull_policy: never
+    command: ["sh", "/opt/veriditi/init.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-veriditi-admin}
+      MINIO_ROOT_PASSWORD: *minio-root-password
+      STORAGE_S3_ACCESS_KEY: ${STORAGE_S3_ACCESS_KEY:-storage-svc}
+      STORAGE_S3_SECRET_KEY: *storage-s3-secret-key
+      EVIDENCE_RETENTION_DAYS: ${EVIDENCE_RETENTION_DAYS:-1}
+      # Só o `make backup-evidences` usa (docker/minio/backup.sh)
+      BACKUP_S3_URL: ${BACKUP_S3_URL:-}
+      BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:-}
+      BACKUP_S3_SECRET_KEY: ${BACKUP_S3_SECRET_KEY:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+    depends_on:
+      minio:
+        condition: service_healthy
 
   auth-migrate:
     image: veriditi-auth
@@ -279,3 +325,4 @@ services:
 
 volumes:
   mysql-data:
+  minio-data:

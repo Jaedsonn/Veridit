@@ -42,6 +42,22 @@ jobs:
       - run: uv sync --frozen
       - run: make db-test
 
+  # MinIO compilado do código oficial (docker/minio) e a prova do Object Lock (#26)
+  object-storage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: docker/minio
+          tags: veriditi-minio
+          load: true
+          push: false
+          cache-from: type=gha,scope=minio
+          cache-to: type=gha,mode=max,scope=minio
+      - run: make storage-test-lock STORAGE_BUILD=0
+
   web:
     runs-on: ubuntu-latest
     steps:
