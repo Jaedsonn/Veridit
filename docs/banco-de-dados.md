@@ -711,6 +711,7 @@ CREATE TABLE captures (
   id              CHAR(36)      CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   user_id         BIGINT        NOT NULL,
   type            ENUM('screenshot','video') NOT NULL,
+  device          ENUM('desktop','mobile') NOT NULL DEFAULT 'desktop',  -- migration 0002 (#30)
   title           VARCHAR(120)  NOT NULL,
   url             VARCHAR(2048) NOT NULL,
   notes           VARCHAR(500)  NULL,
@@ -919,6 +920,7 @@ Já na Sprint 2:
 | payment | `0003` | `0002` | #73 | `credit_wallets` (`SELECT, INSERT, UPDATE`) e `credit_ledger` (`SELECT, INSERT`) |
 | storage / `alembic_version_storage` | `0001` | — | #27 | `evidences` e `evidence_files` + GRANT `SELECT, INSERT` ao `storage_svc` |
 | capture / `alembic_version_capture` | `0001` | — | #29 | `captures` + GRANT `SELECT, INSERT, UPDATE` ao `capture_svc` |
+| capture | `0002` | `0001` | #30 | `device` (`desktop`/`mobile`) em `captures`, com DEFAULT `desktop` |
 | storage | `0002` | `0001` | #28 | `title`, `url`, `started_at` e `finished_at` em `evidences` + `ix_evidences_user_id_created_at_id`; falha se `evidences` tiver linhas (dev: `make reset`) |
 | monitoring | `0002` | `0001` | #34 | `prev_hash` e `hash` em `audit_events` (com o encadeamento dos eventos existentes), `audit_chain_head` + GRANT `SELECT, UPDATE` e os índices `(actor_id, id)` e `(resource_type, resource_id)` |
 | auth | `0007` | `0006` | #18 | `user_mfa`, `mfa_recovery_codes` e `mfa_challenges` + GRANT `SELECT, INSERT, UPDATE` |
@@ -948,6 +950,8 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #29 | `capture_prices` no payment (DER do #41) | Preço por tipo na configuração do capture e gravado em `captures.credits_charged` | Nenhum requisito define o preço nem a mudança dele; uma tabela entra quando houver tela de administração. O estorno usa o valor gravado |
 | #29 | Auditoria `capture.requested`, `capture.started`… | `capture.capture.requested`, `.started`, `.completed` e `.failed` | O `AuditEvent` exige `<serviço>.<entidade>.<verbo>` |
 | #29 | DDL sem `title`, sem `idempotency_key` e com `requested_at` como `ix_user_time` | `title` obrigatório (REQ08), `UNIQUE (user_id, idempotency_key)`, `manifest_sha256` e índice `(user_id, requested_at, id)` | Alinhamento da #70 e pedido idempotente, como em `orders` |
+| #30 | Imagem do worker em `mcr.microsoft.com/playwright/python` | Estágio `worker` do Dockerfile do capture sobre `python:3.12-slim`, com `playwright install --with-deps --only-shell chromium` | O navegador instalado é sempre o da versão do pacote no `uv.lock`, sem casar a tag da imagem com a biblioteca |
+| #30 | "data/hora UTC (NTP do servidor)" e "IP de saída" | Relógio do worker (`clock: utc-ntp` no manifest) e `CAPTURE_EGRESS_IP` ou o IP da interface | O host sincroniza por NTP; o IP público atrás de NAT só a configuração conhece |
 | #28 | REQ12/REQ13: título, status e "usuário responsável" na listagem e no detalhe | `title`, `url`, `started_at` e `finished_at` copiados do manifest para `evidences`; o status de uma prova é sempre concluída, e as capturas em andamento ou com falha vêm do capture (#29). O responsável é o e-mail da sessão (só o dono vê a prova) | Listar sem abrir o bucket; o storage não lê tabela do capture nem do auth (§7) |
 | #28 | `POST /api/verify` "recebe um arquivo (até 200 MB)" | JSON com o hash ou o arquivo em `application/octet-stream`; o limite de 200 MB vale só nessa rota do gateway | A web calcula o hash no navegador e não envia o arquivo (privacidade); o octet-stream evita o parser multipart para um único arquivo |
 | #28 | REQ15: o relatório do registro no `.zip` | Fica para a #117 (RF27) | O pacote já leva arquivos, manifest, README e a linha do tempo |
