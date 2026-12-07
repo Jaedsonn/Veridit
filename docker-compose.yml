@@ -232,6 +232,7 @@ services:
       SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
       SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-10}
       WEB_URL: ${WEB_URL:-http://localhost:3000}
+      TEMPLATE_PREVIEW: ${TEMPLATE_PREVIEW:-false}
     stop_grace_period: 65s
     healthcheck: *ready
     depends_on:

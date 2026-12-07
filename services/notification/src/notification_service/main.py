@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from notification_service.adapters.jinja_renderer import JinjaEmailRenderer
 from notification_service.adapters.smtp_sender import SmtpEmailSender, message_id_factory
 from notification_service.adapters.sqlalchemy_repo import SqlAlchemyNotificationRepository
-from notification_service.api import notifications
+from notification_service.api import notifications, templates
 from notification_service.catalog import build_registry
 from notification_service.config import Settings, get_settings
 from notification_service.dependencies import get_session
@@ -72,6 +72,7 @@ def create_app(
         await app.state.db.dispose()
 
     app = FastAPI(title=f"{settings.service_name} service", lifespan=lifespan)
+    app.state.settings = settings
     app.state.registry = build_registry()
     app.state.renderer = JinjaEmailRenderer(web_url=settings.web_url)
     # Fail-fast: template registrado sem os 3 arquivos derruba a subida, não o 1º envio
@@ -84,6 +85,7 @@ def create_app(
     install_internal_auth(app, token)
     app.include_router(build_health_router(get_session))
     app.include_router(notifications.router)
+    app.include_router(templates.router)
     # Dentro do RequestContextMiddleware: o 413 também leva X-Request-ID e entra no log
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_BODY_BYTES)
     app.add_middleware(RequestContextMiddleware)
