@@ -54,7 +54,7 @@ Os itens que só se conferem no navegador foram conferidos na #69: cadastro com 
 | RF01 | Cadastro de conta (nome, e-mail, senha; tipo, CPF e OAB no RF22) | Autenticação | [002](adr/0002-seguranca.md) | 4.2.1 | 1 | implementado | #7, #13 |
 | RF02 | Verificação de e-mail por código | Autenticação + Notificação | [007](adr/0007-verificacao-do-email-do-usuario.md) | 4.2.1 | 1 | implementado | #8, #13 |
 | RF03 | Login/logout com sessão JWT | Autenticação | [002](adr/0002-seguranca.md), [017](adr/0017-aplicacao-web-nextjs-com-bff.md) | 4.2.1 | 1 | implementado | #9, #14 |
-| RF04 | MFA obrigatório (TOTP / e-mail) | Autenticação | [009](adr/0009-verificacao-em-multiplas-etapas.md) | 4.2.1 | 2 | planejado | #18, #20 |
+| RF04 | MFA obrigatório (TOTP / e-mail) | Autenticação | [009](adr/0009-verificacao-em-multiplas-etapas.md) | 4.2.1 | 2 | em andamento (TOTP, código por e-mail, recuperação e login em 2 etapas prontos no auth e no gateway pela #18; faltam as telas da web, #20, que ligam o `MFA_ENFORCED`) | #18, #20 |
 | RF05 | Recuperação de senha por link via e-mail | Autenticação + Notificação | [008](adr/0008-recuperacao-da-conta-por-link-via-email.md) | 4.2.1 | 1 | implementado | #19, #20 |
 | RF06 | Perfil do usuário (ver/editar; tipo, CPF mascarado e OAB no RF22) | Autenticação | — | 4.2.1 | 1 | implementado | #10, #14 |
 | RF07 | Catálogo de pacotes de créditos (D2) | Pagamento | — | 4.2.2 | 1 | implementado | #21, #25 |
