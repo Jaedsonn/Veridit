@@ -194,6 +194,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `CAPTURE_PRICE_SCREENSHOT`, `CAPTURE_PRICE_VIDEO` | Créditos por captura de tela e por vídeo (1 e 3) | [Captura de provas](#captura-de-provas) |
 | `CAPTURE_CONCURRENCY` | Capturas simultâneas por worker, cada uma uma aba do Chromium (2) | [Captura de provas](#captura-de-provas) |
 | `CAPTURE_EGRESS_IP` | IP público de saída registrado no manifest; vazio usa o da interface | [Captura de provas](#captura-de-provas) |
+| `MAX_VIDEO_MB` | Tamanho máximo do vídeo gravado (100 MB); acima, a captura falha e estorna | [Captura de provas](#captura-de-provas) |
 | `AUDIT_ADMIN_EMAILS` | E-mails que recebem a âncora diária da trilha (`make audit-anchor`), separados por vírgula | [Trilha de auditoria](#trilha-de-auditoria) |
 | `PAYMENT_PROVIDER` | Provedor PIX; na Sprint 1 só `sandbox` (ADR-025) | [ADR-025](docs/adr/0025-provedor-pix-sandbox-e-faturamento.md) |
 | `INTERNAL_API_TOKEN` | Token das chamadas internas (mínimo de 16 caracteres) | [Logs](#logs-e-x-request-id) |
@@ -633,7 +634,7 @@ os arquivos ao `storage` e avisa por e-mail.
 ```http
 POST /api/captures
 Idempotency-Key: <8 a 80 caracteres>
-{"type": "screenshot" | "video", "title": "Título do registro", "url": "https://...", "notes": "opcional", "device": "desktop" | "mobile"}
+{"type": "screenshot" | "video", "title": "Título do registro", "url": "https://...", "notes": "opcional", "device": "desktop" | "mobile", "duration_seconds": 30}
 ```
 
 - **SSRF:** só endereços `http`/`https` da internet pública. Loopback, redes privadas,
@@ -674,8 +675,21 @@ e um contexto novo por captura (cookies isolados).
 
 O worker roda na imagem `veriditi-capture-worker` (estágio `worker` do Dockerfile do
 capture, com o Chromium); a API fica na imagem enxuta. Para o `make dev-worker`, instale o
-navegador uma vez com `uv run playwright install --only-shell chromium`. A gravação de vídeo
-entra com a #31; até lá, um pedido de vídeo falha com `capture_type_unavailable` e estorno.
+navegador uma vez com `uv run playwright install --only-shell chromium`.
+
+**Gravação de vídeo** (#31, RF14): o Playwright grava a navegação em WebM 1280×720 (ou no
+tamanho do celular emulado). O roteiro é fixo, para a prova ser reproduzível:
+
+1. abre a URL e espera carregar (rede ociosa até 10 s);
+2. rola até o fim em velocidade constante e volta ao topo;
+3. fica parado até completar `duration_seconds` (10 a 60 s, padrão 30; só vale para vídeo).
+
+Uma faixa no rodapé mostra `Veriditi | <URL> | <data e hora UTC>` durante toda a gravação;
+ela é tirada do HTML antes de salvá-lo. No fim saem também uma imagem de capa (o que está na
+tela) e o HTML, e o manifest leva a duração pedida, os segundos gravados (um pouco acima, pela
+capa e pelo fechamento do vídeo), o tamanho em bytes e os mesmos metadados da captura de
+tela. Vídeo acima de `MAX_VIDEO_MB` (100) termina com `error_code = "video_too_large"` e
+estorno. A gravação conduzida pela própria pessoa (fase 2 da issue) não foi feita.
 
 ```bash
 make dev s=capture   # API na 8006

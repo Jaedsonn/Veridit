@@ -712,6 +712,7 @@ CREATE TABLE captures (
   user_id         BIGINT        NOT NULL,
   type            ENUM('screenshot','video') NOT NULL,
   device          ENUM('desktop','mobile') NOT NULL DEFAULT 'desktop',  -- migration 0002 (#30)
+  duration_seconds TINYINT      NULL,                                    -- migration 0003 (#31)
   title           VARCHAR(120)  NOT NULL,
   url             VARCHAR(2048) NOT NULL,
   notes           VARCHAR(500)  NULL,
@@ -730,6 +731,8 @@ CREATE TABLE captures (
   CONSTRAINT uq_captures_user_id_idempotency_key UNIQUE (user_id, idempotency_key),
   CONSTRAINT ck_captures_credits_positive CHECK (credits_charged > 0),
   CONSTRAINT ck_captures_completed_has_evidence CHECK (status <> 'completed' OR evidence_id IS NOT NULL),
+  CONSTRAINT ck_captures_duration_matches_type CHECK (
+    (type = 'video' AND duration_seconds BETWEEN 10 AND 60) OR (type <> 'video' AND duration_seconds IS NULL)),
   INDEX ix_captures_user_id_requested_at_id (user_id, requested_at, id)
 );
 ```
@@ -920,6 +923,7 @@ Já na Sprint 2:
 | payment | `0003` | `0002` | #73 | `credit_wallets` (`SELECT, INSERT, UPDATE`) e `credit_ledger` (`SELECT, INSERT`) |
 | storage / `alembic_version_storage` | `0001` | — | #27 | `evidences` e `evidence_files` + GRANT `SELECT, INSERT` ao `storage_svc` |
 | capture / `alembic_version_capture` | `0001` | — | #29 | `captures` + GRANT `SELECT, INSERT, UPDATE` ao `capture_svc` |
+| capture | `0003` | `0002` | #31 | `duration_seconds` em `captures` (10 a 60 s, só no vídeo) com `ck_captures_duration_matches_type`; vídeos já gravados recebem 30 |
 | capture | `0002` | `0001` | #30 | `device` (`desktop`/`mobile`) em `captures`, com DEFAULT `desktop` |
 | storage | `0002` | `0001` | #28 | `title`, `url`, `started_at` e `finished_at` em `evidences` + `ix_evidences_user_id_created_at_id`; falha se `evidences` tiver linhas (dev: `make reset`) |
 | monitoring | `0002` | `0001` | #34 | `prev_hash` e `hash` em `audit_events` (com o encadeamento dos eventos existentes), `audit_chain_head` + GRANT `SELECT, UPDATE` e os índices `(actor_id, id)` e `(resource_type, resource_id)` |
