@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 
+import { ArrowLeftIcon } from "./icons";
 import { TextLink } from "./text-link";
 
 /**
@@ -24,8 +25,8 @@ export function PageHeader({
     <header className="flex flex-col gap-3">
       {back && back.href !== undefined && (
         <nav aria-label="Voltar">
-          <TextLink href={back.href} className="text-sm">
-            <span aria-hidden="true">← </span>
+          <TextLink href={back.href} className="inline-flex items-center gap-1.5 text-sm no-underline hover:underline">
+            <ArrowLeftIcon className="size-4" />
             {back.label}
           </TextLink>
         </nav>

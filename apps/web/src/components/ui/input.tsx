@@ -13,10 +13,10 @@ export function fieldClasses(invalid?: boolean) {
   return cn(
     "rounded-2 border-2 bg-surface-container-1 text-on-surface-1",
     "placeholder:text-on-surface-3 focus:outline-none focus:ring-2",
-    "disabled:cursor-not-allowed disabled:bg-surface-container-3 disabled:text-on-surface-3 disabled:hover:border-border-1",
+    "disabled:cursor-not-allowed disabled:bg-surface-container-3 disabled:text-on-surface-3 disabled:hover:border-border-2",
     invalid
       ? "border-error focus:border-error focus:ring-error/30"
-      : "border-border-1 hover:border-border-2 focus:border-focus focus:ring-focus/30",
+      : "border-border-2 hover:border-border-3 focus:border-focus focus:ring-focus/30",
   );
 }
 

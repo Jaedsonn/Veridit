@@ -12,31 +12,30 @@
   /* Marca / navegação */
   --color-brand: #163e6c; /* navy: sidebar, logotipo, ações principais */
   --color-brand-strong: #0b1f3a; /* hover, item ativo da sidebar, títulos */
-  --color-brand-soft: #e8eef6; /* seleção e destaques leves */
+  --color-brand-soft: #e8eef6; /* item ativo da navegação, seleção e destaques leves */
   --color-on-brand: #ffffff; /* texto sobre a marca */
   --color-on-brand-muted: #d3dce8; /* texto secundário sobre a marca (sidebar, painel de marca) */
 
-  /* Superfícies em camadas: canvas (fundo da página) -> container-1 (cards e campos) -> 2 e 3 */
-  --color-canvas: #f4f5f7;
+  /* Superfícies em camadas (cinzas frios): canvas (fundo da página) -> container-1 (cards e
+     campos) -> 2 (áreas internas) -> 3 (desabilitado) */
+  --color-canvas: #f8fafc;
   --color-surface-container-1: #ffffff;
-  --color-surface-container-2: #f9fafb; /* áreas internas, cabeçalho de tabela */
-  --color-surface-container-3: #eef0f3; /* desabilitado, trilhos */
+  --color-surface-container-2: #f1f5f9; /* áreas internas, cabeçalho de tabela */
+  --color-surface-container-3: #e2e8f0; /* desabilitado, trilhos, skeleton */
 
-  /* Texto sobre as superfícies */
-  --color-on-surface-1: #111827; /* principal */
-  --color-on-surface-2: #4b5563; /* secundário */
-  --color-on-surface-3: #6b7280; /* terciário: só texto grande, placeholder e decoração */
+  /* Texto sobre as superfícies (contraste sobre branco / canvas / container-2) */
+  --color-on-surface-1: #0f172a; /* principal: 17,9 / 17,1 / 16,3 */
+  --color-on-surface-2: #475569; /* secundário: 7,6 / 7,2 / 6,9 */
+  --color-on-surface-3: #64748b; /* terciário: 4,8 / 4,6 / 4,3; placeholder e metadados */
 
-  /* Bordas */
-  --color-border-1: #d1d5db;
-  --color-border-2: #9ca3af;
+  /* Bordas: 1 = divisores e contornos decorativos (cards, tabelas); 2 e 3 = contorno de
+     controles (campos, rádios, etapas), com contraste >= 3:1 sobre as superfícies (WCAG 1.4.11) */
+  --color-border-1: #e2e8f0;
+  --color-border-2: #7c8a9e; /* 3,5 / 3,4 / 3,2 */
+  --color-border-3: #64748b; /* hover dos controles */
 
   /* Interação */
   --color-focus: #2563eb; /* contraste >= 3:1 sobre branco e sobre as superfícies claras */
-  --color-accent: #3b82f6;
-  --color-tab-active: #a3b1c6;
-  --color-media: #a6a6a6; /* preview de gravação, seleção de guia */
-  --color-media-strong: #6e6e6e;
 
   /* Feedback: texto/ícone, fundo e borda */
   --color-error: #b91c1c;
@@ -79,36 +78,15 @@
   --radius-4: 1rem; /* 16px: cards e modais */
 
   /* Elevação (SLDS: shadow-1..3) */
-  --shadow-1: 0 1px 2px rgb(11 31 58 / 0.08);
-  --shadow-2: 0 2px 8px rgb(11 31 58 / 0.1);
-  --shadow-3: 0 8px 24px rgb(11 31 58 / 0.14);
-}
-
-/*
- * Aliases dos tokens antigos, apontando para os novos. Existem só até as páginas
- * migrarem (Ondas 2 a 4); depois de migradas, apagar. `inline` faz o utilitário
- * resolver direto para o token novo.
- * Atenção: `surface` era o cinza dos cards; hoje o card é `surface-container-1`.
- */
-@theme inline {
-  --color-brand-foreground: var(--color-on-brand);
-  --color-background: var(--color-surface-container-1);
-  --color-background-muted: var(--color-canvas);
-  --color-foreground: var(--color-on-surface-1);
-  --color-muted-foreground: var(--color-on-surface-2);
-  --color-surface: var(--color-surface-container-3);
-  --color-surface-strong: var(--color-border-1);
-  --color-danger: var(--color-error);
-  --radius-input: var(--radius-2);
-  --radius-button: var(--radius-2);
-  --radius-card: var(--radius-4);
-  --radius-modal: var(--radius-4);
+  --shadow-1: 0 1px 3px rgb(15 23 42 / 0.06);
+  --shadow-2: 0 4px 12px rgb(15 23 42 / 0.08);
+  --shadow-3: 0 12px 32px rgb(15 23 42 / 0.14);
 }
 
 @layer base {
   body {
-    background: var(--color-background);
-    color: var(--color-foreground);
+    background: var(--color-canvas);
+    color: var(--color-on-surface-1);
     font-family: var(--font-sans);
   }
 
@@ -142,6 +120,14 @@
     color: var(--color-brand-strong);
   }
 
+  /* Valores em destaque: saldo, preço */
+  .text-metric {
+    font-size: var(--text-scale-7);
+    line-height: var(--text-scale-7--line-height);
+    font-weight: 800;
+    color: var(--color-brand-strong);
+  }
+
   /* Texto de apoio: descrições, dicas e metadados */
   .text-body-sm {
     font-size: var(--text-scale-2);
@@ -155,4 +141,22 @@
       line-height: var(--text-scale-7--line-height);
     }
   }
+}
+
+/* Fundo das telas de entrada: grade de pontos discreta que esmaece para baixo */
+@layer components {
+  .bg-auth-texture {
+    background-image: radial-gradient(
+      circle at 1px 1px,
+      color-mix(in srgb, var(--color-brand) 16%, transparent) 1px,
+      transparent 0
+    );
+    background-size: 24px 24px;
+    mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 35%, transparent 100%);
+  }
+}
+
+/* Com o menu gaveta (<dialog> modal) aberto, a página de trás não rola */
+html:has(dialog[open]) {
+  overflow: hidden;
 }

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useActionState } from "react";
 
@@ -10,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
+import { TextLink } from "@/components/ui/text-link";
 import { initialFormState } from "@/lib/form-state";
 import { loginSchema } from "@/lib/validation/auth";
 
@@ -38,26 +38,31 @@ function LoginFormFor() {
       {state.message ? (
         <Alert tone="error">{state.message}</Alert>
       ) : (
-        expired && <Alert tone="info">Sua sessão expirou. Entre novamente.</Alert>
+        expired && (
+          <Alert tone="warning" title="Sua sessão expirou.">
+            Entre novamente para continuar de onde parou.
+          </Alert>
+        )
       )}
 
       {/* Validado de novo no servidor (safeNext) para evitar open redirect. */}
       <input type="hidden" name="next" value={next} />
 
-      <FormField id="email" label="E-mail:" error={errors.email}>
-        <Input name="email" type="email" autoComplete="username" defaultValue={email} required />
+      <FormField id="email" label="E-mail:" error={errors.email} required>
+        <Input name="email" type="email" autoComplete="username" defaultValue={email} />
       </FormField>
 
-      <div className="flex flex-col gap-2">
-        <FormField id="password" label="Senha:" error={errors.password}>
-          <PasswordInput name="password" autoComplete="current-password" required />
-        </FormField>
-        <Link href="/esqueci-senha" className="self-end text-sm font-bold text-brand underline">
-          Esqueci minha senha
-        </Link>
-      </div>
+      <FormField
+        id="password"
+        label="Senha:"
+        error={errors.password}
+        required
+        labelAction={<TextLink href="/esqueci-senha">Esqueci minha senha</TextLink>}
+      >
+        <PasswordInput name="password" autoComplete="current-password" />
+      </FormField>
 
-      <Button type="submit" pending={pending} fullWidth>
+      <Button type="submit" pending={pending} pendingLabel="Entrando" fullWidth>
         Entrar
       </Button>
     </form>
