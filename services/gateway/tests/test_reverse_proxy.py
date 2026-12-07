@@ -38,6 +38,7 @@ TOKEN = "test-internal-token-0123456789"
 UPSTREAMS = {
     "auth": Upstream("auth", "http://auth.test", "autenticação"),
     "payment": Upstream("payment", "http://payment.test", "pagamento"),
+    "monitoring": Upstream("monitoring", "http://monitoring.test", "auditoria"),
 }
 TABLE = RouteTable(ROUTES, UPSTREAMS)
 IP = "203.0.113.7"

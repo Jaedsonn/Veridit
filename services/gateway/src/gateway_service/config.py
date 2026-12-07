@@ -25,6 +25,7 @@ class Settings(BaseServiceSettings):
     service_name: str = "gateway"
     auth_url: str = "http://localhost:8001"
     payment_url: str = "http://localhost:8004"
+    monitoring_url: str = "http://localhost:8003"
     upstream_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
     health_timeout_s: float = Field(default=2.0, gt=0, le=60)
     jwt_public_key: str | None = None
@@ -45,6 +46,11 @@ class Settings(BaseServiceSettings):
     @classmethod
     def _payment_url(cls, value: str) -> str:
         return _http_url("PAYMENT_URL", value)
+
+    @field_validator("monitoring_url")
+    @classmethod
+    def _monitoring_url(cls, value: str) -> str:
+        return _http_url("MONITORING_URL", value)
 
     @field_validator("web_url")
     @classmethod
@@ -78,16 +84,25 @@ class Settings(BaseServiceSettings):
 
     @property
     def upstreams(self) -> dict[str, Upstream]:
-        """Notification e monitoring são internos e ficam fora, de propósito"""
+        """O notification fica fora; do monitoring só o histórico do próprio usuário (#34)"""
         return {
             "auth": Upstream("auth", self.auth_url, "autenticação"),
             "payment": Upstream("payment", self.payment_url, "pagamento"),
+            "monitoring": Upstream("monitoring", self.monitoring_url, "auditoria"),
         }
 
     @property
     def upstream_urls(self) -> dict[str, str]:
-        """Serviços que o /health/ready agrega"""
-        return {name: upstream.base_url for name, upstream in self.upstreams.items()}
+        """Serviços que o /health/ready agrega
+
+        Sem o monitoring: com ele fora do ar só o histórico fica indisponível, e a
+        auditoria dos outros serviços já cai no log (ADR-016). O gateway segue de pé.
+        """
+        return {
+            name: upstream.base_url
+            for name, upstream in self.upstreams.items()
+            if name != "monitoring"
+        }
 
     @property
     def web_origin(self) -> str:

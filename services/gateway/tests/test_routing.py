@@ -19,6 +19,7 @@ from gateway_service.routing import ALLOWED_METHODS, RouteTable, is_safe_path
 UPSTREAMS = {
     "auth": Upstream("auth", "http://auth.test", "autenticação"),
     "payment": Upstream("payment", "http://payment.test", "pagamento"),
+    "monitoring": Upstream("monitoring", "http://monitoring.test", "auditoria"),
 }
 
 
@@ -109,15 +110,20 @@ def test_public_and_protected_routes() -> None:
         "/api/me/mfa/totp/confirm",
         "/api/orders",
         "/api/credits",
+        "/api/audit/me",
     }
 
 
 def test_table_does_not_reach_internal_services() -> None:
-    assert {r.upstream for r in ROUTES} == {"auth", "payment"}
+    assert {r.upstream for r in ROUTES} == {"auth", "payment", "monitoring"}
     for route in ROUTES:
         assert "notification" not in route.path
         assert "monitoring" not in route.path
         assert "internal" not in route.upstream_path
+    # Do monitoring, só o histórico do próprio usuário e com sessão
+    assert [(r.path, r.public) for r in ROUTES if r.upstream == "monitoring"] == [
+        ("/api/audit/me", False)
+    ]
 
 
 @pytest.mark.parametrize("path", [b"/api/me", b"/api/auth/verify-email/resend", b"/api/x.y_z~1"])

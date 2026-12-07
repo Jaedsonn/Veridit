@@ -94,7 +94,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 
 def test_routing_test_covers_the_whole_table() -> None:
-    assert sum(len(r.methods) for r in ROUTES) == 21
+    assert sum(len(r.methods) for r in ROUTES) == 22
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -975,3 +975,23 @@ async def test_payment_down_is_503_with_its_label(
 
     assert resp.status_code == 503
     assert resp.json()["detail"]["message"] == "Serviço de pagamento indisponível."
+
+
+async def test_audit_me_reaches_monitoring_with_the_user(
+    client: AsyncClient, monitoring_mock: respx.MockRouter, make_token: TokenFactory
+) -> None:
+    route = monitoring_mock.get("/audit/me").respond(200, json={"items": [], "next_cursor": None})
+
+    resp = await client.get(
+        "/api/audit/me?cursor=10&action=auth.mfa.failed", headers=_bearer(make_token())
+    )
+
+    assert resp.status_code == 200
+    sent = route.calls.last.request
+    assert sent.url.params["cursor"] == "10"
+    assert sent.headers["X-User-Id"] == str(USER_ID)
+    assert sent.headers["X-Internal-Token"] == TOKEN
+
+
+async def test_audit_me_requires_the_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/audit/me")).status_code == 401
