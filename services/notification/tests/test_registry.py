@@ -29,10 +29,14 @@ def test_names_are_sorted_and_cover_the_producer_catalog() -> None:
     names = build_registry().names
 
     assert names == (
+        "capture_failed",
+        "capture_receipt",
         "credits_low",
         "email_verification",
+        "mfa_code",
         "password_changed",
         "password_reset",
+        "payment_receipt",
         "welcome",
     )
     assert set(names) >= {template.value for template in NotificationTemplate}
@@ -40,14 +44,18 @@ def test_names_are_sorted_and_cover_the_producer_catalog() -> None:
 
 def test_unknown_template_lists_valid_names() -> None:
     with pytest.raises(UnknownTemplateError) as exc:
-        build_registry().parse("mfa_code", {})
+        build_registry().parse("boleto_vencido", {})
 
-    assert exc.value.template == "mfa_code"
+    assert exc.value.template == "boleto_vencido"
     assert exc.value.valid == (
+        "capture_failed",
+        "capture_receipt",
         "credits_low",
         "email_verification",
+        "mfa_code",
         "password_changed",
         "password_reset",
+        "payment_receipt",
         "welcome",
     )
 

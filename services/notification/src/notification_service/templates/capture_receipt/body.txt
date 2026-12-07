@@ -1,0 +1,11 @@
+Olá{% if name %}, {{ name }}{% endif %}!
+
+{% if type == "video" %}A gravação de navegação{% else %}A captura de tela{% endif %} do registro "{{ title }}" foi concluída e está guardada de forma imutável.
+
+Site: {{ url }}
+Concluída em: {{ captured_at | datahora }} (horário de Brasília)
+Hash SHA-256: {{ sha256 }}
+
+Com o hash, qualquer pessoa confere que o arquivo não foi alterado. Veja a prova, baixe o arquivo e o relatório em {{ web_url }}/provas/{{ evidence_id }}.
+
+{% include "_footer.txt" %}

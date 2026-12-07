@@ -1,0 +1,16 @@
+Olá, João!
+
+A gravação de navegação do registro "Publicação ofensiva" foi concluída e está guardada de forma imutável.
+
+Site: https://exemplo.com/post/1
+Concluída em: 20/11/2026 às 12:00 (horário de Brasília)
+Hash SHA-256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+Com o hash, qualquer pessoa confere que o arquivo não foi alterado. Veja a prova, baixe o arquivo e o relatório em http://localhost:3000/provas/7d7c2a2e-1f3a-4f0e-8b0a-1c2d3e4f5a6b.
+
+Equipe Veriditi
+
+--
+Este e-mail foi enviado automaticamente pelo Veriditi, plataforma de provas digitais.
+Nunca pedimos sua senha, nem códigos de verificação, por e-mail, telefone ou mensagem.
+Se você não reconhece esta ação, ignore esta mensagem e troque sua senha em http://localhost:3000/perfil.

@@ -91,6 +91,10 @@ def test_template_catalog() -> None:
         "password_reset",
         "password_changed",
         "credits_low",
+        "mfa_code",
+        "payment_receipt",
+        "capture_receipt",
+        "capture_failed",
     }
 
 

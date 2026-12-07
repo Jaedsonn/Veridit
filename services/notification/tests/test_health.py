@@ -102,11 +102,11 @@ def test_registered_template_without_files_fails_at_startup(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def registry_with_missing_folder() -> TemplateRegistry:
-        return TemplateRegistry([TemplateSpec("mfa_code", WelcomeData)])
+        return TemplateRegistry([TemplateSpec("boleto_vencido", WelcomeData)])
 
     monkeypatch.setattr(main, "build_registry", registry_with_missing_folder)
 
-    with pytest.raises(TemplateNotFound, match="mfa_code"):
+    with pytest.raises(TemplateNotFound, match="boleto_vencido"):
         create_app(settings)
 
 

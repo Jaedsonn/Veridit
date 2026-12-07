@@ -1,0 +1,14 @@
+{% extends "_layout.html" %}
+{% block title %}Pagamento confirmado{% endblock %}
+{% block content %}
+<p style="margin:0 0 16px;font-size:16px;">Olá{% if name %}, {{ name }}{% endif %}!</p>
+<p style="margin:0 0 16px;font-size:16px;">Recebemos o seu pagamento e os créditos já estão na sua carteira.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 16px;font-size:14px;border-collapse:collapse;">
+<tr><td style="padding:6px 0;color:#475569;">Pacote</td><td style="padding:6px 0;text-align:right;font-weight:bold;">{{ package }}</td></tr>
+<tr><td style="padding:6px 0;color:#475569;">Créditos</td><td style="padding:6px 0;text-align:right;font-weight:bold;">{{ credits }}</td></tr>
+<tr><td style="padding:6px 0;color:#475569;">Valor</td><td style="padding:6px 0;text-align:right;font-weight:bold;">{{ amount_cents | brl }}</td></tr>
+<tr><td style="padding:6px 0;color:#475569;">Pago em</td><td style="padding:6px 0;text-align:right;">{{ paid_at | datahora }} (horário de Brasília)</td></tr>
+<tr><td style="padding:6px 0;color:#475569;">Pedido</td><td style="padding:6px 0;text-align:right;font-family:'Courier New',monospace;font-size:12px;">{{ order_id }}</td></tr>
+</table>
+<p style="margin:0;font-size:14px;"><a href="{{ web_url }}/creditos/extrato" style="color:#2563eb;">Ver saldo e extrato</a></p>
+{% endblock %}

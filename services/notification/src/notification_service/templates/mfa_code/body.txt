@@ -1,0 +1,9 @@
+Olá{% if name %}, {{ name }}{% endif %}!
+
+Use este código para concluir a entrada na sua conta do Veriditi:
+
+{{ code }}
+
+Ele vale por {{ expires_in_minutes }} {% if expires_in_minutes == 1 %}minuto{% else %}minutos{% endif %} e só pode ser usado uma vez.
+
+{% include "_footer.txt" %}

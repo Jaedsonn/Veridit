@@ -1,0 +1,1 @@
+{% if type == "video" %}Gravação concluída{% else %}Captura de tela concluída{% endif %}: {{ title }}
