@@ -193,6 +193,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `SMTP_USE_TLS` | TLS implícito, para provedor na porta 465 | [Notificações](#notificações-por-e-mail) |
 | `SMTP_TIMEOUT_SECONDS` | Timeout de cada tentativa de envio | [Notificações](#notificações-por-e-mail) |
 | `WEB_URL` | Base dos links dos e-mails e origem do CORS | [Notificações](#notificações-por-e-mail) |
+| `TEMPLATE_PREVIEW` | Liga o preview dos e-mails em dev (`/internal/templates/{nome}/preview`) | [Notificações](#notificações-por-e-mail) |
 | `GATEWAY_URL` | URL do gateway para a web fora do Docker | [Web sem o backend](#web-sem-o-backend-gateway-mock) |
 | `WEB_PORT` | Porta da web no host (3000) | [Setup](#setup) |
 | `GATEWAY_PORT` | Porta do gateway no host (8080) | [Setup](#setup) |
@@ -430,10 +431,35 @@ POST /internal/notifications
   ou `notification.email.failed` no monitoring, só com o template, o e-mail mascarado
   (`j***@exemplo.com`), a chave, o `message_id` ou o erro, sem o conteúdo.
 
-Templates disponíveis: `email_verification` (`name`, `code` com 6 dígitos em texto,
-`expires_in_minutes`), `welcome` (`name`), `password_reset` (`name`, `token`,
-`expires_in_minutes`), `password_changed` (`name`) e `credits_low` (`balance`, enviado pelo
-payment quando um débito deixa o saldo baixo). O `name` é obrigatório, mas não é recusado
+Templates disponíveis (o `data` de cada um é validado em
+[`catalog.py`](services/notification/src/notification_service/catalog.py)):
+
+| Template | Quem manda | `data` |
+| -------- | ---------- | ------ |
+| `email_verification` | auth | `name`, `code` (6 dígitos em texto), `expires_in_minutes` |
+| `welcome` | auth | `name` |
+| `password_reset` | auth | `name`, `token`, `expires_in_minutes` |
+| `password_changed` | auth | `name` |
+| `mfa_code` | auth (#18) | `name`, `code`, `expires_in_minutes` |
+| `payment_receipt` | payment, na confirmação do pagamento (REQ07) | `name`, `package`, `credits`, `amount_cents`, `paid_at`, `order_id` |
+| `credits_low` | payment, quando um débito deixa o saldo baixo | `balance` |
+| `capture_receipt` | capture (#29): assunto e texto próprios para gravação e captura de tela (REQ10, REQ11b) | `name` (opcional), `title`, `url`, `type`, `sha256`, `evidence_id`, `captured_at` |
+| `capture_failed` | capture (#29) | `name` (opcional), `title`, `url`, `type`, `reason`, `refunded_credits` |
+
+Valores vão em centavos e datas em UTC com fuso; o e-mail formata em reais e no horário de
+Brasília. Os links dos e-mails são sempre montados pelo notification com o `WEB_URL` (o
+`capture_receipt` recebe o `evidence_id`, não uma URL), e a URL capturada aparece como texto,
+nunca como link. Todo e-mail tem o cabeçalho com a marca e o rodapé com o aviso de segurança
+do `_layout.html` (HTML) e do `_footer.txt` (texto).
+
+**Preview em dev.** Com `TEMPLATE_PREVIEW=true` (o `.env.example` liga; em produção fica
+`false` e a rota responde 404), cada template renderiza com dados de exemplo:
+
+```bash
+docker compose exec notification python -c "import os, urllib.request as u; r = u.Request('http://127.0.0.1:8000/internal/templates/payment_receipt/preview?format=txt', headers={'X-Internal-Token': os.environ['INTERNAL_API_TOKEN']}); print(u.urlopen(r).read().decode())"
+```
+
+Sem `?format=txt`, a resposta é o HTML do e-mail. O `name` é obrigatório, mas não é recusado
 pelo conteúdo: quebras de linha e caracteres de controle viram espaço, os espaços
 repetidos colapsam e, se nada sobrar, a saudação vira "Olá!" em vez de 422 (que deixaria
 a chave do auth sem e-mail). Só acima de 120 caracteres ele dá 422. Cada um fica em
