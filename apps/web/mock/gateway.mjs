@@ -1,11 +1,12 @@
 // Gateway MOCK para desenvolver a web sem o backend (#12: "pode começar com o gateway mockado").
 // Implementa em memória os contratos da Sprint 1 (#7, #8, #9, #10, #11), a recuperação de senha (#19)
-// e o cadastro com tipo, CPF e OAB (#60). O CPF nunca vai para o console.
+// o cadastro com tipo, CPF e OAB (#60) e o MFA (#18). O CPF nunca vai para o console.
+// MOCK_MFA_ENFORCED=0 desliga o setup obrigatório no 1º login (padrão: ligado).
 // NÃO usar em produção. Uso: npm run mock:gateway -w @veriditi/web  (porta 8080)
 // Os códigos de verificação e os links de redefinição aparecem no console (no lugar do Mailpit).
 
 import { createServer } from "node:http";
-import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
 
 const PORT = Number(process.env.MOCK_GATEWAY_PORT ?? 8080);
 const ACCESS_TTL_S = Number(process.env.MOCK_ACCESS_TTL_S ?? 900);
@@ -26,6 +27,76 @@ const DEMO_EVIDENCES = new Map([
   ],
 ]);
 let nextId = 1;
+
+// MFA (#18): desafios do mfa_token, TOTP (RFC 6238) e códigos de recuperação
+const MFA_ENFORCED = process.env.MOCK_MFA_ENFORCED !== "0";
+const challenges = new Map(); // mfa_token -> { userId, kind, failures, exp, used }
+const mfaEmailCodes = new Map(); // userId -> { code, expiresAt }
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const base32Secret = () => [...randomBytes(32)].map((b) => B32[b % 32]).join("");
+const base32Decode = (s) => {
+  let bits = "";
+  for (const c of s) bits += B32.indexOf(c).toString(2).padStart(5, "0");
+  return Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+};
+const totpAt = (secret, step) => {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const h = createHmac("sha1", base32Decode(secret)).update(counter).digest();
+  const o = h[19] & 0xf;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+};
+const matchingStep = (secret, code) => {
+  const now = Math.floor(Date.now() / 30_000);
+  return [now, now - 1, now + 1].find((s) => totpAt(secret, s) === code) ?? null;
+};
+const recoveryCodes = () =>
+  Array.from({ length: 10 }, () => {
+    const raw = [...randomBytes(8)].map((b) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[b % 31]).join("");
+    return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+  });
+const openChallenge = (userId, kind) => {
+  const token = `mfa.${randomBytes(24).toString("base64url")}`;
+  challenges.set(token, { userId, kind, failures: 0, exp: Date.now() + 300_000, used: false });
+  return token;
+};
+const challengeFor = (res, token, kind) => {
+  const c = challenges.get(token);
+  if (c && c.used && c.failures >= 5) {
+    fail(res, 401, "mfa_locked", "Muitas tentativas. Entre novamente.");
+    return null;
+  }
+  if (!c || c.used || c.kind !== kind || c.exp < Date.now()) {
+    fail(res, 401, "invalid_mfa_token", "A verificação expirou. Entre novamente.");
+    return null;
+  }
+  return c;
+};
+const mfaFailure = (res, c) => {
+  c.failures += 1;
+  if (c.failures >= 5) {
+    c.used = true;
+    return fail(res, 401, "mfa_locked", "Muitas tentativas com código incorreto. Entre novamente.");
+  }
+  return fail(res, 400, "invalid_mfa_code", "Código incorreto.", { attempts_remaining: 5 - c.failures });
+};
+const userById = (id) => [...users.values()].find((u) => u.id === id);
+const enableTotp = (user, step) => {
+  const codes = recoveryCodes();
+  user.mfa = { ...user.mfa, enabled: true, lastStep: step, recovery: new Set(codes) };
+  console.log(`[mock] MFA ativado para ${user.email}`);
+  return codes;
+};
+const startTotp = (res, user) => {
+  if (user.mfa?.enabled) return fail(res, 409, "mfa_already_enabled", "A verificação em duas etapas já está ativa.");
+  const secret = base32Secret();
+  user.mfa = { secret, enabled: false, lastStep: null, recovery: new Set() };
+  console.log(`\n[mock] segredo TOTP de ${user.email}: ${secret} (código atual: ${totpAt(secret, Math.floor(Date.now() / 30_000))})\n`);
+  send(res, 200, {
+    secret,
+    otpauth_uri: `otpauth://totp/Veriditi:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Veriditi`,
+  });
+};
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { "Content-Type": "application/json", ...headers });
@@ -59,6 +130,7 @@ const publicUser = (u) => ({
   user_type: u.userType,
   cpf_masked: `***.${u.cpf.slice(3, 6)}.${u.cpf.slice(6, 9)}-**`,
   oab: u.oab,
+  mfa_enabled: Boolean(u.mfa?.enabled),
 });
 
 // Versão curta do value object Cpf do auth; os vetores completos estão em cpf-vectors.json
@@ -194,7 +266,81 @@ const routes = {
       return fail(res, 401, "invalid_credentials", "E-mail ou senha incorretos.");
     if (user.status === "pending_verification")
       return send(res, 403, { code: "email_not_verified", detail: "E-mail não verificado." });
+    if (user.mfa?.enabled)
+      return send(res, 200, {
+        mfa_required: true,
+        mfa_token: openChallenge(user.id, "verify"),
+        methods: ["totp", "email", "recovery_code"],
+      });
+    if (MFA_ENFORCED)
+      return send(res, 200, { mfa_setup_required: true, mfa_token: openChallenge(user.id, "setup") });
     send(res, 200, issueTokens(user.id));
+  },
+
+  "POST /api/auth/mfa/totp/setup": async (_req, res, b) => {
+    const c = challengeFor(res, b.mfa_token, "setup");
+    if (c) startTotp(res, userById(c.userId));
+  },
+
+  "POST /api/auth/mfa/totp/confirm": async (_req, res, b) => {
+    const c = challengeFor(res, b.mfa_token, "setup");
+    if (!c) return;
+    const user = userById(c.userId);
+    if (!user.mfa) return fail(res, 400, "mfa_setup_not_started", "Gere o QR Code antes.");
+    const step = matchingStep(user.mfa.secret, String(b.code ?? ""));
+    if (step === null) return mfaFailure(res, c);
+    c.used = true;
+    send(res, 200, { ...issueTokens(user.id), recovery_codes: enableTotp(user, step) });
+  },
+
+  "POST /api/auth/mfa/email/send": async (_req, res, b) => {
+    const c = challengeFor(res, b.mfa_token, "verify");
+    if (!c) return;
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    mfaEmailCodes.set(c.userId, { code, expiresAt: Date.now() + 15 * 60_000 });
+    console.log(`\n[mock] código de MFA por e-mail para ${userById(c.userId).email}: ${code}\n`);
+    send(res, 202);
+  },
+
+  "POST /api/auth/mfa/verify": async (_req, res, b) => {
+    const c = challengeFor(res, b.mfa_token, "verify");
+    if (!c) return;
+    const user = userById(c.userId);
+    const code = String(b.code ?? "");
+    let ok = false;
+    if (b.method === "totp") {
+      const step = matchingStep(user.mfa.secret, code);
+      ok = step !== null && (user.mfa.lastStep === null || step > user.mfa.lastStep);
+      if (ok) user.mfa.lastStep = step;
+    } else if (b.method === "email") {
+      const sent = mfaEmailCodes.get(user.id);
+      ok = Boolean(sent && sent.expiresAt > Date.now() && sent.code === code);
+      if (ok) mfaEmailCodes.delete(user.id);
+    } else if (b.method === "recovery_code") {
+      const raw = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const normalized = `${raw.slice(0, 4)}-${raw.slice(4)}`;
+      ok = user.mfa.recovery.delete(normalized);
+    } else {
+      return invalid(res, "method", "Método inválido.");
+    }
+    if (!ok) return mfaFailure(res, c);
+    c.used = true;
+    send(res, 200, issueTokens(user.id));
+  },
+
+  "POST /api/me/mfa/totp/setup": (req, res) => {
+    const user = authUser(req);
+    if (!user) return fail(res, 401, "unauthorized", "Não autenticado.");
+    startTotp(res, user);
+  },
+
+  "POST /api/me/mfa/totp/confirm": async (req, res, b) => {
+    const user = authUser(req);
+    if (!user) return fail(res, 401, "unauthorized", "Não autenticado.");
+    if (!user.mfa || user.mfa.enabled) return fail(res, 400, "mfa_setup_not_started", "Gere o QR Code antes.");
+    const step = matchingStep(user.mfa.secret, String(b.code ?? ""));
+    if (step === null) return fail(res, 400, "invalid_mfa_code", "Código incorreto.");
+    send(res, 200, { recovery_codes: enableTotp(user, step) });
   },
 
   // Verificação pública (#28/#32): sem o armazenamento, só a prova de demonstração existe.
