@@ -255,6 +255,18 @@ class TotpConfirmRequest(BaseModel):
     code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
 
 
+class SessionTotpConfirmRequest(BaseModel):
+    """`POST /me/mfa/totp/confirm`: a sessão já identifica o usuário"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
+
+
+class RecoveryCodesResponse(BaseModel):
+    recovery_codes: list[str]
+
+
 class MfaVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

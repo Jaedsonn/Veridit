@@ -223,8 +223,8 @@ services:
       CPF_ENCRYPTION_KEY: ${CPF_ENCRYPTION_KEY:-}
       CPF_HMAC_KEY: ${CPF_HMAC_KEY:-}
       MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
-      # true quando as telas de MFA da web (#20) entrarem; quem já ativou é sempre desafiado
-      MFA_ENFORCED: ${MFA_ENFORCED:-false}
+      # 1º login exige configurar o MFA (RF04); quem já ativou é sempre desafiado
+      MFA_ENFORCED: ${MFA_ENFORCED:-true}
       JWT_ISSUER: ${JWT_ISSUER:-veriditi-auth}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-veriditi}
     healthcheck: *ready

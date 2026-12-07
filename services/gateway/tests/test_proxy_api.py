@@ -33,7 +33,12 @@ from .conftest import (
 
 UNAUTHORIZED = {"detail": {"code": "unauthorized", "message": "Não autenticado."}}
 NOT_FOUND = {"detail": {"code": "not_found", "message": "Recurso não encontrado."}}
-PROTECTED = [("GET", "/api/me"), ("POST", "/api/me/password"), ("POST", "/api/auth/logout")]
+PROTECTED = [
+    ("GET", "/api/me"),
+    ("POST", "/api/me/password"),
+    ("POST", "/api/auth/logout"),
+    ("POST", "/api/me/mfa/totp/setup"),
+]
 
 
 def _bearer(token: str) -> dict[str, str]:
@@ -65,6 +70,8 @@ def _login(email: str = "ana@exemplo.com") -> dict[str, Any]:
         ("GET", "/api/me", "/me", 200),
         ("PATCH", "/api/me", "/me", 200),
         ("POST", "/api/me/password", "/me/password", 204),
+        ("POST", "/api/me/mfa/totp/setup", "/me/mfa/totp/setup", 200),
+        ("POST", "/api/me/mfa/totp/confirm", "/me/mfa/totp/confirm", 200),
     ],
 )
 async def test_each_route_reaches_auth_without_api_prefix(
@@ -87,7 +94,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 
 def test_routing_test_covers_the_whole_table() -> None:
-    assert sum(len(r.methods) for r in ROUTES) == 19
+    assert sum(len(r.methods) for r in ROUTES) == 21
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])

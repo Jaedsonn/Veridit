@@ -194,7 +194,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `CPF_ENCRYPTION_KEY` | Chave AES-256-GCM do CPF (base64 de 32 bytes), gerada por `make keys` e nunca trocada | [Setup](#setup) |
 | `CPF_HMAC_KEY` | Chave do índice HMAC do CPF (base64 de 32 bytes, diferente da anterior), gerada por `make keys` | [Setup](#setup) |
 | `MFA_ENCRYPTION_KEY` | Chave Fernet do segredo TOTP, gerada por `make keys` e nunca trocada | [MFA](#mfa-verificação-em-duas-etapas) |
-| `MFA_ENFORCED` | 1º login exige configurar o TOTP; `false` até as telas da web (#20) | [MFA](#mfa-verificação-em-duas-etapas) |
+| `MFA_ENFORCED` | 1º login exige configurar o TOTP (padrão `true`) | [MFA](#mfa-verificação-em-duas-etapas) |
 | `SMTP_HOST` | Servidor SMTP do notification fora do Docker | [Notificações](#notificações-por-e-mail) |
 | `SMTP_PORT` | Porta SMTP fora do Docker | [Notificações](#notificações-por-e-mail) |
 | `SMTP_USER` | Usuário SMTP, vazio no Mailpit | [Notificações](#notificações-por-e-mail) |
@@ -548,9 +548,15 @@ POST /api/auth/mfa/verify        {"mfa_token": "...", "method": "totp" | "email"
 - Auditoria: `auth.mfa.enabled`, `auth.mfa.succeeded`, `auth.mfa.failed`,
   `auth.mfa.recovery_code_used` e `auth.mfa.email_code_sent`.
 
-O `MFA_ENFORCED` fica `false` no compose e no `.env.example` até as telas da web (#20)
-entrarem, porque a web de hoje ainda espera tokens no login. Quem já ativou o TOTP é
-desafiado mesmo com `false`.
+**Na web** (#20): o login leva a `/mfa/configurar` (app, QR Code gerado no servidor, código
+e os códigos de recuperação com "Baixar .txt") ou a `/mfa/verificar` (código do app, por
+e-mail ou de recuperação). O `mfa_token` fica num cookie httpOnly de 5 minutos, nunca na URL.
+Uma sessão sem MFA (aberta com `MFA_ENFORCED=false`) é mandada para `/mfa/configurar`
+pelo layout da área logada, que usa `POST /api/me/mfa/totp/setup` e `/confirm`.
+
+`MFA_ENFORCED=false` só serve para testar a API sem o 2º fator; quem já ativou o TOTP é
+desafiado mesmo assim. No gateway mock da web (`npm run mock:gateway`), o segredo e o
+código atual aparecem no console; `MOCK_MFA_ENFORCED=0` desliga o setup obrigatório.
 
 ### Créditos: débito e estorno
 
@@ -637,6 +643,7 @@ JWT nas rotas protegidas e repassa ao upstream em streaming. `/docs` e
 | `/api/auth/refresh` | POST | pública | — |
 | `/api/auth/mfa/totp/setup`, `/api/auth/mfa/totp/confirm`, `/api/auth/mfa/verify` | POST | pública (`mfa_token` no corpo) | 20 por IP por minuto; o auth trava o `mfa_token` na 5ª falha |
 | `/api/auth/mfa/email/send` | POST | pública (`mfa_token` no corpo) | 5 por IP por minuto, mais o cooldown de 60 s do auth |
+| `/api/me/mfa/totp/setup`, `/api/me/mfa/totp/confirm` | POST | protegida | 20 por IP por minuto |
 | `/api/auth/password/forgot` | POST | pública | 10 por IP e 3 por e-mail (qualquer IP), por hora; o de IP vem antes e conta também o pedido que o de e-mail nega |
 | `/api/auth/password/reset` | POST | pública | 10 por IP por hora |
 | `/api/auth/logout` | POST | protegida | — |

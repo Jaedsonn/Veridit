@@ -440,3 +440,55 @@ async def test_password_reset_keeps_mfa_required(
     res = await mfa_client.post("/auth/login", json={"email": EMAIL, "password": "OutraSenha456"})
 
     assert res.json()["mfa_required"] is True
+
+
+async def test_logged_in_user_without_mfa_sets_it_up_through_me(
+    client: AsyncClient,
+    notifier: InMemoryNotifier,
+    fake_clock: FakeClock,
+    audit: InMemoryAuditLogger,
+) -> None:
+    """Sessão aberta com MFA_ENFORCED=false: a web manda para /mfa/configurar (#20)"""
+    await _verified_user(client, notifier)
+    session = await _login(client)
+    assert "access_token" in session
+    me = (await client.get("/me", headers=_internal(1))).json()
+    assert me["mfa_enabled"] is False
+
+    setup = await client.post("/me/mfa/totp/setup", headers=_internal(me["id"]))
+    secret = setup.json()["secret"]
+    wrong = await client.post(
+        "/me/mfa/totp/confirm", json={"code": "000000"}, headers=_internal(me["id"])
+    )
+    assert wrong.status_code == 400
+    assert wrong.json()["detail"] == {"code": "invalid_mfa_code", "message": "Código incorreto."}
+
+    ok = await client.post(
+        "/me/mfa/totp/confirm",
+        json={"code": _totp(secret, fake_clock)},
+        headers=_internal(me["id"]),
+    )
+
+    assert ok.status_code == 200, ok.text
+    assert len(ok.json()["recovery_codes"]) == 10
+    assert (await client.get("/me", headers=_internal(me["id"]))).json()["mfa_enabled"] is True
+    again = await client.post("/me/mfa/totp/setup", headers=_internal(me["id"]))
+    assert again.status_code == 409
+    assert [e.action for e in audit.events].count("auth.mfa.enabled") == 1
+    # Daqui em diante o login pede o 2º fator
+    assert (await _login(client))["mfa_required"] is True
+
+
+async def test_me_mfa_routes_require_the_session(client: AsyncClient) -> None:
+    res = await client.post("/me/mfa/totp/setup")
+    assert res.status_code == 401
+    unknown = await client.post("/me/mfa/totp/setup", headers=_internal(999))
+    assert unknown.status_code == 404
+
+
+def _internal(user_id: int) -> dict[str, str]:
+    return {
+        "X-Internal-Token": "test-internal-token-0123456789",
+        "X-User-Id": str(user_id),
+        "X-User-Email": EMAIL,
+    }

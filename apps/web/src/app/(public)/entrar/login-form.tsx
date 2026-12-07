@@ -30,6 +30,7 @@ function LoginFormFor() {
   const { errors, onSubmit } = useClientValidation(loginSchema, state.fieldErrors);
 
   const expired = params.get("expirado") === "1";
+  const mfaOver = params.get("mfa") === "expirado";
   const next = params.get("next") ?? "";
   const email = state.values?.email ?? params.get("email") ?? "";
 
@@ -37,6 +38,10 @@ function LoginFormFor() {
     <form action={formAction} onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
       {state.message ? (
         <Alert tone="error">{state.message}</Alert>
+      ) : mfaOver ? (
+        <Alert tone="warning" title="A verificação em duas etapas foi encerrada.">
+          O tempo acabou ou houve tentativas demais. Entre novamente.
+        </Alert>
       ) : (
         expired && (
           <Alert tone="warning" title="Sua sessão expirou.">

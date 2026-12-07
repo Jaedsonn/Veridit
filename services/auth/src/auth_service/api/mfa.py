@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, status
 
 from auth_service.dependencies import (
+    CurrentUserDep,
     RequestContextDep,
     get_confirm_totp_setup_use_case,
     get_send_mfa_email_code_use_case,
@@ -15,6 +16,8 @@ from auth_service.schemas import (
     MfaEnabledResponse,
     MfaTokenRequest,
     MfaVerifyRequest,
+    RecoveryCodesResponse,
+    SessionTotpConfirmRequest,
     TokenPairResponse,
     TotpConfirmRequest,
     TotpSetupResponse,
@@ -27,6 +30,8 @@ from auth_service.use_cases.mfa import (
 )
 
 router = APIRouter(prefix="/auth/mfa", tags=["mfa"])
+# Mesmo setup para quem já tem sessão sem MFA; o gateway exige o JWT e injeta X-User-Id
+session_router = APIRouter(prefix="/me/mfa", tags=["mfa"])
 
 
 @router.post("/totp/setup", response_model=TotpSetupResponse, status_code=status.HTTP_200_OK)
@@ -79,3 +84,27 @@ async def verify(
         refresh_token=tokens.refresh_token,
         expires_in=tokens.expires_in,
     )
+
+
+@session_router.post(
+    "/totp/setup", response_model=TotpSetupResponse, status_code=status.HTTP_200_OK
+)
+async def session_totp_setup(
+    current_user: CurrentUserDep,
+    use_case: Annotated[StartTotpSetup, Depends(get_start_totp_setup_use_case)],
+) -> TotpSetupResponse:
+    result = await use_case.execute_for_session(current_user.id)
+    return TotpSetupResponse(secret=result.secret, otpauth_uri=result.otpauth_uri)
+
+
+@session_router.post(
+    "/totp/confirm", response_model=RecoveryCodesResponse, status_code=status.HTTP_200_OK
+)
+async def session_totp_confirm(
+    payload: SessionTotpConfirmRequest,
+    current_user: CurrentUserDep,
+    ctx: RequestContextDep,
+    use_case: Annotated[ConfirmTotpSetup, Depends(get_confirm_totp_setup_use_case)],
+) -> RecoveryCodesResponse:
+    codes = await use_case.execute_for_session(current_user.id, payload.code, ctx)
+    return RecoveryCodesResponse(recovery_codes=list(codes))

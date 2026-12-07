@@ -4,9 +4,10 @@ import { redirect } from "next/navigation";
 
 import { publicValues, type FormState } from "@/lib/form-state";
 import { gatewayFetch } from "@/lib/gateway";
+import { setMfaChallenge } from "@/lib/mfa";
+import { classifyLogin } from "@/lib/mfa-challenge";
 import { safeNext } from "@/lib/safe-redirect";
 import { setSession } from "@/lib/session";
-import type { TokenPair } from "@/lib/tokens";
 import { fieldErrorsOf, formValues, loginSchema } from "@/lib/validation/auth";
 
 export async function loginAction(_prev: FormState, form: FormData): Promise<FormState> {
@@ -16,7 +17,7 @@ export async function loginAction(_prev: FormState, form: FormData): Promise<For
     return { status: "error", fieldErrors: fieldErrorsOf(parsed.error), values: publicValues(values) };
   }
 
-  const res = await gatewayFetch<TokenPair>("/api/auth/login", {
+  const res = await gatewayFetch("/api/auth/login", {
     method: "POST",
     auth: false,
     body: parsed.data,
@@ -37,6 +38,16 @@ export async function loginAction(_prev: FormState, form: FormData): Promise<For
     return { status: "error", message, values: publicValues(values) };
   }
 
-  await setSession(res.data);
-  redirect(safeNext(values.next));
+  const outcome = classifyLogin(res.data);
+  if (!outcome) {
+    return { status: "error", message: "Não foi possível entrar. Tente novamente.", values: publicValues(values) };
+  }
+  const next = safeNext(values.next);
+  if (outcome.type === "mfa") {
+    // Senha certa, mas a sessão só sai depois do 2º fator (#18)
+    await setMfaChallenge({ token: outcome.token, kind: outcome.kind, next });
+    redirect(outcome.kind === "setup" ? "/mfa/configurar" : "/mfa/verificar");
+  }
+  await setSession(outcome.tokens);
+  redirect(next);
 }

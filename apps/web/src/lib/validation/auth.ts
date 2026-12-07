@@ -165,3 +165,23 @@ export function formValues(form: FormData): Record<string, string> {
   for (const [k, v] of form.entries()) if (typeof v === "string") out[k] = v;
   return out;
 }
+
+/** Código do app autenticador ou do e-mail (#18). */
+export const otpCodeSchema = z.string().regex(/^\d{6}$/, "Digite os 6 dígitos do código.");
+
+/** Código de recuperação XXXX-XXXX; minúsculas, espaços e sem hífen também valem. */
+export const RECOVERY_CODE_RE = /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/;
+
+export const mfaConfirmSchema = z.object({ code: otpCodeSchema });
+
+export const mfaVerifySchema = z.discriminatedUnion("method", [
+  z.object({ method: z.literal("totp"), code: otpCodeSchema }),
+  z.object({ method: z.literal("email"), code: otpCodeSchema }),
+  z.object({
+    method: z.literal("recovery_code"),
+    code: z
+      .string()
+      .transform((v) => v.replace(/\s+/g, ""))
+      .pipe(z.string().regex(RECOVERY_CODE_RE, "Digite o código no formato XXXX-XXXX.")),
+  }),
+]);

@@ -76,6 +76,21 @@ ROUTES: Final[tuple[Route, ...]] = (
     Route("/api/auth/logout", "auth", "/auth/logout", public=False),
     Route("/api/me", "auth", "/me", public=False, methods=frozenset({"GET", "PATCH"})),
     Route("/api/me/password", "auth", "/me/password", public=False),
+    # Sessão aberta sem MFA (MFA_ENFORCED=false): a web obriga a configurar (#20)
+    Route(
+        "/api/me/mfa/totp/setup",
+        "auth",
+        "/me/mfa/totp/setup",
+        public=False,
+        rate_limits=(MFA_LIMIT,),
+    ),
+    Route(
+        "/api/me/mfa/totp/confirm",
+        "auth",
+        "/me/mfa/totp/confirm",
+        public=False,
+        rate_limits=(MFA_LIMIT,),
+    ),
     # Pagamento (REQ05): catálogo público; pedidos e carteira só com JWT
     Route("/api/packages", "payment", "/packages", public=True, methods=frozenset({"GET"})),
     # POST /api/orders cria; /api/orders/{id} (GET) e /{id}/simulate-payment (POST) via prefixo
