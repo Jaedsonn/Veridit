@@ -303,7 +303,8 @@ services:
       payment-migrate:
         condition: service_completed_successfully
 
-  # Sem porta publicada e sem rota no gateway: só a captura (#29) chama, pela rede interna
+  # Sem porta publicada: a captura (#29) grava pela rede interna, e o gateway só expõe a
+  # consulta do dono (/api/evidences) e a verificação pública (/api/verify) (#28)
   storage:
     image: veriditi-storage
     pull_policy: build
@@ -320,6 +321,7 @@ services:
       STORAGE_S3_ENDPOINT: http://minio:9000
       STORAGE_S3_ACCESS_KEY: ${STORAGE_S3_ACCESS_KEY:-storage-svc}
       STORAGE_S3_SECRET_KEY: *storage-s3-secret-key
+      WEB_URL: ${WEB_URL:-http://localhost:3000}
     healthcheck: *ready
     depends_on:
       storage-migrate:
@@ -338,6 +340,7 @@ services:
       AUTH_URL: http://auth:8000
       PAYMENT_URL: http://payment:8000
       MONITORING_URL: http://monitoring:8000
+      STORAGE_URL: http://storage:8000
       INTERNAL_API_TOKEN: *internal-api-token
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
