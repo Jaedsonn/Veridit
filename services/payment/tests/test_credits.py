@@ -1,0 +1,236 @@
+"""Débito e estorno de créditos pela rede interna e extrato paginado (#24)"""
+
+from typing import Any
+
+from httpx import AsyncClient
+
+from veriditi_common.audit import AuditOutcome, InMemoryAuditLogger
+from veriditi_common.notifications import InMemoryNotifier
+from veriditi_common.security import INTERNAL_TOKEN_HEADER
+
+from .conftest import TOKEN, UserHeaders
+
+INTERNAL = {INTERNAL_TOKEN_HEADER: TOKEN}
+
+
+async def _buy(
+    client: AsyncClient,
+    headers: dict[str, str],
+    billing: dict[str, Any],
+    *,
+    package: str = "basico",
+    key: str = "key-00000001",
+) -> None:
+    """Compra paga pelo sandbox: o pacote básico dá 5 créditos"""
+    order = await client.post(
+        "/orders",
+        json={"package_code": package, "billing": billing},
+        headers={**headers, "Idempotency-Key": key},
+    )
+    paid = await client.post(f"/orders/{order.json()['id']}/simulate-payment", headers=headers)
+    assert paid.status_code == 200
+
+
+async def _debit(client: AsyncClient, **body: Any) -> Any:
+    payload = {"user_id": 7, "amount": 2, "reference_id": "cap-1", **body}
+    return await client.post("/internal/credits/debit", json=payload, headers=INTERNAL)
+
+
+async def _balance(client: AsyncClient, headers: dict[str, str]) -> int:
+    res = await client.get("/credits/balance", headers=headers)
+    return int(res.json()["balance"])
+
+
+async def test_debit_subtracts_and_records_the_capture(
+    client: AsyncClient,
+    user_headers: UserHeaders,
+    billing: dict[str, Any],
+    audit: InMemoryAuditLogger,
+) -> None:
+    await _buy(client, user_headers(), billing)
+
+    res = await _debit(client, amount=2, reference_id="cap-1")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["balance"] == 3
+    assert body["replayed"] is False
+    assert body["entry"]["delta"] == -2
+    assert body["entry"]["reason"] == "capture"
+    assert body["entry"]["reference_id"] == "cap-1"
+    assert body["entry"]["balance_after"] == 3
+    assert await _balance(client, user_headers()) == 3
+    debited = [e for e in audit.events if e.action == "payment.credits.debited"]
+    assert len(debited) == 1
+    assert debited[0].outcome is AuditOutcome.SUCCESS
+    assert debited[0].actor_id == 7
+    assert debited[0].resource_id == "cap-1"
+
+
+async def test_debit_requires_the_internal_token(client: AsyncClient) -> None:
+    res = await client.post(
+        "/internal/credits/debit", json={"user_id": 7, "amount": 1, "reference_id": "cap-1"}
+    )
+    assert res.status_code == 401
+
+
+async def test_debit_without_enough_credits_is_402_and_changes_nothing(
+    client: AsyncClient,
+    user_headers: UserHeaders,
+    billing: dict[str, Any],
+    audit: InMemoryAuditLogger,
+) -> None:
+    await _buy(client, user_headers(), billing)
+
+    res = await _debit(client, amount=6, reference_id="cap-big")
+
+    assert res.status_code == 402
+    assert res.json()["detail"]["code"] == "insufficient_credits"
+    assert await _balance(client, user_headers()) == 5
+    failed = [e for e in audit.events if e.action == "payment.credits.debited"]
+    assert [e.outcome for e in failed] == [AuditOutcome.FAILURE]
+    # A referência não fica queimada: depois de comprar mais, o mesmo débito passa
+    await _buy(client, user_headers(), billing, key="key-00000002")
+    assert (await _debit(client, amount=6, reference_id="cap-big")).status_code == 200
+
+
+async def test_debit_for_someone_without_a_wallet_is_402(client: AsyncClient) -> None:
+    res = await _debit(client, user_id=99, amount=1)
+    assert res.status_code == 402
+
+
+async def test_repeating_a_debit_does_not_charge_twice(
+    client: AsyncClient, user_headers: UserHeaders, billing: dict[str, Any]
+) -> None:
+    await _buy(client, user_headers(), billing)
+
+    first = await _debit(client, amount=2, reference_id="cap-1")
+    again = await _debit(client, amount=2, reference_id="cap-1")
+
+    assert again.status_code == 200
+    assert again.json()["replayed"] is True
+    assert again.json()["entry"] == first.json()["entry"]
+    assert await _balance(client, user_headers()) == 3
+
+
+async def test_reusing_a_reference_with_another_amount_or_user_is_409(
+    client: AsyncClient, user_headers: UserHeaders, billing: dict[str, Any]
+) -> None:
+    await _buy(client, user_headers(7), billing)
+    await _buy(client, user_headers(8), billing, key="key-00000002")
+    await _debit(client, user_id=7, amount=2, reference_id="cap-1")
+
+    other_amount = await _debit(client, user_id=7, amount=3, reference_id="cap-1")
+    other_user = await _debit(client, user_id=8, amount=2, reference_id="cap-1")
+
+    assert other_amount.status_code == 409
+    assert other_amount.json()["detail"]["code"] == "reference_conflict"
+    assert other_user.status_code == 409
+    assert await _balance(client, user_headers(7)) == 3
+    assert await _balance(client, user_headers(8)) == 5
+
+
+async def test_refund_gives_back_exactly_the_debit_once(
+    client: AsyncClient,
+    user_headers: UserHeaders,
+    billing: dict[str, Any],
+    audit: InMemoryAuditLogger,
+) -> None:
+    await _buy(client, user_headers(), billing)
+    await _debit(client, amount=2, reference_id="cap-1")
+
+    res = await client.post(
+        "/internal/credits/refund", json={"reference_id": "cap-1"}, headers=INTERNAL
+    )
+    again = await client.post(
+        "/internal/credits/refund", json={"reference_id": "cap-1"}, headers=INTERNAL
+    )
+
+    assert res.status_code == 200
+    assert res.json()["entry"]["delta"] == 2
+    assert res.json()["entry"]["reason"] == "refund"
+    assert res.json()["balance"] == 5
+    assert again.json()["replayed"] is True
+    assert await _balance(client, user_headers()) == 5
+    assert [e.action for e in audit.events].count("payment.credits.refunded") == 1
+
+
+async def test_refund_without_a_debit_is_404(client: AsyncClient) -> None:
+    res = await client.post(
+        "/internal/credits/refund", json={"reference_id": "nada"}, headers=INTERNAL
+    )
+    assert res.status_code == 404
+    assert res.json()["detail"]["code"] == "debit_not_found"
+
+
+async def test_low_balance_after_a_debit_sends_credits_low_once(
+    client: AsyncClient,
+    user_headers: UserHeaders,
+    billing: dict[str, Any],
+    notifier: InMemoryNotifier,
+) -> None:
+    await _buy(client, user_headers(), billing)
+
+    await _debit(client, amount=2, reference_id="cap-1", notify_email="ana@example.com")
+    assert notifier.sent == []  # saldo 3: acima do limite
+
+    await _debit(client, amount=2, reference_id="cap-2", notify_email="ana@example.com")
+    await _debit(client, amount=2, reference_id="cap-2", notify_email="ana@example.com")
+
+    assert len(notifier.sent) == 1
+    sent = notifier.sent[0]
+    assert sent.template == "credits_low"
+    assert sent.to == "ana@example.com"
+    assert sent.idempotency_key == "credits_low:cap-2"
+    assert sent.data == {"balance": 1}
+
+
+async def test_low_balance_without_email_sends_nothing(
+    client: AsyncClient,
+    user_headers: UserHeaders,
+    billing: dict[str, Any],
+    notifier: InMemoryNotifier,
+) -> None:
+    await _buy(client, user_headers(), billing)
+    await _debit(client, amount=5, reference_id="cap-1")
+    assert notifier.sent == []
+
+
+async def test_debit_rejects_invalid_payloads(client: AsyncClient) -> None:
+    for payload in (
+        {"user_id": 7, "amount": 0, "reference_id": "cap-1"},
+        {"user_id": 7, "amount": 1, "reference_id": "com espaço"},
+        {"user_id": 7, "amount": 1, "reference_id": "cap-1", "extra": True},
+        {"user_id": 7, "amount": 1, "reference_id": "cap-1", "notify_email": "x"},
+    ):
+        res = await client.post("/internal/credits/debit", json=payload, headers=INTERNAL)
+        assert res.status_code == 422, payload
+
+
+async def test_statement_pages_by_cursor(
+    client: AsyncClient, user_headers: UserHeaders, billing: dict[str, Any]
+) -> None:
+    await _buy(client, user_headers(), billing)
+    for i in range(3):
+        await _debit(client, amount=1, reference_id=f"cap-{i}")
+
+    first = (await client.get("/credits/statement?limit=2", headers=user_headers())).json()
+    assert [e["reference_id"] for e in first["entries"]] == ["cap-2", "cap-1"]
+    assert first["next_cursor"] == first["entries"][-1]["id"]
+
+    second = (
+        await client.get(
+            f"/credits/statement?limit=2&cursor={first['next_cursor']}", headers=user_headers()
+        )
+    ).json()
+    assert [e["reason"] for e in second["entries"]] == ["capture", "purchase"]
+    assert second["next_cursor"] == second["entries"][-1]["id"]
+
+    last = (
+        await client.get(
+            f"/credits/statement?limit=2&cursor={second['next_cursor']}", headers=user_headers()
+        )
+    ).json()
+    assert last["entries"] == []
+    assert last["next_cursor"] is None
+    assert last["balance"] == 2

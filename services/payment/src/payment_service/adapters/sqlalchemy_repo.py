@@ -95,6 +95,7 @@ def _order(record: OrderRecord, package_code: str, package_name: str) -> Order:
 def _entry(record: CreditLedgerRecord) -> LedgerEntry:
     return LedgerEntry(
         id=record.id,
+        user_id=record.user_id,
         delta=record.delta,
         reason=record.reason,
         reference_id=record.reference_id,
@@ -265,12 +266,18 @@ class SqlAlchemyWalletRepository:
         )
         if result.rowcount != 1:
             raise RuntimeError("Carteira inexistente: chame ensure antes de creditar")
+        return await self._append(user_id, amount, reason=reason, reference_id=reference_id)
+
+    async def _append(
+        self, user_id: int, delta: int, *, reason: LedgerReason, reference_id: str
+    ) -> LedgerEntry:
+        """Grava o movimento com o saldo já atualizado pela mesma transação"""
         balance = await self._session.scalar(
             select(CreditWalletRecord.balance).where(CreditWalletRecord.user_id == user_id)
         )
         record = CreditLedgerRecord(
             user_id=user_id,
-            delta=amount,
+            delta=delta,
             reason=reason,
             reference_id=reference_id,
             balance_after=int(balance or 0),
@@ -287,13 +294,39 @@ class SqlAlchemyWalletRepository:
             raise
         return _entry(record)
 
-    async def statement(self, user_id: int, *, limit: int) -> list[LedgerEntry]:
-        stmt = (
-            select(CreditLedgerRecord)
-            .where(CreditLedgerRecord.user_id == user_id)
-            .order_by(CreditLedgerRecord.id.desc())
-            .limit(limit)
+    async def debit(
+        self, user_id: int, amount: int, *, reason: LedgerReason, reference_id: str
+    ) -> LedgerEntry | None:
+        # UPDATE condicional: o InnoDB trava a linha e só subtrai se o saldo basta, então
+        # dois débitos simultâneos nunca deixam o saldo negativo (sem SELECT ... FOR UPDATE)
+        result = cast(
+            CursorResult[Any],
+            await self._session.execute(
+                update(CreditWalletRecord)
+                .where(CreditWalletRecord.user_id == user_id, CreditWalletRecord.balance >= amount)
+                .values(balance=CreditWalletRecord.balance - amount, updated_at=utcnow())
+            ),
         )
+        if result.rowcount != 1:
+            return None
+        return await self._append(user_id, -amount, reason=reason, reference_id=reference_id)
+
+    async def find_entry(self, reason: LedgerReason, reference_id: str) -> LedgerEntry | None:
+        record = await self._session.scalar(
+            select(CreditLedgerRecord).where(
+                CreditLedgerRecord.reason == reason,
+                CreditLedgerRecord.reference_id == reference_id,
+            )
+        )
+        return _entry(record) if record is not None else None
+
+    async def statement(
+        self, user_id: int, *, limit: int, before_id: int | None = None
+    ) -> list[LedgerEntry]:
+        stmt = select(CreditLedgerRecord).where(CreditLedgerRecord.user_id == user_id)
+        if before_id is not None:
+            stmt = stmt.where(CreditLedgerRecord.id < before_id)
+        stmt = stmt.order_by(CreditLedgerRecord.id.desc()).limit(limit)
         return [_entry(r) for r in (await self._session.scalars(stmt)).all()]
 
 

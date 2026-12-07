@@ -270,6 +270,7 @@ services:
       INTERNAL_API_TOKEN: *internal-api-token
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       MONITORING_URL: http://monitoring:8000
+      NOTIFICATION_URL: http://notification:8000
       PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-sandbox}
     healthcheck: *ready
     depends_on:

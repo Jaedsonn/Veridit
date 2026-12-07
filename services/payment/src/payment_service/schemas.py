@@ -284,3 +284,35 @@ class LedgerEntryOut(BaseModel):
 class StatementOut(BaseModel):
     balance: int
     entries: list[LedgerEntryOut]
+    # id a passar em ?cursor= para a próxima página; null quando não há mais movimentos
+    next_cursor: int | None = None
+
+
+# Referência de débito e estorno: o id da captura (UUID) ou outro id opaco do chamador
+Reference = Annotated[
+    str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+]
+
+
+class DebitIn(BaseModel):
+    """Débito pedido pela captura (#29) pela rede interna"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: int = Field(gt=0)
+    amount: int = Field(gt=0, le=10_000)
+    reference_id: Reference
+    # E-mail da pessoa (o gateway repassa em X-User-Email): sem ele não há aviso de saldo baixo
+    notify_email: EmailStr | None = Field(default=None, repr=False)
+
+
+class RefundIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reference_id: Reference
+
+
+class CreditMovementOut(BaseModel):
+    entry: LedgerEntryOut
+    balance: int
+    replayed: bool

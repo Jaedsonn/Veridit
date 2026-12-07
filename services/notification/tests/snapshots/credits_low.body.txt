@@ -1,0 +1,7 @@
+Olá!
+
+Seu saldo no Veriditi agora é de 1 crédito. Cada registro de ocorrência usa créditos da sua carteira.
+
+Para continuar registrando provas sem interrupção, compre um novo pacote em http://localhost:3000/creditos.
+
+Equipe Veriditi

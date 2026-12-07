@@ -66,6 +66,12 @@ class PasswordChangedData(TemplateData):
     name: DisplayName
 
 
+class CreditsLowData(TemplateData):
+    """Saldo depois do débito de uma captura (#24); o pagamento não conhece o nome da pessoa"""
+
+    balance: Annotated[StrictInt, Field(ge=0)]
+
+
 def build_registry() -> TemplateRegistry:
     return TemplateRegistry(
         [
@@ -73,5 +79,6 @@ def build_registry() -> TemplateRegistry:
             TemplateSpec(NotificationTemplate.WELCOME.value, WelcomeData),
             TemplateSpec(NotificationTemplate.PASSWORD_RESET.value, PasswordResetData),
             TemplateSpec(NotificationTemplate.PASSWORD_CHANGED.value, PasswordChangedData),
+            TemplateSpec(NotificationTemplate.CREDITS_LOW.value, CreditsLowData),
         ]
     )

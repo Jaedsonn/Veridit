@@ -7,7 +7,7 @@ from pydantic import JsonValue
 
 from notification_service.adapters.jinja_renderer import JinjaEmailRenderer
 from notification_service.catalog import WelcomeData, build_registry
-from notification_service.domain import RenderedEmail, TemplateRenderError
+from notification_service.domain import InvalidTemplateDataError, RenderedEmail, TemplateRenderError
 from notification_service.registry import TemplateRegistry, TemplateSpec
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
@@ -32,6 +32,8 @@ def _render(template: str, data: dict[str, JsonValue], web_url: str = WEB_URL) -
         ("welcome.no_name", "welcome", {"name": ""}),
         ("password_reset", "password_reset", RESET),
         ("password_changed", "password_changed", {"name": "João"}),
+        ("credits_low", "credits_low", {"balance": 1}),
+        ("credits_low.zero", "credits_low", {"balance": 0}),
     ],
 )
 @pytest.mark.parametrize("part", ["txt", "html"])
@@ -52,6 +54,9 @@ def test_subjects_are_exact() -> None:
     assert _render("password_reset", RESET).subject == "Redefinição de senha do Veriditi"
     assert _render("password_changed", {"name": "Ana"}).subject == (
         "Sua senha do Veriditi foi alterada"
+    )
+    assert _render("credits_low", {"balance": 1}).subject == (
+        "Seus créditos do Veriditi estão acabando"
     )
 
 
@@ -203,3 +208,9 @@ def test_line_breaks_in_name_never_reach_subject_or_bodies(template: str) -> Non
         assert " " not in part
         assert "\t" not in part
     assert "\n" not in rendered.subject
+
+
+@pytest.mark.parametrize("data", [{"balance": -1}, {"balance": "1"}, {"balance": 1, "name": "x"}])
+def test_credits_low_rejects_invalid_data(data: dict[str, JsonValue]) -> None:
+    with pytest.raises(InvalidTemplateDataError):
+        build_registry().parse("credits_low", data)

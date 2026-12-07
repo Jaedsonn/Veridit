@@ -10,11 +10,14 @@ from fastapi.responses import JSONResponse
 
 from payment_service.adapters.qr import SegnoQrRenderer
 from payment_service.adapters.sandbox_provider import SandboxPixProvider
-from payment_service.api import credits, orders, packages
+from payment_service.api import credits, internal_credits, orders, packages
 from payment_service.config import Settings, get_settings
 from payment_service.dependencies import get_session
 from payment_service.domain import (
+    DebitNotFoundError,
     IdempotencyKeyReusedError,
+    InsufficientCreditsError,
+    LedgerReferenceConflictError,
     OrderNotFoundError,
     OrderNotPayableError,
     PackageNotFoundError,
@@ -28,6 +31,7 @@ from veriditi_common.errors import error_body, install_error_handlers
 from veriditi_common.health import build_health_router
 from veriditi_common.logging import configure_logging
 from veriditi_common.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
+from veriditi_common.notifications import HttpNotifier, Notifier
 from veriditi_common.security import install_internal_auth
 
 # O maior corpo é o pedido com o faturamento: 16 KiB sobram
@@ -39,6 +43,9 @@ _STATUS: Final[dict[type[PaymentError], int]] = {
     IdempotencyKeyReusedError: status.HTTP_409_CONFLICT,
     OrderNotPayableError: status.HTTP_409_CONFLICT,
     ProviderUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    InsufficientCreditsError: status.HTTP_402_PAYMENT_REQUIRED,
+    DebitNotFoundError: status.HTTP_404_NOT_FOUND,
+    LedgerReferenceConflictError: status.HTTP_409_CONFLICT,
 }
 
 
@@ -56,11 +63,12 @@ def create_app(
     db: Database | None = None,
     audit_logger: AuditLogger | None = None,
     *,
+    notifier: Notifier | None = None,
     clock: Clock | None = None,
     provider: PaymentProvider | None = None,
     qr_renderer: QrRenderer | None = None,
 ) -> FastAPI:
-    """App factory para os testes injetarem config, banco, auditoria, relógio e provedor"""
+    """App factory: os testes injetam config, banco, auditoria, notificações, relógio e provedor"""
     resolved = settings or get_settings()
     configure_logging(resolved.service_name, level=resolved.log_level)
     token = resolved.internal_token
@@ -71,6 +79,9 @@ def create_app(
         app.state.http = httpx.AsyncClient()
         app.state.audit_logger = audit_logger or HttpAuditLogger(
             app.state.http, resolved.monitoring_url, token
+        )
+        app.state.notifier = notifier or HttpNotifier(
+            app.state.http, resolved.notification_url, token
         )
         try:
             yield
@@ -97,6 +108,7 @@ def create_app(
     app.include_router(packages.router)
     app.include_router(orders.router)
     app.include_router(credits.router)
+    app.include_router(internal_credits.router)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_BODY_BYTES)
     # Último add_middleware para envolver toda a pilha e drenar tarefas adiadas no finally
     app.add_middleware(RequestContextMiddleware)

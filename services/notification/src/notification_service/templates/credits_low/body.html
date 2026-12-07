@@ -1,0 +1,7 @@
+{% extends "_layout.html" %}
+{% block title %}Seus créditos do Veriditi estão acabando{% endblock %}
+{% block content %}
+<p style="margin:0 0 16px;font-size:16px;">Olá!</p>
+<p style="margin:0 0 16px;font-size:16px;">Seu saldo no Veriditi agora é de <strong>{{ balance }} {% if balance == 1 %}crédito{% else %}créditos{% endif %}</strong>. Cada registro de ocorrência usa créditos da sua carteira.</p>
+<p style="margin:0;font-size:14px;">Para continuar registrando provas sem interrupção, <a href="{{ web_url }}/creditos" style="color:#2563eb;">compre um novo pacote</a>.</p>
+{% endblock %}

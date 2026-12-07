@@ -28,7 +28,7 @@ class OrderStatus(enum.StrEnum):
 
 class LedgerReason(enum.StrEnum):
     PURCHASE = "purchase"
-    # Débito e estorno da captura entram na #24
+    # Débito de uma captura e o estorno dele quando a captura falha (#24)
     CAPTURE = "capture"
     REFUND = "refund"
     ADJUSTMENT = "adjustment"
@@ -129,6 +129,7 @@ class Order:
 @dataclass(frozen=True, slots=True)
 class LedgerEntry:
     id: int
+    user_id: int
     delta: int
     reason: LedgerReason
     reference_id: str
@@ -188,6 +189,23 @@ class OrderNotPayableError(PaymentError):
 class ProviderUnavailableError(PaymentError):
     code = "payment_provider_unavailable"
     message = "Serviço de pagamento indisponível. Tente novamente em instantes."
+
+
+class InsufficientCreditsError(PaymentError):
+    code = "insufficient_credits"
+    message = "Saldo de créditos insuficiente."
+
+
+class DebitNotFoundError(PaymentError):
+    code = "debit_not_found"
+    message = "Nenhum débito encontrado para esta referência."
+
+
+class LedgerReferenceConflictError(PaymentError):
+    """A referência já foi usada num débito de outra pessoa ou de outro valor"""
+
+    code = "reference_conflict"
+    message = "Esta referência já foi usada em outro débito."
 
 
 class ProviderError(Exception):

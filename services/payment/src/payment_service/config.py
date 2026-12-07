@@ -14,6 +14,11 @@ class Settings(ServiceSettings):
 
     # Porta do `make dev`; no compose é http://monitoring:8000
     monitoring_url: str = "http://localhost:8003"
+    # Porta do `make dev`; no compose é http://notification:8000
+    notification_url: str = "http://localhost:8002"
+
+    # Saldo a partir do qual um débito avisa por e-mail que os créditos estão acabando (#24)
+    credits_low_threshold: int = Field(default=1, ge=0)
 
     # Sem credenciais de provedor na Sprint 1, só o sandbox existe (o real entra no #23)
     payment_provider: Literal["sandbox"] = "sandbox"

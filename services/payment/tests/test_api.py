@@ -347,7 +347,7 @@ async def test_wallet_is_per_user(
     await client.post(f"/orders/{order_id}/simulate-payment", headers=user_headers(7))
     assert (await client.get("/credits/balance", headers=user_headers(8))).json() == {"balance": 0}
     statement = (await client.get("/credits/statement", headers=user_headers(8))).json()
-    assert statement == {"balance": 0, "entries": []}
+    assert statement == {"balance": 0, "entries": [], "next_cursor": None}
 
 
 async def test_other_user_cannot_pay_my_order(

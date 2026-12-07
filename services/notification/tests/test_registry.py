@@ -28,7 +28,13 @@ def _errors(template: str, data: dict[str, JsonValue]) -> list[dict[str, Any]]:
 def test_names_are_sorted_and_cover_the_producer_catalog() -> None:
     names = build_registry().names
 
-    assert names == ("email_verification", "password_changed", "password_reset", "welcome")
+    assert names == (
+        "credits_low",
+        "email_verification",
+        "password_changed",
+        "password_reset",
+        "welcome",
+    )
     assert set(names) >= {template.value for template in NotificationTemplate}
 
 
@@ -38,6 +44,7 @@ def test_unknown_template_lists_valid_names() -> None:
 
     assert exc.value.template == "mfa_code"
     assert exc.value.valid == (
+        "credits_low",
         "email_verification",
         "password_changed",
         "password_reset",

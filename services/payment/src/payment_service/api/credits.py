@@ -1,6 +1,8 @@
-"""Carteira de créditos (RF10 parcial, #73): saldo e extrato"""
+"""Carteira de créditos (RF10): saldo e extrato paginado (#73, #24)"""
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Query
 
 from payment_service.dependencies import ActorDep, GetBalanceDep, GetStatementDep
 from payment_service.schemas import BalanceOut, LedgerEntryOut, StatementOut
@@ -15,10 +17,16 @@ async def balance(actor: ActorDep, use_case: GetBalanceDep) -> BalanceOut:
 
 @router.get("/statement", response_model=StatementOut)
 async def statement(
-    actor: ActorDep, use_case: GetStatementDep, balance_use_case: GetBalanceDep
+    actor: ActorDep,
+    use_case: GetStatementDep,
+    balance_use_case: GetBalanceDep,
+    cursor: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> StatementOut:
-    entries = await use_case.execute(actor.user_id)
+    """Do mais recente para o mais antigo; next_cursor vai em ?cursor= da próxima página"""
+    entries = await use_case.execute(actor.user_id, limit=limit, before_id=cursor)
     return StatementOut(
         balance=await balance_use_case.execute(actor.user_id),
         entries=[LedgerEntryOut.of(e) for e in entries],
+        next_cursor=entries[-1].id if len(entries) == limit else None,
     )

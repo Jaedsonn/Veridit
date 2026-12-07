@@ -23,6 +23,7 @@ class NotificationTemplate(StrEnum):
     WELCOME = "welcome"
     PASSWORD_RESET = "password_reset"
     PASSWORD_CHANGED = "password_changed"
+    CREDITS_LOW = "credits_low"
 
 
 class NotificationRequest(BaseModel):

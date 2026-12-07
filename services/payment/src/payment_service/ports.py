@@ -79,8 +79,24 @@ class WalletRepository(Protocol):
         """Soma no saldo e grava o movimento; DuplicateLedgerEntryError se a referência repetir"""
         ...
 
-    async def statement(self, user_id: int, *, limit: int) -> list[LedgerEntry]:
-        """Do mais recente para o mais antigo"""
+    async def debit(
+        self, user_id: int, amount: int, *, reason: LedgerReason, reference_id: str
+    ) -> LedgerEntry | None:
+        """Subtrai só se o saldo basta (UPDATE condicional) e grava o movimento.
+
+        None quando o saldo não basta ou a carteira não existe;
+        DuplicateLedgerEntryError se a referência repetir.
+        """
+        ...
+
+    async def find_entry(self, reason: LedgerReason, reference_id: str) -> LedgerEntry | None:
+        """Movimento já lançado com esta referência (idempotência de débito e estorno)"""
+        ...
+
+    async def statement(
+        self, user_id: int, *, limit: int, before_id: int | None = None
+    ) -> list[LedgerEntry]:
+        """Do mais recente para o mais antigo; before_id pagina pelo id (cursor)"""
         ...
 
 

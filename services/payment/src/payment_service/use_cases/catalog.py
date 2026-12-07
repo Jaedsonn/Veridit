@@ -28,5 +28,7 @@ class GetStatement:
     def __init__(self, wallets: WalletRepository) -> None:
         self._wallets = wallets
 
-    async def execute(self, user_id: int) -> list[LedgerEntry]:
-        return await self._wallets.statement(user_id, limit=STATEMENT_LIMIT)
+    async def execute(
+        self, user_id: int, *, limit: int = STATEMENT_LIMIT, before_id: int | None = None
+    ) -> list[LedgerEntry]:
+        return await self._wallets.statement(user_id, limit=limit, before_id=before_id)
