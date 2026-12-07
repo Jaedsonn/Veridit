@@ -1,0 +1,13 @@
+Olá{% if name %}, {{ name }}{% endif %}!
+
+Recebemos o seu pagamento e os créditos já estão na sua carteira.
+
+Pacote: {{ package }}
+Créditos: {{ credits }}
+Valor: {{ amount_cents | brl }}
+Pago em: {{ paid_at | datahora }} (horário de Brasília)
+Pedido: {{ order_id }}
+
+Acompanhe o saldo e o extrato em {{ web_url }}/creditos/extrato.
+
+{% include "_footer.txt" %}

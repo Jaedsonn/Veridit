@@ -1,6 +1,8 @@
 import unicodedata
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Final
+from zoneinfo import ZoneInfo
 
 from jinja2 import BaseLoader, Environment, PackageLoader, StrictUndefined, select_autoescape
 from pydantic import BaseModel
@@ -8,6 +10,9 @@ from pydantic import BaseModel
 from notification_service.domain import RenderedEmail, TemplateRenderError
 
 TEMPLATE_FILES: Final = ("subject.txt", "body.txt", "body.html")
+# Datas dos e-mails no horário de Brasília; o produtor manda sempre em UTC (ADR-021)
+_BRT: Final = ZoneInfo("America/Sao_Paulo")
+
 # Separadores de linha que não são Cc mas quebrariam o header Subject
 _LINE_SEPARATORS: Final = frozenset({" ", " "})
 
@@ -28,6 +33,8 @@ class JinjaEmailRenderer:
             auto_reload=False,
         )
         self._env.globals["web_url"] = web_url
+        self._env.filters["brl"] = brl
+        self._env.filters["datahora"] = datahora
 
     def check(self, names: Iterable[str]) -> None:
         """Fail-fast na subida: pasta ou arquivo faltando não espera o primeiro envio"""
@@ -47,6 +54,18 @@ class JinjaEmailRenderer:
 
     def _render(self, template: str, filename: str, context: dict[str, object]) -> str:
         return self._env.get_template(f"{template}/{filename}").render(context)
+
+
+def brl(cents: int) -> str:
+    """Centavos inteiros em reais: 8000 -> "R$ 80,00" (sem float no caminho)"""
+    sign = "-" if cents < 0 else ""
+    reais, centavos = divmod(abs(cents), 100)
+    return f"{sign}R$ {reais:,}".replace(",", ".") + f",{centavos:02d}"
+
+
+def datahora(value: datetime) -> str:
+    """Instante em UTC no horário de Brasília: "19/11/2026 às 09:30" """
+    return value.astimezone(_BRT).strftime("%d/%m/%Y às %H:%M")
 
 
 def _check_subject(subject: str) -> None:

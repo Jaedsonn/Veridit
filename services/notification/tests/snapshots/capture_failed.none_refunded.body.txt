@@ -1,0 +1,15 @@
+Olá!
+
+Não conseguimos concluir a gravação de navegação do registro "Publicação ofensiva".
+
+Site: https://exemplo.com/post/1
+Motivo: O site não respondeu em 30 segundos.
+
+Nenhum crédito foi cobrado. Você pode tentar de novo em http://localhost:3000/capturas/nova.
+
+Equipe Veriditi
+
+--
+Este e-mail foi enviado automaticamente pelo Veriditi, plataforma de provas digitais.
+Nunca pedimos sua senha, nem códigos de verificação, por e-mail, telefone ou mensagem.
+Se você não reconhece esta ação, ignore esta mensagem e troque sua senha em http://localhost:3000/perfil.

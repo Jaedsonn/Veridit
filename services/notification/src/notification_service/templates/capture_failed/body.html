@@ -1,0 +1,12 @@
+{% extends "_layout.html" %}
+{% block title %}Não foi possível concluir o registro{% endblock %}
+{% block content %}
+<p style="margin:0 0 16px;font-size:16px;">Olá{% if name %}, {{ name }}{% endif %}!</p>
+<p style="margin:0 0 16px;font-size:16px;">Não conseguimos concluir {% if type == "video" %}a gravação de navegação{% else %}a captura de tela{% endif %} do registro <strong>{{ title }}</strong>.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 16px;font-size:14px;border-collapse:collapse;">
+<tr><td style="padding:6px 0;color:#475569;vertical-align:top;width:120px;">Site</td><td style="padding:6px 0;word-break:break-all;">{{ url }}</td></tr>
+<tr><td style="padding:6px 0;color:#475569;vertical-align:top;">Motivo</td><td style="padding:6px 0;">{{ reason }}</td></tr>
+</table>
+<p style="margin:0 0 16px;font-size:14px;">{% if refunded_credits == 1 %}O crédito usado voltou para a sua carteira.{% elif refunded_credits %}Os {{ refunded_credits }} créditos usados voltaram para a sua carteira.{% else %}Nenhum crédito foi cobrado.{% endif %}</p>
+<p style="margin:0;font-size:14px;"><a href="{{ web_url }}/capturas/nova" style="color:#2563eb;">Tentar de novo</a></p>
+{% endblock %}

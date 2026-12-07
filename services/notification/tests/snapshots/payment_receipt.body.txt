@@ -1,0 +1,18 @@
+Olá, João!
+
+Recebemos o seu pagamento e os créditos já estão na sua carteira.
+
+Pacote: Médio
+Créditos: 20
+Valor: R$ 80,00
+Pago em: 19/11/2026 às 09:30 (horário de Brasília)
+Pedido: 0b6c3a6e-2b1e-4c9b-9a51-6f1d2d3e4f50
+
+Acompanhe o saldo e o extrato em http://localhost:3000/creditos/extrato.
+
+Equipe Veriditi
+
+--
+Este e-mail foi enviado automaticamente pelo Veriditi, plataforma de provas digitais.
+Nunca pedimos sua senha, nem códigos de verificação, por e-mail, telefone ou mensagem.
+Se você não reconhece esta ação, ignore esta mensagem e troque sua senha em http://localhost:3000/perfil.

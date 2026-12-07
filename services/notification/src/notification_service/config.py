@@ -26,6 +26,8 @@ class Settings(ServiceSettings):
     smtp_use_tls: bool = False
     smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     web_url: str = "http://localhost:3000"
+    # GET /internal/templates/{name}/preview com dados de exemplo: só em dev (#33)
+    template_preview: bool = False
 
     @field_validator("smtp_user", "smtp_password", mode="before")
     @classmethod

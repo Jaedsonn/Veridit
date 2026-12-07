@@ -1,0 +1,10 @@
+Olá{% if name %}, {{ name }}{% endif %}!
+
+Não conseguimos concluir {% if type == "video" %}a gravação de navegação{% else %}a captura de tela{% endif %} do registro "{{ title }}".
+
+Site: {{ url }}
+Motivo: {{ reason }}
+
+{% if refunded_credits == 1 %}O crédito usado voltou para a sua carteira.{% elif refunded_credits %}Os {{ refunded_credits }} créditos usados voltaram para a sua carteira.{% else %}Nenhum crédito foi cobrado.{% endif %} Você pode tentar de novo em {{ web_url }}/capturas/nova.
+
+{% include "_footer.txt" %}

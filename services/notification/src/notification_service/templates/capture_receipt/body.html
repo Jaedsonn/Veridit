@@ -1,0 +1,13 @@
+{% extends "_layout.html" %}
+{% block title %}{% if type == "video" %}Gravação concluída{% else %}Captura de tela concluída{% endif %}{% endblock %}
+{% block content %}
+<p style="margin:0 0 16px;font-size:16px;">Olá{% if name %}, {{ name }}{% endif %}!</p>
+<p style="margin:0 0 16px;font-size:16px;">{% if type == "video" %}A gravação de navegação{% else %}A captura de tela{% endif %} do registro <strong>{{ title }}</strong> foi concluída e está guardada de forma imutável.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 16px;font-size:14px;border-collapse:collapse;">
+<tr><td style="padding:6px 0;color:#475569;vertical-align:top;width:120px;">Site</td><td style="padding:6px 0;word-break:break-all;">{{ url }}</td></tr>
+<tr><td style="padding:6px 0;color:#475569;vertical-align:top;">Concluída em</td><td style="padding:6px 0;">{{ captured_at | datahora }} (horário de Brasília)</td></tr>
+<tr><td style="padding:6px 0;color:#475569;vertical-align:top;">Hash SHA-256</td><td style="padding:6px 0;word-break:break-all;font-family:'Courier New',monospace;font-size:12px;">{{ sha256 }}</td></tr>
+</table>
+<p style="margin:0 0 16px;font-size:14px;color:#475569;">Com o hash, qualquer pessoa confere que o arquivo não foi alterado.</p>
+<p style="margin:0;font-size:14px;"><a href="{{ web_url }}/provas/{{ evidence_id }}" style="color:#2563eb;">Ver a prova, baixar o arquivo e o relatório</a></p>
+{% endblock %}

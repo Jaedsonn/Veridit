@@ -1,0 +1,1 @@
+Pagamento confirmado: {{ credits }} {% if credits == 1 %}crédito{% else %}créditos{% endif %} no Veriditi

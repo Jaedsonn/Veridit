@@ -89,8 +89,10 @@ def get_get_order(uow: UowDep, audit: AuditLoggerDep, clock: ClockDep) -> GetOrd
     return GetOrder(uow, audit, clock)
 
 
-def get_confirm_payment(uow: UowDep, audit: AuditLoggerDep, clock: ClockDep) -> ConfirmPayment:
-    return ConfirmPayment(uow, audit, clock)
+def get_confirm_payment(
+    uow: UowDep, audit: AuditLoggerDep, clock: ClockDep, notifier: NotifierDep
+) -> ConfirmPayment:
+    return ConfirmPayment(uow, audit, clock, notifier)
 
 
 def get_debit_credits(

@@ -1,13 +1,16 @@
 """Schemas de data de cada e-mail; um template novo entra aqui e em templates/<nome>/"""
 
 import unicodedata
-from typing import Annotated
+import uuid
+from typing import Annotated, Literal
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
+    HttpUrl,
     StrictInt,
     StringConstraints,
 )
@@ -72,6 +75,63 @@ class CreditsLowData(TemplateData):
     balance: Annotated[StrictInt, Field(ge=0)]
 
 
+SixDigits = Annotated[str, StringConstraints(pattern=r"^[0-9]{6}$")]
+Credits = Annotated[StrictInt, Field(ge=0, le=100_000)]
+# Título do registro (REQ08) e URL capturada: só texto no e-mail, nunca link clicável
+RecordTitle = Annotated[
+    str, StringConstraints(min_length=1, max_length=120), BeforeValidator(_normalize_name)
+]
+CapturedUrl = Annotated[HttpUrl, Field(max_length=2048)]
+
+
+class MfaCodeData(TemplateData):
+    """Código do segundo fator por e-mail (#18)"""
+
+    name: DisplayName
+    code: SixDigits
+    expires_in_minutes: Annotated[StrictInt, Field(ge=1, le=60)]
+
+
+class PaymentReceiptData(TemplateData):
+    """Comprovante da compra de créditos (REQ07), enviado só na confirmação do pagamento"""
+
+    name: DisplayName
+    package: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    credits: Credits
+    amount_cents: Annotated[StrictInt, Field(gt=0)]
+    paid_at: AwareDatetime
+    order_id: uuid.UUID
+
+
+class CaptureReceiptData(TemplateData):
+    """Captura concluída (REQ10 gravação, REQ11b captura de tela): assunto e texto por tipo.
+
+    O link da prova é montado aqui com o WEB_URL e o evidence_id: o produtor não manda URL,
+    então nenhum e-mail do Veriditi aponta para um endereço escolhido por outro serviço.
+    """
+
+    name: DisplayName = ""
+    title: RecordTitle
+    url: CapturedUrl
+    type: Literal["screenshot", "video"]
+    sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    evidence_id: uuid.UUID
+    captured_at: AwareDatetime
+
+
+class CaptureFailedData(TemplateData):
+    """Captura que falhou depois das tentativas; os créditos voltaram para a carteira (#29)"""
+
+    name: DisplayName = ""
+    title: RecordTitle
+    url: CapturedUrl
+    type: Literal["screenshot", "video"]
+    reason: Annotated[
+        str, StringConstraints(min_length=1, max_length=200), BeforeValidator(_normalize_name)
+    ]
+    refunded_credits: Credits
+
+
 def build_registry() -> TemplateRegistry:
     return TemplateRegistry(
         [
@@ -80,5 +140,9 @@ def build_registry() -> TemplateRegistry:
             TemplateSpec(NotificationTemplate.PASSWORD_RESET.value, PasswordResetData),
             TemplateSpec(NotificationTemplate.PASSWORD_CHANGED.value, PasswordChangedData),
             TemplateSpec(NotificationTemplate.CREDITS_LOW.value, CreditsLowData),
+            TemplateSpec(NotificationTemplate.MFA_CODE.value, MfaCodeData),
+            TemplateSpec(NotificationTemplate.PAYMENT_RECEIPT.value, PaymentReceiptData),
+            TemplateSpec(NotificationTemplate.CAPTURE_RECEIPT.value, CaptureReceiptData),
+            TemplateSpec(NotificationTemplate.CAPTURE_FAILED.value, CaptureFailedData),
         ]
     )

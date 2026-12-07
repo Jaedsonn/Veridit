@@ -24,6 +24,10 @@ class NotificationTemplate(StrEnum):
     PASSWORD_RESET = "password_reset"
     PASSWORD_CHANGED = "password_changed"
     CREDITS_LOW = "credits_low"
+    MFA_CODE = "mfa_code"
+    PAYMENT_RECEIPT = "payment_receipt"
+    CAPTURE_RECEIPT = "capture_receipt"
+    CAPTURE_FAILED = "capture_failed"
 
 
 class NotificationRequest(BaseModel):
