@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install keys up down reset logs db dev dev-web migrate migration test lint format check \
+.PHONY: help install keys up down reset logs db dev dev-worker dev-web migrate migration test lint format check \
 	db-test db-test-contract db-test-migrations _migrations-check cov audit-tail \
 	storage-test-lock storage-test-s3 backup-evidences audit-anchor
 
@@ -7,7 +7,7 @@
 # um m='$(shell ...)' executaria. As receitas leem m e s por $(value), nunca do ambiente
 unexport m s n
 
-SERVICES := gateway auth notification monitoring payment storage
+SERVICES := gateway auth notification monitoring payment storage capture
 # Serviço com banco é o que tem alembic.ini
 DB_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
@@ -18,6 +18,7 @@ PORT_notification := 8002
 PORT_monitoring := 8003
 PORT_payment := 8004
 PORT_storage := 8005
+PORT_capture := 8006
 
 # O IP real do gateway vem do TRUSTED_PROXIES; o uvicorn não reescreve o peer pelo XFF
 DEV_FLAGS_gateway := --no-proxy-headers
@@ -28,11 +29,13 @@ DB_USER_notification := notification_svc
 DB_USER_monitoring := veriditi_logs_writer
 DB_USER_payment := payment_svc
 DB_USER_storage := storage_svc
+DB_USER_capture := capture_svc
 DB_PASS_auth := AUTH_DB_PASSWORD
 DB_PASS_notification := NOTIFICATION_DB_PASSWORD
 DB_PASS_monitoring := LOGS_DB_PASSWORD
 DB_PASS_payment := PAYMENT_DB_PASSWORD
 DB_PASS_storage := STORAGE_DB_PASSWORD
+DB_PASS_capture := CAPTURE_DB_PASSWORD
 DB_NAME_monitoring := veriditi_logs
 
 empty :=
@@ -92,10 +95,14 @@ audit-anchor: ## Confere a cadeia de hash da auditoria e manda a âncora aos adm
 db: ## Sobe só o MySQL no Docker
 	docker compose up -d --wait mysql
 
-dev: ## Serviço com hot reload (s=gateway|auth|notification|monitoring|payment|storage)
+dev: ## Serviço com hot reload (s=gateway|auth|notification|monitoring|payment|storage|capture)
 	$(need_s)@$(svc_env) uv run uvicorn $(s)_service.main:create_app --factory --reload \
 		--port $(PORT_$(s)) --reload-dir services/$(s)/src --reload-dir libs/python/common/src \
 		$(DEV_FLAGS_$(s))
+
+dev-worker: s := capture
+dev-worker: ## Worker de captura (fila capture:jobs no Redis do compose)
+	@$(svc_env) uv run arq capture_service.worker.WorkerSettings
 
 dev-web: ## Web com hot reload
 	npm run dev:web
@@ -143,7 +150,7 @@ endif
 # MySQL descartável na 3317 com docker/mysql/init (mesmo comando local e no CI, ADR-023)
 DB_TEST := veriditi-db-test
 DB_CONTRACT_ENV := CONTRACT_DB_PORT=3317 DB_MIGRATOR_PASSWORD=m AUTH_DB_PASSWORD=a \
-	NOTIFICATION_DB_PASSWORD=n PAYMENT_DB_PASSWORD=p STORAGE_DB_PASSWORD=s LOGS_DB_PASSWORD=l
+	NOTIFICATION_DB_PASSWORD=n PAYMENT_DB_PASSWORD=p STORAGE_DB_PASSWORD=s CAPTURE_DB_PASSWORD=c LOGS_DB_PASSWORD=l
 
 define db_test_up
 	@docker rm -f $(DB_TEST) >/dev/null 2>&1 || true

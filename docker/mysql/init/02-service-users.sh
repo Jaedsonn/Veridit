@@ -12,7 +12,7 @@ if ! command -v docker_process_sql >/dev/null 2>&1; then
 fi
 
 for _veriditi_var in DB_MIGRATOR_PASSWORD AUTH_DB_PASSWORD NOTIFICATION_DB_PASSWORD PAYMENT_DB_PASSWORD \
-  STORAGE_DB_PASSWORD LOGS_DB_PASSWORD; do
+  STORAGE_DB_PASSWORD CAPTURE_DB_PASSWORD LOGS_DB_PASSWORD; do
   if [ -z "${!_veriditi_var:-}" ]; then
     echo "02-service-users.sh: defina ${_veriditi_var}" >&2
     exit 1
@@ -47,6 +47,9 @@ ALTER USER 'payment_svc'@'%' IDENTIFIED BY '${PAYMENT_DB_PASSWORD}';
 
 CREATE USER IF NOT EXISTS 'storage_svc'@'%' IDENTIFIED BY '${STORAGE_DB_PASSWORD}';
 ALTER USER 'storage_svc'@'%' IDENTIFIED BY '${STORAGE_DB_PASSWORD}';
+
+CREATE USER IF NOT EXISTS 'capture_svc'@'%' IDENTIFIED BY '${CAPTURE_DB_PASSWORD}';
+ALTER USER 'capture_svc'@'%' IDENTIFIED BY '${CAPTURE_DB_PASSWORD}';
 
 CREATE USER IF NOT EXISTS 'veriditi_logs_writer'@'%' IDENTIFIED BY '${LOGS_DB_PASSWORD}';
 ALTER USER 'veriditi_logs_writer'@'%' IDENTIFIED BY '${LOGS_DB_PASSWORD}';
