@@ -36,6 +36,12 @@ LABELS: Final[dict[str, tuple[str, str]]] = {
     "payment.credits.debited": ("Créditos usados", "Créditos insuficientes"),
     "payment.credits.refunded": ("Créditos devolvidos", "Devolução de créditos recusada"),
     "storage.evidence.stored": ("Prova armazenada", "Prova recusada na verificação do hash"),
+    "storage.evidence.viewed": ("Prova consultada", "Consulta da prova recusada"),
+    "storage.evidence.downloaded": ("Prova baixada", "Download da prova recusado"),
+    "capture.capture.requested": ("Captura solicitada", "Captura não solicitada"),
+    "capture.capture.started": ("Captura iniciada", "Captura não iniciada"),
+    "capture.capture.completed": ("Captura concluída", "Captura não concluída"),
+    "capture.capture.failed": ("Captura falhou", "Captura falhou e os créditos voltaram"),
 }
 
 
