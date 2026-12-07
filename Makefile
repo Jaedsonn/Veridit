@@ -1,13 +1,13 @@
 .DEFAULT_GOAL := help
 .PHONY: help install keys up down reset logs db dev dev-web migrate migration test lint format check \
 	db-test db-test-contract db-test-migrations _migrations-check cov audit-tail \
-	storage-test-lock backup-evidences
+	storage-test-lock storage-test-s3 backup-evidences
 
 # Variáveis da linha de comando vão para o ambiente das receitas, e exportar expande o valor:
 # um m='$(shell ...)' executaria. As receitas leem m e s por $(value), nunca do ambiente
 unexport m s n
 
-SERVICES := gateway auth notification monitoring payment
+SERVICES := gateway auth notification monitoring payment storage
 # Serviço com banco é o que tem alembic.ini
 DB_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
@@ -17,6 +17,7 @@ PORT_auth := 8001
 PORT_notification := 8002
 PORT_monitoring := 8003
 PORT_payment := 8004
+PORT_storage := 8005
 
 # O IP real do gateway vem do TRUSTED_PROXIES; o uvicorn não reescreve o peer pelo XFF
 DEV_FLAGS_gateway := --no-proxy-headers
@@ -26,10 +27,12 @@ DB_USER_auth := auth_svc
 DB_USER_notification := notification_svc
 DB_USER_monitoring := veriditi_logs_writer
 DB_USER_payment := payment_svc
+DB_USER_storage := storage_svc
 DB_PASS_auth := AUTH_DB_PASSWORD
 DB_PASS_notification := NOTIFICATION_DB_PASSWORD
 DB_PASS_monitoring := LOGS_DB_PASSWORD
 DB_PASS_payment := PAYMENT_DB_PASSWORD
+DB_PASS_storage := STORAGE_DB_PASSWORD
 DB_NAME_monitoring := veriditi_logs
 
 empty :=
@@ -86,7 +89,7 @@ audit-tail: ## Acompanha a trilha de auditoria (n=<qtd> eventos do histórico, p
 db: ## Sobe só o MySQL no Docker
 	docker compose up -d --wait mysql
 
-dev: ## Serviço com hot reload (s=gateway|auth|notification|monitoring|payment)
+dev: ## Serviço com hot reload (s=gateway|auth|notification|monitoring|payment|storage)
 	$(need_s)@$(svc_env) uv run uvicorn $(s)_service.main:create_app --factory --reload \
 		--port $(PORT_$(s)) --reload-dir services/$(s)/src --reload-dir libs/python/common/src \
 		$(DEV_FLAGS_$(s))
@@ -137,7 +140,7 @@ endif
 # MySQL descartável na 3317 com docker/mysql/init (mesmo comando local e no CI, ADR-023)
 DB_TEST := veriditi-db-test
 DB_CONTRACT_ENV := CONTRACT_DB_PORT=3317 DB_MIGRATOR_PASSWORD=m AUTH_DB_PASSWORD=a \
-	NOTIFICATION_DB_PASSWORD=n PAYMENT_DB_PASSWORD=p LOGS_DB_PASSWORD=l
+	NOTIFICATION_DB_PASSWORD=n PAYMENT_DB_PASSWORD=p STORAGE_DB_PASSWORD=s LOGS_DB_PASSWORD=l
 
 define db_test_up
 	@docker rm -f $(DB_TEST) >/dev/null 2>&1 || true
@@ -187,19 +190,34 @@ STORAGE_TEST_ENV := -e MINIO_URL=http://$(STORAGE_TEST):9000 -e MINIO_ROOT_USER=
 	-e MINIO_ROOT_PASSWORD=teste-root-senha -e STORAGE_S3_ACCESS_KEY=storage-svc \
 	-e STORAGE_S3_SECRET_KEY=teste-storage-senha -e EVIDENCE_RETENTION_DAYS=1
 
-storage-test-lock: ## Prova o Object Lock das provas num MinIO descartável (roda no CI)
+# Sobe o MinIO e roda o init.sh; a porta 9100 só serve ao storage-test-s3
+define storage_test_up
 	$(if $(filter 0,$(STORAGE_BUILD)),,DOCKER_BUILDKIT=1 docker build -q -t veriditi-minio docker/minio >/dev/null)
 	@docker rm -f $(STORAGE_TEST) >/dev/null 2>&1 || true
 	@docker network rm $(STORAGE_TEST) >/dev/null 2>&1 || true
 	@docker network create $(STORAGE_TEST) >/dev/null
-	@docker run --rm -d --name $(STORAGE_TEST) --network $(STORAGE_TEST) \
+	@docker run --rm -d --name $(STORAGE_TEST) --network $(STORAGE_TEST) -p 127.0.0.1:9100:9000 \
 		-e MINIO_ROOT_USER=teste-root -e MINIO_ROOT_PASSWORD=teste-root-senha \
 		veriditi-minio >/dev/null
+	@for i in $$(seq 1 30); do docker exec $(STORAGE_TEST) mc ready local >/dev/null 2>&1 && break; sleep 1; done
+endef
+
+storage_test_down = docker rm -f $(STORAGE_TEST) >/dev/null; docker network rm $(STORAGE_TEST) >/dev/null
+storage_test_run = docker run --rm --network $(STORAGE_TEST) $(STORAGE_TEST_ENV) veriditi-minio sh -c
+
+storage-test-lock: ## Prova o Object Lock das provas num MinIO descartável (roda no CI)
+	$(storage_test_up)
 	@status=0; \
-	for i in $$(seq 1 30); do docker exec $(STORAGE_TEST) mc ready local >/dev/null 2>&1 && break; sleep 1; done; \
-	docker run --rm --network $(STORAGE_TEST) $(STORAGE_TEST_ENV) veriditi-minio \
-		sh -c 'sh /opt/veriditi/init.sh && sh /opt/veriditi/test-object-lock.sh' || status=1; \
-	docker rm -f $(STORAGE_TEST) >/dev/null; docker network rm $(STORAGE_TEST) >/dev/null; exit $$status
+	$(storage_test_run) 'sh /opt/veriditi/init.sh && sh /opt/veriditi/test-object-lock.sh' || status=1; \
+	$(storage_test_down); exit $$status
+
+storage-test-s3: ## Adapter S3 do storage contra um MinIO descartável (roda no CI)
+	$(storage_test_up)
+	@status=0; \
+	$(storage_test_run) 'sh /opt/veriditi/init.sh' >/dev/null && \
+	STORAGE_TEST_S3_ENDPOINT=http://127.0.0.1:9100 STORAGE_S3_SECRET_KEY=teste-storage-senha \
+		uv run pytest -m minio services/storage || status=1; \
+	$(storage_test_down); exit $$status
 
 backup-evidences: ## Espelha o bucket das provas no destino BACKUP_S3_* do .env (agende no cron)
 	$(compose_any) run --rm --no-deps minio-init sh /opt/veriditi/backup.sh
