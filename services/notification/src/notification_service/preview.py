@@ -18,6 +18,13 @@ SAMPLES: Final[dict[str, dict[str, JsonValue]]] = {
     },
     "password_changed": {"name": "Ana Souza"},
     "credits_low": {"balance": 1},
+    "audit_anchor": {
+        "checked_at": "2026-12-07T06:00:00Z",
+        "valid": True,
+        "checked": 1284,
+        "last_id": 1284,
+        "last_hash": _SHA256,
+    },
     "mfa_code": {"name": "Ana Souza", "code": "731905", "expires_in_minutes": 10},
     "payment_receipt": {
         "name": "Ana Souza",

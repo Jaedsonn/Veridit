@@ -275,6 +275,9 @@ services:
       DB_PASSWORD: *logs-db-password
       INTERNAL_API_TOKEN: *internal-api-token
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      NOTIFICATION_URL: http://notification:8000
+      # Quem recebe a âncora diária da trilha (make audit-anchor), separado por vírgula
+      AUDIT_ADMIN_EMAILS: ${AUDIT_ADMIN_EMAILS:-}
     healthcheck: *ready
     depends_on:
       monitoring-migrate:
@@ -334,6 +337,7 @@ services:
     environment:
       AUTH_URL: http://auth:8000
       PAYMENT_URL: http://payment:8000
+      MONITORING_URL: http://monitoring:8000
       INTERNAL_API_TOKEN: *internal-api-token
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}

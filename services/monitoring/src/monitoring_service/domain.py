@@ -24,6 +24,25 @@ class StoredAuditEvent:
     resource_type: str | None
     resource_id: str | None
     metadata: dict[str, JsonValue]
+    prev_hash: str
+    hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChainHead:
+    last_event_id: int
+    last_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChainVerification:
+    valid: bool
+    checked: int
+    # Último evento conferido (âncora quando a cadeia está íntegra)
+    last_id: int | None
+    last_hash: str | None
+    broken_id: int | None = None
+    reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +51,8 @@ class AuditEventFilter:
 
     actor_id: int | None = None
     action: str | None = None
+    resource_type: str | None = None
+    resource_id: str | None = None
     occurred_from: datetime | None = None
     occurred_to: datetime | None = None
 

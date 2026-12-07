@@ -29,6 +29,7 @@ def test_names_are_sorted_and_cover_the_producer_catalog() -> None:
     names = build_registry().names
 
     assert names == (
+        "audit_anchor",
         "capture_failed",
         "capture_receipt",
         "credits_low",
@@ -48,6 +49,7 @@ def test_unknown_template_lists_valid_names() -> None:
 
     assert exc.value.template == "boleto_vencido"
     assert exc.value.valid == (
+        "audit_anchor",
         "capture_failed",
         "capture_receipt",
         "credits_low",

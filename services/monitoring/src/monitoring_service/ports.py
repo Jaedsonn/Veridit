@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
-from monitoring_service.domain import AuditEventFilter, StoredAuditEvent
+from monitoring_service.domain import AuditEventFilter, ChainHead, StoredAuditEvent
 from veriditi_common.audit import AuditEvent
 
 Clock = Callable[[], datetime]
@@ -15,7 +15,10 @@ def system_clock() -> datetime:
 
 class AuditEventRepository(Protocol):
     async def add(self, event: AuditEvent, *, received_at: datetime) -> bool:
-        """False quando o event_id já existe: o reenvio não duplica nem sobrescreve"""
+        """Encadeia no último evento sob o lock da cabeça (#34)
+
+        False quando o event_id já existe: o reenvio não duplica nem sobrescreve
+        """
         ...
 
     async def get(self, event_id: UUID) -> StoredAuditEvent | None:
@@ -26,4 +29,16 @@ class AuditEventRepository(Protocol):
         self, filters: AuditEventFilter, *, after_id: int | None, limit: int
     ) -> list[StoredAuditEvent]:
         """Em ordem de id crescente, só com id maior que after_id"""
+        ...
+
+    async def hash_before(self, event_id: int) -> str | None:
+        """Hash do evento imediatamente anterior a `event_id`; None se ele é o 1º"""
+        ...
+
+    async def head(self) -> ChainHead: ...
+
+    async def recent_for_actor(
+        self, actor_id: int, *, before_id: int | None, action: str | None, limit: int
+    ) -> list[StoredAuditEvent]:
+        """Mais recentes primeiro (id decrescente), só com id menor que before_id"""
         ...

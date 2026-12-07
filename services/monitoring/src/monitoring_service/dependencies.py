@@ -8,6 +8,8 @@ from monitoring_service.adapters.sqlalchemy_repo import SqlAlchemyAuditEventRepo
 from monitoring_service.ports import AuditEventRepository
 from monitoring_service.use_cases.ingest_event import IngestAuditEvent
 from monitoring_service.use_cases.list_events import ListAuditEvents
+from monitoring_service.use_cases.my_activity import ListMyActivity
+from monitoring_service.use_cases.verify_chain import VerifyChain
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -38,3 +40,17 @@ def get_list_audit_events(events: AuditEventRepositoryDep) -> ListAuditEvents:
 
 
 ListDep = Annotated[ListAuditEvents, Depends(get_list_audit_events)]
+
+
+def get_verify_chain(events: AuditEventRepositoryDep) -> VerifyChain:
+    return VerifyChain(events)
+
+
+VerifyChainDep = Annotated[VerifyChain, Depends(get_verify_chain)]
+
+
+def get_list_my_activity(events: AuditEventRepositoryDep) -> ListMyActivity:
+    return ListMyActivity(events)
+
+
+MyActivityDep = Annotated[ListMyActivity, Depends(get_list_my_activity)]

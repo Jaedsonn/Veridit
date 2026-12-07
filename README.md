@@ -182,6 +182,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `MONITORING_URL` | URL do monitoring no `make dev` | [Logs](#logs-e-x-request-id) |
 | `NOTIFICATION_URL` | URL do notification no `make dev` | [Logs](#logs-e-x-request-id) |
 | `PAYMENT_URL` | URL do payment para o gateway no `make dev` (no compose, `http://payment:8000`) | [API Gateway](#api-gateway) |
+| `AUDIT_ADMIN_EMAILS` | E-mails que recebem a âncora diária da trilha (`make audit-anchor`), separados por vírgula | [Trilha de auditoria](#trilha-de-auditoria) |
 | `PAYMENT_PROVIDER` | Provedor PIX; na Sprint 1 só `sandbox` (ADR-025) | [ADR-025](docs/adr/0025-provedor-pix-sandbox-e-faturamento.md) |
 | `INTERNAL_API_TOKEN` | Token das chamadas internas (mínimo de 16 caracteres) | [Logs](#logs-e-x-request-id) |
 | `LOG_LEVEL` | Nível dos logs JSON | [Logs](#logs-e-x-request-id) |
@@ -422,6 +423,29 @@ O `metadata` passa pela mesma redação dos logs antes de ser gravado: o valor d
 sensível vira `[redacted]` e a chave fica. A redação é por nome de chave, então o
 produtor não deve pôr segredo no valor de chaves neutras (`note`, `detail`).
 
+**Cadeia de hash** (#34, ADR-001). Cada evento guarda `prev_hash` e
+`hash = SHA-256(prev_hash || JSON canônico do evento)`; o primeiro encadeia em 64 zeros.
+Alterar um evento muda o hash dele, apagar um quebra o `prev_hash` do seguinte, e cortar o
+fim da trilha deixa a cabeça da cadeia (`audit_chain_head`) apontando para um hash que
+sumiu. Os INSERTs são serializados pelo `SELECT ... FOR UPDATE` na cabeça.
+
+- `GET /internal/audit/verify-chain?from_id=` percorre a cadeia e responde
+  `{valid, checked, last_id, last_hash}` ou, quebrada, o primeiro `broken_id` e o
+  `reason` (`hash`, `prev_hash` ou `head`).
+- `make audit-anchor` confere a cadeia, registra o hash do último evento (a **âncora**) no
+  log e o envia por e-mail (template `audit_anchor`) para `AUDIT_ADMIN_EMAILS`. Sai com 1
+  quando a cadeia está quebrada. Para rodar todo dia às 6h, no crontab da máquina:
+
+```
+0 6 * * * cd /caminho/do/Veredict && make audit-anchor >> /var/log/veriditi-anchor.log 2>&1
+```
+
+- `GET /api/audit/me?cursor=&action=` (pelo gateway, com sessão) lista os eventos do
+  próprio usuário, mais recentes primeiro, com a ação em linguagem amigável (`label`) e sem
+  o `metadata`. A tela é a #36.
+- `GET /internal/events` também filtra por `resource_type` e `resource_id`: é a base da
+  linha do tempo da prova, que o armazenamento expõe na #28.
+
 ### Notificações por e-mail
 
 O notification envia os e-mails transacionais (RF11) a partir de pedidos dos outros
@@ -629,7 +653,9 @@ Porta única da web para o backend (RF21, [ADR-018](docs/adr/0018-api-gateway-co
 Para cada `/api/...`, em ordem: recusa caminho inseguro (`%`, `//`, barra final,
 `.`/`..`) com 404, casa a rota na tabela (404/405), aplica o rate limit, valida o
 JWT nas rotas protegidas e repassa ao upstream em streaming. `/docs` e
-`/openapi.json` não existem; notification e monitoring não têm rota (404).
+`/openapi.json` não existem; o notification não tem rota, e do monitoring só o histórico
+do próprio usuário (`/api/audit/me`). O `/health/ready` não agrega o monitoring: com ele
+fora, só o histórico fica indisponível.
 
 **Rotas** (`services/gateway/src/gateway_service/routes.py`). O gateway tira o
 `/api`: `/api/me` chega ao auth como `/me`.
@@ -648,6 +674,7 @@ JWT nas rotas protegidas e repassa ao upstream em streaming. `/docs` e
 | `/api/auth/password/reset` | POST | pública | 10 por IP por hora |
 | `/api/auth/logout` | POST | protegida | — |
 | `/api/me` | GET, PATCH | protegida | — |
+| `/api/audit/me` | GET | protegida | — (upstream monitoring, #34) |
 | `/api/me/password` | POST | protegida | — |
 | `/api/packages` | GET | pública | — (catálogo da D2, upstream payment) |
 | `/api/orders`, `/api/orders/{id}`, `/api/orders/{id}/simulate-payment` | POST, GET (prefixo) | protegida | 10 por IP por minuto; repassa o `Idempotency-Key` |

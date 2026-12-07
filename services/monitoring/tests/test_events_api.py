@@ -275,7 +275,11 @@ async def test_get_returns_the_stored_event(
     resp = await client.get(URL, headers=auth_headers)
 
     assert resp.status_code == 200
-    assert resp.json() == {
+    item = resp.json()["items"][0]
+    # O 1º evento encadeia no GENESIS (#34)
+    assert item.pop("prev_hash") == "0" * 64
+    assert len(item.pop("hash")) == 64
+    assert resp.json() | {"items": [item]} == {
         "items": [
             {
                 "id": 1,

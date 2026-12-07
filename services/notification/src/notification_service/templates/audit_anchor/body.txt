@@ -1,0 +1,23 @@
+Olá!
+
+{% if valid %}A verificação diária da trilha de auditoria do Veriditi terminou sem nenhuma quebra na cadeia de hash.
+
+Eventos conferidos: {{ checked }}
+Último evento: {{ last_id or "nenhum" }}
+Âncora (hash do último evento): {{ last_hash or "nenhuma" }}
+Verificado em: {{ checked_at | datahora }} (horário de Brasília)
+
+Guarde esta âncora fora do Veriditi. Se alguém alterar um evento antigo, o hash da cadeia muda e deixa de bater com a âncora publicada.
+{% else %}A verificação diária encontrou a cadeia de hash quebrada: a trilha de auditoria foi alterada fora do Veriditi.
+
+Primeiro evento quebrado: {{ broken_id }}
+Motivo: {% if reason == "hash" %}o conteúdo do evento foi alterado{% elif reason == "prev_hash" %}um evento anterior foi alterado ou apagado{% else %}eventos do fim da trilha foram apagados{% endif %}
+
+Eventos íntegros antes dele: {{ checked }}
+{% if last_hash %}Último hash íntegro: {{ last_hash }}
+{% endif %}Verificado em: {{ checked_at | datahora }} (horário de Brasília)
+
+Preserve o banco veriditi_logs como está e compare com a âncora do dia anterior.
+{% endif %}
+
+{% include "_footer.txt" %}

@@ -104,6 +104,8 @@ ROUTES: Final[tuple[Route, ...]] = (
         rate_limits=(ORDER_LIMIT,),
         extra_request_headers=frozenset({"idempotency-key"}),
     ),
+    # Histórico do próprio usuário (RF20, #34); o monitoring filtra pelo X-User-Id
+    Route("/api/audit/me", "monitoring", "/audit/me", public=False, methods=frozenset({"GET"})),
     Route(
         "/api/credits",
         "payment",

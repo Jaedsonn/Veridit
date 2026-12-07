@@ -1,0 +1,22 @@
+{% extends "_layout.html" %}
+{% block title %}{% if valid %}Âncora da trilha de auditoria{% else %}Trilha de auditoria adulterada{% endif %}{% endblock %}
+{% block content %}
+<p style="margin:0 0 16px;font-size:16px;">Olá!</p>
+{% if valid %}
+<p style="margin:0 0 16px;font-size:16px;">A verificação diária da trilha de auditoria do Veriditi terminou sem nenhuma quebra na cadeia de hash.</p>
+<p style="margin:0 0 4px;font-size:14px;">Eventos conferidos: <strong>{{ checked }}</strong></p>
+<p style="margin:0 0 4px;font-size:14px;">Último evento: <strong>{{ last_id or "nenhum" }}</strong></p>
+<p style="margin:0 0 4px;font-size:14px;">Âncora (hash do último evento):</p>
+<p style="margin:0 0 16px;font-size:13px;font-family:'Courier New',monospace;word-break:break-all;color:#0b1f3a;">{{ last_hash or "nenhuma" }}</p>
+<p style="margin:0 0 16px;font-size:14px;">Verificado em {{ checked_at | datahora }} (horário de Brasília).</p>
+<p style="margin:0;font-size:14px;color:#475569;">Guarde esta âncora fora do Veriditi. Se alguém alterar um evento antigo, o hash da cadeia muda e deixa de bater com a âncora publicada.</p>
+{% else %}
+<p style="margin:0 0 16px;font-size:16px;color:#b91c1c;"><strong>A verificação diária encontrou a cadeia de hash quebrada: a trilha de auditoria foi alterada fora do Veriditi.</strong></p>
+<p style="margin:0 0 4px;font-size:14px;">Primeiro evento quebrado: <strong>{{ broken_id }}</strong></p>
+<p style="margin:0 0 4px;font-size:14px;">Motivo: {% if reason == "hash" %}o conteúdo do evento foi alterado{% elif reason == "prev_hash" %}um evento anterior foi alterado ou apagado{% else %}eventos do fim da trilha foram apagados{% endif %}</p>
+<p style="margin:0 0 4px;font-size:14px;">Eventos íntegros antes dele: <strong>{{ checked }}</strong></p>
+{% if last_hash %}<p style="margin:0 0 16px;font-size:13px;font-family:'Courier New',monospace;word-break:break-all;">Último hash íntegro: {{ last_hash }}</p>{% endif %}
+<p style="margin:0 0 16px;font-size:14px;">Verificado em {{ checked_at | datahora }} (horário de Brasília).</p>
+<p style="margin:0;font-size:14px;color:#475569;">Preserve o banco veriditi_logs como está e compare com a âncora do dia anterior.</p>
+{% endif %}
+{% endblock %}

@@ -1,18 +1,21 @@
 from typing import Annotated, Final
 
-from fastapi import Depends, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.exceptions import RequestValidationError
 
-from monitoring_service.dependencies import IngestDep, ListDep
+from monitoring_service.dependencies import IngestDep, ListDep, MyActivityDep, VerifyChainDep
 from monitoring_service.domain import AuditEventFilter
 from monitoring_service.schemas import (
     AcceptedResponse,
+    ActivityOut,
+    ActivityPageOut,
     AuditEventIn,
     AuditEventOut,
     AuditEventsPage,
+    ChainVerificationOut,
 )
 from veriditi_common.audit import StorableDatetime
-from veriditi_common.security import internal_router
+from veriditi_common.security import CurrentUserDep, internal_router
 
 DEFAULT_LIMIT: Final = 50
 MAX_LIMIT: Final = 200
@@ -32,6 +35,8 @@ async def ingest_event(event: AuditEventIn, use_case: IngestDep) -> AcceptedResp
 def _filters(
     actor_id: Annotated[int | None, Query(ge=1, le=_MAX_BIGINT)] = None,
     action: Annotated[str | None, Query(min_length=1, max_length=80)] = None,
+    resource_type: Annotated[str | None, Query(min_length=1, max_length=40)] = None,
+    resource_id: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     occurred_from: Annotated[StorableDatetime | None, Query(alias="from")] = None,
     occurred_to: Annotated[StorableDatetime | None, Query(alias="to")] = None,
 ) -> AuditEventFilter:
@@ -49,6 +54,8 @@ def _filters(
     return AuditEventFilter(
         actor_id=actor_id,
         action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
         occurred_from=occurred_from,
         occurred_to=occurred_to,
     )
@@ -65,5 +72,54 @@ async def list_events(
     page = await use_case.execute(filters, after_id=after_id, limit=limit)
     return AuditEventsPage(
         items=[AuditEventOut.model_validate(item) for item in page.items],
+        next_cursor=page.next_cursor,
+    )
+
+
+@router.get("/audit/verify-chain", response_model=ChainVerificationOut)
+async def verify_chain(
+    use_case: VerifyChainDep,
+    from_id: Annotated[int | None, Query(ge=1, le=_MAX_BIGINT)] = None,
+) -> ChainVerificationOut:
+    """Percorre a cadeia desde from_id (ou do início) e devolve o 1º id quebrado"""
+    result = await use_case.execute(from_id=from_id)
+    return ChainVerificationOut(
+        valid=result.valid,
+        checked=result.checked,
+        last_id=result.last_id,
+        last_hash=result.last_hash,
+        broken_id=result.broken_id,
+        reason=result.reason,  # type: ignore[arg-type]
+    )
+
+
+# Pelo gateway (GET /api/audit/me): o token interno e o X-User-Id vêm do CurrentUserDep
+me_router = APIRouter(prefix="/audit", tags=["audit"])
+
+
+@me_router.get("/me", response_model=ActivityPageOut)
+async def my_activity(
+    user: CurrentUserDep,
+    use_case: MyActivityDep,
+    cursor: Annotated[int | None, Query(ge=1, le=_MAX_BIGINT)] = None,
+    action: Annotated[str | None, Query(min_length=1, max_length=80)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = DEFAULT_LIMIT,
+) -> ActivityPageOut:
+    """Mais recentes primeiro; o cursor é o next_cursor da página anterior"""
+    page = await use_case.execute(user.id, cursor=cursor, action=action, limit=limit)
+    return ActivityPageOut(
+        items=[
+            ActivityOut(
+                id=event.id,
+                occurred_at=event.occurred_at,
+                action=event.action,
+                label=label,
+                outcome=event.outcome,
+                ip=event.actor_ip,
+                resource_type=event.resource_type,
+                resource_id=event.resource_id,
+            )
+            for event, label in page.items
+        ],
         next_cursor=page.next_cursor,
     )

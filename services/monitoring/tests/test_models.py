@@ -11,8 +11,8 @@ from veriditi_common.db import Database
 from veriditi_common.db_types import utcnow
 
 
-def test_metadata_only_has_audit_events() -> None:
-    assert set(Base.metadata.tables) == {"audit_events"}
+def test_metadata_only_has_the_audit_tables() -> None:
+    assert set(Base.metadata.tables) == {"audit_events", "audit_chain_head"}
 
 
 @pytest.mark.parametrize(
@@ -26,6 +26,8 @@ def test_metadata_only_has_audit_events() -> None:
         "request_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,",
         "metadata JSON",
         "CONSTRAINT uq_audit_events_event_id UNIQUE (event_id)",
+        "prev_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+        "CONSTRAINT uq_audit_events_hash UNIQUE (hash)",
     ],
 )
 def test_mysql_ddl_matches_contract(fragment: str) -> None:
@@ -41,6 +43,8 @@ def test_constraints_and_indexes_follow_naming_convention() -> None:
     assert {i.name for i in table.indexes} == {
         "ix_audit_events_actor_id_occurred_at",
         "ix_audit_events_action_occurred_at",
+        "ix_audit_events_actor_id_id",
+        "ix_audit_events_resource_type_resource_id",
     }
 
 
@@ -53,6 +57,8 @@ async def test_received_at_defaults_to_server_clock_in_utc(db: Database) -> None
             service="auth",
             action="auth.user.registered",
             outcome=AuditOutcome.SUCCESS,
+            prev_hash="0" * 64,
+            hash="1" * 64,
         )
         session.add(record)
         await session.commit()

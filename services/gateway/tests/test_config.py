@@ -78,13 +78,19 @@ def test_auth_url_requires_scheme(url: str) -> None:
         _settings(auth_url=url)
 
 
-def test_upstreams_are_auth_and_payment_without_trailing_slash() -> None:
-    settings = _settings(auth_url="http://auth:8000/", payment_url="http://payment:8000/")
+def test_upstreams_are_registered_without_trailing_slash() -> None:
+    settings = _settings(
+        auth_url="http://auth:8000/",
+        payment_url="http://payment:8000/",
+        monitoring_url="http://monitoring:8000/",
+    )
 
     assert settings.upstreams == {
         "auth": Upstream("auth", "http://auth:8000", "autenticação"),
         "payment": Upstream("payment", "http://payment:8000", "pagamento"),
+        "monitoring": Upstream("monitoring", "http://monitoring:8000", "auditoria"),
     }
+    # O health não agrega o monitoring: sem ele o gateway continua atendendo
     assert settings.upstream_urls == {
         "auth": "http://auth:8000",
         "payment": "http://payment:8000",

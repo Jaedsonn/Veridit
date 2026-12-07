@@ -95,6 +95,7 @@ def test_template_catalog() -> None:
         "payment_receipt",
         "capture_receipt",
         "capture_failed",
+        "audit_anchor",
     }
 
 
