@@ -18,6 +18,13 @@ const loginHits = new Map(); // ip|email -> timestamps
 const resetTokens = new Map(); // token -> { email, expiresAt, used }
 const forgotHits = new Map(); // email -> timestamps
 const WEB_URL = process.env.MOCK_WEB_URL ?? "http://localhost:3000";
+// Provas que a verificação pública do mock reconhece (hash -> registro)
+const DEMO_EVIDENCES = new Map([
+  [
+    "7cce0efc80039bb2998af53e78242ce71b6197e02d17f66716721e02dd82c29d",
+    { registered_at: "2026-11-20T15:00:00Z", kind: "screenshot" },
+  ],
+]);
 let nextId = 1;
 
 const send = (res, status, body, headers = {}) => {
@@ -190,6 +197,14 @@ const routes = {
     send(res, 200, issueTokens(user.id));
   },
 
+  // Verificação pública (#28/#32): sem o armazenamento, só a prova de demonstração existe.
+  // O hash abaixo é o SHA-256 do texto "prova de exemplo do Veriditi" (sem quebra de linha).
+  "POST /api/verify": async (_req, res, b) => {
+    const sha256 = String(b.sha256 ?? "");
+    if (!/^[0-9a-f]{64}$/.test(sha256)) return invalid(res, "sha256", "Informe um hash SHA-256 válido.");
+    const demo = DEMO_EVIDENCES.get(sha256);
+    send(res, 200, demo ? { found: true, ...demo } : { found: false });
+  },
   "POST /api/auth/password/forgot": async (_req, res, b) => {
     const email = String(b.email ?? "").trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return invalid(res, "email", "Informe um e-mail válido.");

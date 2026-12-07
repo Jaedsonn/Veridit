@@ -67,7 +67,7 @@ Os itens que só se conferem no navegador foram conferidos na #69: cadastro com 
 | RF14 | Gravação de vídeo de navegação | Captura | [005](adr/0005-arquitetura-baseada-em-servicos.md) | 4.2.4 | 2 | planejado | #31, #32 |
 | RF15 | Armazenamento imutável com hash SHA-256 | Armazenamento | [010](adr/0010-divisao-dos-bancos-de-dados.md), [011](adr/0011-integridade-das-provas-por-hash.md), [019](adr/0019-minio-como-object-storage.md) | 4.2.5 | 2 | planejado | #26, #27 |
 | RF16 | Consulta, listagem e download de provas | Armazenamento | [010](adr/0010-divisao-dos-bancos-de-dados.md) | 4.2.5 | 2 | planejado | #28, #32 |
-| RF17 | Verificação de integridade pelo usuário | Armazenamento | [011](adr/0011-integridade-das-provas-por-hash.md) | 4.2.5 | 2 | planejado | #28, #32 |
+| RF17 | Verificação de integridade pelo usuário | Armazenamento | [011](adr/0011-integridade-das-provas-por-hash.md) | 4.2.5 | 2 | em andamento (tela `/verificar` pronta, com o hash calculado no navegador; falta o `POST /api/verify` do armazenamento, #28) | #28, #32 |
 | RF18 | Registro de auditoria imutável de ações | Monitoramento | [001](adr/0001-auditabilidade-registros-de-auditoria.md), [012](adr/0012-geracao-de-logs-estruturados.md), [015](adr/0015-log-storage-em-database-mysql-separada.md) | 4.2.6 | 1 | implementado | #4, #5 |
 | RF19 | Limpeza/retenção de logs operacionais | Monitoramento | [012](adr/0012-geracao-de-logs-estruturados.md) | 4.2.6 | 2 | planejado | #35 |
 | RF20 | Consulta da trilha de auditoria | Monitoramento | [001](adr/0001-auditabilidade-registros-de-auditoria.md) | 4.2.6 | 2 | planejado | #34, #36 |
