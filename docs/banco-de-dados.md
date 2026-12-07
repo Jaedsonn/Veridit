@@ -159,6 +159,7 @@ erDiagram
     varchar version_id
     char sha256
     bigint size_bytes
+    varchar content_type
   }
 ```
 
@@ -576,6 +577,46 @@ CREATE TABLE credit_ledger (
 
 A confirmação do pagamento é uma transação só: `UPDATE orders SET status = 'paid' … WHERE id = :id AND status = 'pending'`, `UPDATE credit_wallets SET balance = balance + :n WHERE user_id = :uid` e o `INSERT` no ledger com `reason = 'purchase'` e `reference_id` = id do pedido. A transição condicional e o `UNIQUE (reason, reference_id)` garantem um crédito por pedido, mesmo com confirmações concorrentes (teste com MySQL real em `services/payment/tests/mysql`). O débito da captura (#24) é o espelho: `UPDATE credit_wallets SET balance = balance - :n WHERE user_id = :uid AND balance >= :n` e o `INSERT` com `reason = 'capture'` e `reference_id` = id da captura. O `UPDATE` condicional é atômico no InnoDB: dois débitos simultâneos nunca deixam o saldo negativo, sem `SELECT … FOR UPDATE`, e 0 linhas afetadas é saldo insuficiente. O estorno (`reason = 'refund'`) usa o mesmo `reference_id` do débito e devolve exatamente o valor dele; o `UNIQUE (reason, reference_id)` garante um débito e um estorno por captura. Os dois sem migration nova: o `payment_svc` já tinha `UPDATE` na carteira e `INSERT` no ledger. O saldo da carteira é só um cache do `SUM(delta)` do ledger, e os testes com MySQL conferem os dois.
 
+### 5.10 `veriditi.evidences` e `veriditi.evidence_files` (dono: storage, #27)
+
+Migration `0001` do storage. Uma prova por captura; cada arquivo dela, inclusive o `manifest.json`, é uma linha em `evidence_files` com a chave, a versão e o hash do objeto no bucket `evidences` (§8). O `storage_svc` só tem `SELECT, INSERT` nas duas: prova nunca muda nem sai do banco.
+
+```sql
+CREATE TABLE evidences (
+  id              CHAR(36)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  capture_id      CHAR(36)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_id         BIGINT      NOT NULL,
+  manifest_sha256 CHAR(64)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  retention_until DATETIME(6) NOT NULL,
+  created_at      DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_evidences PRIMARY KEY (id),
+  CONSTRAINT uq_evidences_capture_id UNIQUE (capture_id)
+);
+
+CREATE TABLE evidence_files (
+  id           BIGINT       NOT NULL AUTO_INCREMENT,
+  evidence_id  CHAR(36)     CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  kind         ENUM('screenshot','video','html','manifest') NOT NULL,
+  object_key   VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  version_id   VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  sha256       CHAR(64)     CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  size_bytes   BIGINT       NOT NULL,
+  content_type VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  created_at   DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_evidence_files PRIMARY KEY (id),
+  CONSTRAINT uq_evidence_files_evidence_id_kind UNIQUE (evidence_id, kind),
+  CONSTRAINT uq_evidence_files_object_key UNIQUE (object_key),
+  CONSTRAINT fk_evidence_files_evidence_id_evidences FOREIGN KEY (evidence_id) REFERENCES evidences (id),
+  CONSTRAINT ck_evidence_files_size_positive CHECK (size_bytes > 0),
+  INDEX ix_evidence_files_sha256 (sha256)
+);
+```
+
+- `capture_id` e `user_id` são referências lógicas (`captures` é do capture, `users` é do auth). O `UNIQUE (capture_id)` resolve a corrida de dois envios da mesma captura: o segundo recebe 409 `evidence_exists`.
+- `manifest_sha256` é o **hash da prova**: SHA-256 do `manifest.json` serializado de forma canônica (`json.dumps(sort_keys=True, separators=(",", ":"))`). O manifest também é linha de `evidence_files` com o mesmo hash, então o `ix_evidence_files_sha256` acha a prova tanto pelo hash de um arquivo quanto pelo hash da prova (verificação pública, #28).
+- `retention_until` é a menor data de Object Lock entre os arquivos, lida do `HEAD` de cada versão gravada. O `storage-svc` não define retenção (a policy nega `PutObjectRetention`): vale a retenção padrão do bucket.
+- Com o Object Lock, objeto concluído não sai do bucket. Por isso os arquivos sobem por *multipart upload* e só são concluídos depois que todos chegaram com o hash conferido: um `X-Content-SHA256` divergente aborta os envios e nada fica gravado (422 `hash_mismatch`). Se o `INSERT` falhar depois do envio concluído, as versões ficam órfãs no bucket até o fim da retenção; o log registra a captura.
+
 ## 6. Índices e as consultas que eles atendem
 
 Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não aparecem na tabela. O InnoDB exige índice na coluna de FK, e os índices compostos abaixo já começam por ela.
@@ -606,7 +647,10 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 - `notifications_sent.status` e `created_at`: entram com a limpeza ou o reprocessamento (#35/#37).
 - `audit_events.occurred_at` sozinho: o `GET /internal/events` só com `from`/`to` varre a PK até completar o `limit`. A rota é interna; um keyset `(occurred_at, id)` fica para o volume do RF20 (#34).
 
-Índices previstos para a Sprint 2 (#41): `ix_captures_user_id_requested_at` ("Minhas provas") e `ix_evidence_files_sha256` (verificação pública por hash).
+| `uq_evidences_capture_id` | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27 |
+| `ix_evidence_files_sha256` | Verificação pública: `SELECT … FROM evidence_files WHERE sha256 = :h` acha um arquivo ou, pelo manifest, a prova inteira | #27, #28 |
+
+Índice previsto para a Sprint 2 (#41): `ix_captures_user_id_requested_at` ("Minhas provas").
 
 ## 7. Matriz de posse e privilégios
 
@@ -641,7 +685,7 @@ Nenhuma tabela é lida por outro serviço na Sprint 1. O `orders.user_id` e o `c
 
 O MySQL guarda só os metadados do arquivo (`object_key`, `version_id`, `sha256`, `size_bytes`). Blob no MySQL é proibido.
 
-O bucket `evidences` é criado pelo `minio-init` (`docker/minio/init.sh`) com Object Lock COMPLIANCE e o usuário `storage-svc`, cuja policy (`docker/minio/policies/storage-svc.json`) grava, lê e lista, mas nunca apaga nem afrouxa a retenção. Em dev a retenção é de 1 dia. Os buckets `log-archive` e `backups` entram com a #35 e a #37.
+O bucket `evidences` é criado pelo `minio-init` (`docker/minio/init.sh`) com Object Lock COMPLIANCE e o usuário `storage-svc`, cuja policy (`docker/minio/policies/storage-svc.json`) grava, lê, lista e aborta envios em partes (o que nunca virou objeto), mas nunca apaga nem afrouxa a retenção. Em dev a retenção é de 1 dia. Os buckets `log-archive` e `backups` entram com a #35 e a #37.
 
 ## 9. Convenções
 
@@ -683,21 +727,21 @@ Cada serviço declara a própria `Base` com `metadata = make_metadata()` (`verid
 |---|---|---|
 | `root` | Só o initdb e a administração | imagem `mysql` |
 | `migrator` | Alembic de todos os serviços: DDL + DML em `veriditi.*` e `veriditi_logs.*` `WITH GRANT OPTION` | `02-service-users.sh` |
-| `auth_svc`, `notification_svc`, `payment_svc` | Runtime dos serviços do Banco Central | `02-service-users.sh` |
+| `auth_svc`, `notification_svc`, `payment_svc`, `storage_svc` | Runtime dos serviços do Banco Central | `02-service-users.sh` |
 | `veriditi_logs_writer` | Runtime do monitoring | `02-service-users.sh` |
-| `capture_svc`, `storage_svc` | Runtime da Sprint 2 | Sprint 2, nas issues dos serviços |
+| `capture_svc` | Runtime da Sprint 2 | Sprint 2, na issue do serviço (#29) |
 
 - `docker/mysql/init/01-logs-db.sql`: fixa a collation do `veriditi` e cria o `veriditi_logs`.
-- `docker/mysql/init/02-service-users.sh`: cria os usuários com as senhas de `DB_MIGRATOR_PASSWORD`, `AUTH_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD` e `LOGS_DB_PASSWORD`. Num volume que já existia, o `payment_svc` é criado reaplicando o script (`docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`), sem `make reset`.
+- `docker/mysql/init/02-service-users.sh`: cria os usuários com as senhas de `DB_MIGRATOR_PASSWORD`, `AUTH_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD`, `STORAGE_DB_PASSWORD` e `LOGS_DB_PASSWORD`. Num volume que já existia, o `payment_svc` e o `storage_svc` são criados reaplicando o script (`docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`), sem `make reset`.
   - É `.sh` porque o initdb não expande `${VAR}` em `.sql`. O arquivo não é executável, para que o entrypoint faça `source` e exponha o `docker_process_sql`.
   - Falha o container se faltar uma senha ou se ela tiver `'` ou `\`.
   - Pode ser reaplicado (`CREATE USER IF NOT EXISTS` + `ALTER USER`): `docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`.
 - Os scripts **só rodam com o volume vazio**. Depois de mudá-los: `docker compose down -v`.
-- Se o init falhar (senha faltando ou com `'`/`\`), o MySQL reinicia com o datadir já criado e **não roda o init de novo**. Por isso o healthcheck do compose exige que os cinco usuários existam em vez de só responder ao ping: o `mysql` fica `unhealthy` e os `*-migrate` não chegam a rodar com erro 1045. Corrija o `.env` e rode `make reset`.
+- Se o init falhar (senha faltando ou com `'`/`\`), o MySQL reinicia com o datadir já criado e **não roda o init de novo**. Por isso o healthcheck do compose exige que os seis usuários existam em vez de só responder ao ping: o `mysql` fica `unhealthy` e os `*-migrate` não chegam a rodar com erro 1045. Corrija o `.env` e rode `make reset`.
 - O initdb **não concede nenhum privilégio de tabela**. As tabelas ainda não existem nessa hora, e o MySQL só aceita GRANT de SELECT/INSERT em tabela existente. Cada GRANT nasce na migration que cria a tabela (seção 11).
 - Um usuário sem nenhum privilégio num banco **nem consegue conectar** a ele (erro 1044). Por isso o `<serviço>-migrate` precisa terminar antes de o serviço subir.
 
-Cada container recebe as próprias variáveis `DB_USER`, `DB_PASSWORD` e `DB_NAME` (`ServiceSettings.database_url`), além de `DB_MIGRATOR_USER` e `DB_MIGRATOR_PASSWORD` no container de migração (`ServiceSettings.migration_database_url`). O compose faz o mapeamento desde o #3: `AUTH_DB_PASSWORD` → `DB_PASSWORD` do auth, `NOTIFICATION_DB_PASSWORD` → do notification, `PAYMENT_DB_PASSWORD` → do payment e `LOGS_DB_PASSWORD` → do monitoring (com `DB_NAME=veriditi_logs`). Os quatro têm um `<serviço>-migrate` (`auth-migrate`, `notification-migrate`, `payment-migrate`, `monitoring-migrate`), o único que recebe `DB_MIGRATOR_*`, e o serviço só sobe depois que ele termina. O Makefile faz a mesma tradução para `make dev`/`make migrate s=<serviço>`.
+Cada container recebe as próprias variáveis `DB_USER`, `DB_PASSWORD` e `DB_NAME` (`ServiceSettings.database_url`), além de `DB_MIGRATOR_USER` e `DB_MIGRATOR_PASSWORD` no container de migração (`ServiceSettings.migration_database_url`). O compose faz o mapeamento desde o #3: `AUTH_DB_PASSWORD` → `DB_PASSWORD` do auth, `NOTIFICATION_DB_PASSWORD` → do notification, `PAYMENT_DB_PASSWORD` → do payment, `STORAGE_DB_PASSWORD` → do storage e `LOGS_DB_PASSWORD` → do monitoring (com `DB_NAME=veriditi_logs`). Os cinco têm um `<serviço>-migrate` (`auth-migrate`, `notification-migrate`, `payment-migrate`, `storage-migrate`, `monitoring-migrate`), o único que recebe `DB_MIGRATOR_*`, e o serviço só sobe depois que ele termina. O Makefile faz a mesma tradução para `make dev`/`make migrate s=<serviço>`.
 
 ## 11. Política de migrations
 
@@ -746,6 +790,7 @@ Já na Sprint 2:
 | payment / `alembic_version_payment` | `0001` | — | #21 | `credit_packages` + seed da D2 + GRANT `SELECT` ao `payment_svc` |
 | payment | `0002` | `0001` | #22 | `orders` + GRANT `SELECT, INSERT, UPDATE` |
 | payment | `0003` | `0002` | #73 | `credit_wallets` (`SELECT, INSERT, UPDATE`) e `credit_ledger` (`SELECT, INSERT`) |
+| storage / `alembic_version_storage` | `0001` | — | #27 | `evidences` e `evidence_files` + GRANT `SELECT, INSERT` ao `storage_svc` |
 | auth | `0006` | `0005` | #60 | `user_type`, `cpf_enc`, `cpf_hmac` e as colunas da OAB em `users`, com `uq_users_cpf_hmac`, `uq_users_oab_uf_oab_number` e `ck_users_oab_matches_type`; falha se `users` tiver linhas (dev: `make reset`) |
 
 ## 13. Sprint 2: notas do modelo lógico
@@ -757,7 +802,7 @@ O DER da seção 3 é a referência. O DDL físico nasce em cada issue, que atua
   - Índice `(published_at, id)` para o relay (`WHERE published_at IS NULL ORDER BY id LIMIT n`).
 - **Consumidores idempotentes**: `audit_events.event_id` e `notifications_sent.idempotency_key` já cumprem esse papel.
 - **Créditos**: `credit_wallets.balance` tem `CHECK (balance >= 0)`. O débito é condicional (`UPDATE … SET balance = balance - :n WHERE user_id = :uid AND balance >= :n`) e cada movimento gera uma linha em `credit_ledger`, com `balance_after`.
-- **Provas**: `evidences.retention_until` acompanha o Object Lock; `evidence_files.sha256` é indexado para a verificação pública.
+- **Provas**: entraram no #27 (§5.10).
 
 ## 14. Divergências com as issues
 
@@ -797,6 +842,9 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #60 | "CPF guardado cifrado" | `cpf_enc` (AES-256-GCM com byte de versão e AAD fixo) + `cpf_hmac` (HMAC-SHA256 com chave separada) | Cifra com nonce aleatório não serve de UNIQUE e hash sem chave é revertido por força bruta (ADR-024) |
 | #60 | OAB sem modelo físico | Colunas nulas em `users`, CHECK por tipo e UNIQUE `(oab_uf, oab_number)` | Uma inscrição por advogado nesta entrega; a tabela de várias inscrições e o status de verificação ficam para o #64 |
 | #60 | Usuários existentes sem CPF | A `0006` falha com mensagem se `users` não estiver vazia | Sem ambiente implantado (#17); em dev, `make reset` |
+| #27 | `evidences` com `object_key`, `sha256`, `size_bytes`, `content_type` e `version_id` | Esses campos ficam em `evidence_files`, uma linha por arquivo (o manifest incluído); `evidences` guarda o `manifest_sha256` e a retenção. `content_type` entrou no DER | Uma prova tem vários arquivos (DER do #41); com o manifest como linha, um só índice atende a verificação por hash de arquivo e de prova |
+| #27 | `X-Content-SHA256` divergente: "objeto descartado" | Os arquivos só são concluídos (`CompleteMultipartUpload`) depois de todos os hashes conferidos; a divergência aborta os envios | Com Object Lock COMPLIANCE e a policy sem `DeleteObject`, objeto gravado não pode ser apagado |
+| #27 | `X-Content-SHA256` como header da requisição | Header de cada parte do multipart | Uma requisição leva vários arquivos, cada um com o seu hash |
 | #3, #5 | `LOGS_DB_MIGRATOR_*` separado | Um único `migrator` para os dois bancos | Uma credencial de DDL a menos para gerenciar; o runtime continua separado |
 | #3 | `LogsDbSettings` / `env_prefix="LOGS_DB_"` para o monitoring | O monitoring usa o `ServiceSettings` com `db_name = "veriditi_logs"` como padrão; o compose mapeia `LOGS_DB_PASSWORD` para `DB_PASSWORD` | Um único `migrator` (acima); nome do banco e do usuário são fixos pelo init, então só a senha vai para o `.env` |
 | #3 | Compose sobe 9 serviços, sem `notification-migrate` | Entra o `notification-migrate` | O notification é dono de `notifications_sent` (seções 7 e 12) e a seção 10 exige `<serviço>-migrate` antes do serviço; até o #6, com `versions/` vazia, ele só criava a `alembic_version_notification` |
@@ -827,3 +875,4 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 - `make db-test-contract`: sobe um MySQL 8.4 descartável com `docker/mysql/init` e prova os privilégios, a sessão em UTC, o DDL físico dos tipos, a migration 0001 do auth (DDL, GRANT sem DELETE e REVOKE no downgrade), a 0005 do auth (DDL de `password_reset_tokens`, GRANT com DELETE, `password_reset` no ENUM de `revoke_reason` e downgrade que o converte em `logout`), a 0006 do auth (DDL das colunas de tipo, CPF e OAB, CHECK por tipo com 3819, UNIQUE de CPF e de OAB com 1062, recusa com `users` não vazia e o repositório traduzindo cada duplicidade no erro do campo, com só a cifra do CPF no banco), a 0001 do monitoring (DDL de `audit_events`, 1142 em UPDATE, DELETE, TRUNCATE e ALTER para o `veriditi_logs_writer`, REVOKE no downgrade e reenvios concorrentes gravando uma linha só) e a 0001 do notification (DDL de `notifications_sent`, GRANT de SELECT, INSERT e UPDATE sem DELETE, 1142 em DELETE, TRUNCATE e ALTER, CHECKs com 3819, REVOKE no downgrade, reserva concorrente gravando uma linha só e UPDATE condicional que não regride).
 - `make db-test-migrations`: num MySQL descartável igual, roda os 5 passos da seção 11 para cada serviço com banco.
 - `make db-test`: os dois acima; é o que o job `database` do CI executa.
+- `make storage-test-s3`: o adapter S3 do storage contra um MinIO descartável com o `init.sh` (envio em partes com Object Lock, abort sem objeto e exclusão negada); roda no job `object-storage`.

@@ -24,12 +24,15 @@ flowchart LR
     AUTH --> DB1[("MySQL: veriditi")]
     NOTIF --> DB1
     MON --> DB2[("MySQL: veriditi_logs")]
+    STO["storage"] --> MINIO[("MinIO: evidences")]
+    STO --> DB1
+    STO -- "eventos" --> MON
 
     REDIS["Redis: rate limit distribuído"]:::s2 -.-> GW
     OUTBOX["Outbox de notificação"]:::s2 -.-> NOTIF
     MFA["MFA"]:::s2 -.-> AUTH
     PIX["Provedor PIX real e webhook (#23)"]:::s2 -.-> PAY
-    OUTROS["Captura e armazenamento (ADR-005)"]:::s2 -.-> GW
+    OUTROS["Captura (#29)"]:::s2 -.-> STO
 
     classDef s2 stroke-dasharray: 5 5,fill:none
 ```
@@ -37,8 +40,8 @@ flowchart LR
 Linhas tracejadas são a Sprint 2, ainda não implementadas. As chamadas entre serviços são HTTP
 internas com `X-Internal-Token`, sem passar pelo gateway
 ([ADR-016](docs/adr/0016-comunicacao-interna-http-fire-and-forget.md)); `auth` e `notification` usam o banco
-`veriditi` (cada um com seu usuário e suas tabelas), assim como o `payment`, e só o `monitoring`
-escreve em `veriditi_logs`.
+`veriditi` (cada um com seu usuário e suas tabelas), assim como o `payment` e o `storage`, e só o `monitoring`
+escreve em `veriditi_logs`. O `storage` não tem rota no gateway: só a captura o chama.
 
 ```
 veriditi/
@@ -53,6 +56,7 @@ veriditi/
 │   │   └── Dockerfile
 │   ├── notification/         # Notificações por e-mail (banco veriditi)
 │   ├── payment/              # Pacotes, pedidos PIX e carteira de créditos (banco veriditi)
+│   ├── storage/              # Provas no MinIO com SHA-256 e manifest (banco veriditi)
 │   └── monitoring/           # Trilha de auditoria (banco veriditi_logs)
 ├── libs/
 │   └── python/common/        # Infra compartilhada: settings, conexão, tipos, health
@@ -122,7 +126,7 @@ O gateway **não expõe `/docs`, `/redoc` nem `/openapi.json`**
 de [API Gateway](#api-gateway). O `/docs` de cada serviço interno existe só na rede do compose.
 
 As portas do host vêm do `.env` (`WEB_PORT`, `GATEWAY_PORT`, `MAILPIT_UI_PORT`,
-`MAILPIT_SMTP_PORT`, `DB_PORT`, `MINIO_API_PORT`, `MINIO_CONSOLE_PORT`). `auth`, `notification` e `monitoring` não
+`MAILPIT_SMTP_PORT`, `DB_PORT`, `MINIO_API_PORT`, `MINIO_CONSOLE_PORT`). `auth`, `notification`, `monitoring`, `payment` e `storage` não
 publicam porta: só o gateway e a web são acessíveis de fora da rede do compose.
 Em dev, todas as portas publicadas (MySQL, Mailpit, MinIO, gateway e web) ficam presas a
 `127.0.0.1`; o MinIO só publica a API e o console para inspeção em dev, e em produção fica só
@@ -167,6 +171,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `AUTH_DB_PASSWORD` | Senha do usuário de runtime do auth | [Banco](#banco) |
 | `NOTIFICATION_DB_PASSWORD` | Senha do usuário de runtime do notification | [Banco](#banco) |
 | `PAYMENT_DB_PASSWORD` | Senha do usuário de runtime do payment | [Banco](#banco) |
+| `STORAGE_DB_PASSWORD` | Senha do usuário de runtime do storage | [Banco](#banco) |
 | `LOGS_DB_PASSWORD` | Senha do `veriditi_logs_writer`, do monitoring | [Banco](#banco) |
 | `DB_HOST` | Host do MySQL no `make dev`/`migrate`; no compose é `mysql` | [Hot reload](#desenvolvimento-com-hot-reload) |
 | `DB_PORT` | Porta do MySQL publicada no host (3307) | [Hot reload](#desenvolvimento-com-hot-reload) |
@@ -203,6 +208,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `MINIO_ROOT_PASSWORD` | Senha do administrador do MinIO (mínimo de 8 caracteres) | [Object Storage](#object-storage) |
 | `STORAGE_S3_ACCESS_KEY` | Usuário S3 do serviço de armazenamento (`storage-svc`) | [Object Storage](#object-storage) |
 | `STORAGE_S3_SECRET_KEY` | Senha S3 do serviço de armazenamento (mínimo de 8 caracteres) | [Object Storage](#object-storage) |
+| `STORAGE_S3_ENDPOINT` | API S3 do MinIO para o storage no `make dev` (no compose, `http://minio:9000`) | [Object Storage](#object-storage) |
 | `EVIDENCE_RETENTION_DAYS` | Retenção COMPLIANCE das provas: 1 em dev, 1825 em produção | [Object Storage](#object-storage) |
 | `EVIDENCE_PRESIGNED_TTL_SECONDS` | Validade das URLs pré-assinadas de download (300 s) | [Object Storage](#object-storage) |
 | `MINIO_API_PORT` | Porta da API S3 no host (9000) | [Setup](#setup) |
@@ -222,9 +228,9 @@ vazio**. Ao atualizar para esta versão, ou ao mudar o init:
 
 1. Atualize o `.env` a partir do `.env.example`. As senhas agora são por
    usuário (`DB_MIGRATOR_PASSWORD`, `AUTH_DB_PASSWORD`,
-   `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD`, `LOGS_DB_PASSWORD`), e o compose
+   `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD`, `STORAGE_DB_PASSWORD`, `LOGS_DB_PASSWORD`), e o compose
    recusa subir sem elas. Quem não tinha `.env` pode rodar `make install`.
-   Para só acrescentar o `payment_svc` a um volume existente, sem apagar dados, recrie o
+   Para só acrescentar o `payment_svc` ou o `storage_svc` a um volume existente, sem apagar dados, recrie o
    container do MySQL e reaplique o script de usuários:
    `docker compose up -d --no-deps mysql && docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`.
 2. Recrie o volume e suba de novo:
@@ -267,7 +273,8 @@ O `minio-init` roda a cada `make up` ([`docker/minio/init.sh`](docker/minio/init
 - **Bucket privado**, sem acesso anônimo. O download sai por URL pré-assinada de
   `EVIDENCE_PRESIGNED_TTL_SECONDS` (5 min) ou pelo próprio armazenamento (#27/#28).
 - **Usuário `storage-svc`** com a policy [`storage-svc.json`](docker/minio/policies/storage-svc.json):
-  grava, lê e lista; apagar, mexer na retenção ou no versionamento é negado explicitamente.
+  grava, lê, lista e aborta envios em partes; apagar, mexer na retenção ou no versionamento é
+  negado explicitamente.
 
 O Object Lock só pode ser ligado na criação do bucket. Se o `minio-init` disser que o bucket
 existe sem ele, recrie os volumes com `make reset`. O mesmo vale para os dados: `make reset`
@@ -275,6 +282,7 @@ apaga o volume do MinIO junto com o do MySQL, e as provas de dev vão junto.
 
 ```bash
 make storage-test-lock   # MinIO descartável: prova que nem o storage-svc nem o root apagam uma prova
+make storage-test-s3     # adapter S3 do storage contra um MinIO descartável (envio em partes, abort)
 ```
 
 **Backup.** `make backup-evidences` espelha o bucket em outro provedor S3 (`BACKUP_S3_*` do
@@ -292,7 +300,7 @@ Use no destino um bucket também com Object Lock, para o backup ter a mesma gara
 ```bash
 make db                          # só o MySQL no Docker
 make migrate                     # migrations de todos os serviços (ou s=auth)
-make dev s=auth                  # terminal 1 (s=gateway|auth|notification|monitoring)
+make dev s=auth                  # terminal 1 (s=gateway|auth|notification|monitoring|payment|storage)
 make dev-web                     # terminal 2
 make migration s=auth m="msg"    # nova revisão autogerada
 make test                        # testes sem MySQL (ou s=auth)
@@ -306,6 +314,8 @@ make db-test                     # contrato + migrations num MySQL descartável 
 | auth         | 8001       |
 | notification | 8002       |
 | monitoring   | 8003       |
+| payment      | 8004       |
+| storage      | 8005       |
 
 `make help` lista todos os comandos.
 
@@ -317,9 +327,10 @@ make db-test                     # contrato + migrations num MySQL descartável 
 | API | Rotas pela fixture `client` (`httpx.AsyncClient` + `ASGITransport`), sem rede | Testes que pedem `client`: `test_health.py` (auth), `test_proxy_api.py` e `test_cors.py` (gateway), `test_notifications_api.py` (notification), `test_events_api.py` (monitoring) | `make test` | `tests (<s>)` |
 | Contrato | Rotas do gateway existem no OpenAPI do auth | `services/auth/tests/test_gateway_contract.py` | `make test s=auth` | `tests (auth)` |
 | MySQL real | Privilégios (1142/1044), DDL físico, UTC e migrations | `tests/mysql/` (marcador `mysql`) | `make db-test` | `database` |
+| MinIO real | Adapter S3 do storage: envio em partes com Object Lock, abort e exclusão negada | `services/storage/tests/minio/` (marcador `minio`) | `make storage-test-s3` | `object-storage` |
 | Web | Funções puras de `src/lib` (vitest) | `apps/web/src/**/*.test.ts` | `npm run test:web` | `web` |
 
-`make cov` roda o mesmo comando da matriz `tests` do CI e falha abaixo de 70% (linhas e desvios) em cada serviço e na lib comum (`s=common`). Os testes `mysql` não entram na medição: rodam no job `database`. O `UPDATE` e o `DELETE` negados em `audit_events` são provados por `test_writer_can_only_append`, em `services/monitoring/tests/mysql/`. O teste de contrato roda sempre: toda rota do gateway com upstream `auth` precisa existir no OpenAPI do auth.
+`make cov` roda o mesmo comando da matriz `tests` do CI e falha abaixo de 70% (linhas e desvios) em cada serviço e na lib comum (`s=common`). Os testes `mysql` e `minio` não entram na medição: rodam nos jobs `database` e `object-storage`. O `UPDATE` e o `DELETE` negados em `audit_events` são provados por `test_writer_can_only_append`, em `services/monitoring/tests/mysql/`. O teste de contrato roda sempre: toda rota do gateway com upstream `auth` precisa existir no OpenAPI do auth.
 
 ### Logs e X-Request-ID
 
@@ -525,6 +536,43 @@ POST /internal/credits/refund
 
 O extrato (`GET /api/credits/statement`) pagina por cursor: `?limit=` (1–100, padrão 50)
 e `?cursor=` com o `next_cursor` da página anterior, que vem `null` na última.
+
+### Armazenamento das provas
+
+A captura (#29) entrega os arquivos de uma prova ao `storage` pela rede interna, com
+`X-Internal-Token`; não há rota no gateway. O corpo é `multipart/form-data`, lido em
+streaming, nesta ordem:
+
+1. `metadata`: JSON com `capture_id`, `user_id`, `url`, `started_at`, `finished_at`
+   (com fuso), `user_agent` e `egress_ip`;
+2. um arquivo por tipo: `screenshot` (PNG, JPEG ou WebP), `video` (WebM ou MP4) e/ou
+   `html`. Cada parte pode trazer o header `X-Content-SHA256` com o hash que a captura calculou.
+
+```http
+POST /internal/evidences
+Content-Type: multipart/form-data; boundary=...
+```
+
+- O SHA-256 é calculado em blocos de 1 MiB enquanto as partes de 8 MiB
+  (`UPLOAD_PART_BYTES`) sobem ao MinIO; nem o vídeo inteiro fica em memória nem em disco.
+  O teto por arquivo é `MAX_EVIDENCE_FILE_BYTES` (2 GiB; acima disso, `413 file_too_large`).
+- Os arquivos só viram objeto depois que todos chegaram com o hash conferido. Um
+  `X-Content-SHA256` divergente dá `422 hash_mismatch`, aborta os envios e nada fica no
+  bucket (com o Object Lock, objeto gravado não sai mais).
+- O storage gera o `manifest.json` (URL, horários, user-agent, IP de saída, versão do
+  sistema e o SHA-256, o tamanho e o tipo de cada arquivo) e o grava ao lado dos arquivos.
+  O SHA-256 dele é o **hash da prova**. A serialização é canônica
+  (`json.dumps(sort_keys=True, separators=(",", ":"))`): quem baixar o manifest recalcula
+  o mesmo hash com `sha256sum manifest.json`.
+- Resposta `201` com `evidence_id`, `manifest_sha256`, `retention_until` (fim do Object
+  Lock) e, por arquivo, `sha256`, `size_bytes`, `content_type` e `version_id`. Uma segunda
+  prova para a mesma captura dá `409 evidence_exists`; MinIO fora do ar, `503`.
+- Auditoria: `storage.evidence.stored` com os hashes, ou com `outcome=failure` e
+  `reason=hash_mismatch`.
+
+As chaves no bucket seguem `{user_id}/{capture_id}/{tipo}.{ext}` e
+`{user_id}/{capture_id}/manifest.json`; o modelo está em
+[`docs/banco-de-dados.md`](docs/banco-de-dados.md) §5.10.
 
 ### API Gateway
 

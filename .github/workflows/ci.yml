@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [auth, gateway, notification, monitoring, payment, common]
+        service: [auth, gateway, notification, monitoring, payment, storage, common]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -42,7 +42,8 @@ jobs:
       - run: uv sync --frozen
       - run: make db-test
 
-  # MinIO compilado do código oficial (docker/minio) e a prova do Object Lock (#26)
+  # MinIO compilado do código oficial (docker/minio), a prova do Object Lock (#26) e o
+  # adapter S3 do storage contra ele (#27)
   object-storage:
     runs-on: ubuntu-latest
     steps:
@@ -57,6 +58,11 @@ jobs:
           cache-from: type=gha,scope=minio
           cache-to: type=gha,mode=max,scope=minio
       - run: make storage-test-lock STORAGE_BUILD=0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: make storage-test-s3 STORAGE_BUILD=0
 
   web:
     runs-on: ubuntu-latest
@@ -88,6 +94,8 @@ jobs:
             dockerfile: services/monitoring/Dockerfile
           - name: payment
             dockerfile: services/payment/Dockerfile
+          - name: storage
+            dockerfile: services/storage/Dockerfile
           - name: web
             dockerfile: apps/web/Dockerfile
     steps:
