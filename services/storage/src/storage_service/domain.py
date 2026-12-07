@@ -2,9 +2,9 @@
 
 import enum
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
 
 class EvidenceKind(enum.StrEnum):
@@ -43,6 +43,8 @@ class CaptureMetadata:
     egress_ip: str
     # Título do registro (REQ08); opcional para quem chama sem ele
     title: str | None = None
+    # Metadados do navegador (#30), copiados para o manifest
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

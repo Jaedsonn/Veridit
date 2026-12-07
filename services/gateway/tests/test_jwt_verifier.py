@@ -83,12 +83,14 @@ def test_unknown_kid_and_jku_are_ignored(
     assert verifier.verify(token).user_id == USER_ID
 
 
+# Deslocamentos em segundos, aplicados na hora do teste: calcular o time.time() na coleta
+# deixava o token "do futuro" no passado quando a suíte demora mais de um minuto
 @pytest.mark.parametrize(
     ("overrides", "reason"),
     [
-        ({"exp": int(time.time()) - 30}, "expired"),
-        ({"iat": int(time.time()) + 60}, "immature"),
-        ({"nbf": int(time.time()) + 60}, "immature"),
+        ({"exp": -30}, "expired"),
+        ({"iat": 60}, "immature"),
+        ({"nbf": 60}, "immature"),
         ({"iss": "outro"}, "issuer"),
         ({"aud": "outro"}, "audience"),
         ({"aud": ["a", "b"]}, "audience"),
@@ -100,7 +102,9 @@ def test_rejected_claims(
     overrides: dict[str, Any],
     reason: str,
 ) -> None:
-    assert _reason(verifier, make_token(**overrides)) == reason
+    now = int(time.time())
+    claims = {k: now + v if k in {"exp", "iat", "nbf"} else v for k, v in overrides.items()}
+    assert _reason(verifier, make_token(**claims)) == reason
 
 
 @pytest.mark.parametrize("claim", ["exp", "iat", "iss", "aud", "sub"])

@@ -22,7 +22,8 @@ COPY services/capture services/capture
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --package capture-service
 
-FROM python:3.12-slim AS runtime
+# Base comum da API e do worker
+FROM python:3.12-slim AS app
 
 RUN useradd --system --uid 1001 --no-create-home app
 WORKDIR /app
@@ -33,6 +34,24 @@ COPY --chown=app:app services/capture/migrations ./migrations
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
+
+# capture-worker (#30): com o Chromium headless do Playwright, num estágio à parte para a
+# imagem da API não carregar o navegador. `docker build --target worker`. O `playwright
+# install` usa a versão do pacote do venv, então navegador e biblioteca sempre combinam
+FROM app AS worker
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# libatomic1: o node que vem no pacote do Playwright precisa dela para rodar o instalador
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod -R a+rX /ms-playwright
+USER app
+
+CMD ["arq", "capture_service.worker.WorkerSettings"]
+
+# A API: último estágio, o padrão do `docker build` sem --target
+FROM app AS api
 
 USER app
 EXPOSE 8000

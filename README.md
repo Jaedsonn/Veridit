@@ -192,6 +192,8 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `CAPTURE_DB_PASSWORD` | Senha do usuário de runtime do capture | [Banco](#banco) |
 | `REDIS_URL`, `REDIS_PORT` | Redis da fila `capture:jobs` (`make dev`) e a porta publicada em dev | [Captura de provas](#captura-de-provas) |
 | `CAPTURE_PRICE_SCREENSHOT`, `CAPTURE_PRICE_VIDEO` | Créditos por captura de tela e por vídeo (1 e 3) | [Captura de provas](#captura-de-provas) |
+| `CAPTURE_CONCURRENCY` | Capturas simultâneas por worker, cada uma uma aba do Chromium (2) | [Captura de provas](#captura-de-provas) |
+| `CAPTURE_EGRESS_IP` | IP público de saída registrado no manifest; vazio usa o da interface | [Captura de provas](#captura-de-provas) |
 | `AUDIT_ADMIN_EMAILS` | E-mails que recebem a âncora diária da trilha (`make audit-anchor`), separados por vírgula | [Trilha de auditoria](#trilha-de-auditoria) |
 | `PAYMENT_PROVIDER` | Provedor PIX; na Sprint 1 só `sandbox` (ADR-025) | [ADR-025](docs/adr/0025-provedor-pix-sandbox-e-faturamento.md) |
 | `INTERNAL_API_TOKEN` | Token das chamadas internas (mínimo de 16 caracteres) | [Logs](#logs-e-x-request-id) |
@@ -631,7 +633,7 @@ os arquivos ao `storage` e avisa por e-mail.
 ```http
 POST /api/captures
 Idempotency-Key: <8 a 80 caracteres>
-{"type": "screenshot" | "video", "title": "Título do registro", "url": "https://...", "notes": "opcional"}
+{"type": "screenshot" | "video", "title": "Título do registro", "url": "https://...", "notes": "opcional", "device": "desktop" | "mobile"}
 ```
 
 - **SSRF:** só endereços `http`/`https` da internet pública. Loopback, redes privadas,
@@ -653,8 +655,27 @@ Idempotency-Key: <8 a 80 caracteres>
   pedidos, que ficam `queued` no Redis (com AOF) até ele voltar.
 - Auditoria: `capture.capture.requested`, `.started`, `.completed` e `.failed`.
 
-As estratégias que abrem o site entram com a #30 (tela) e a #31 (vídeo). Até lá o worker
-não tem estratégia registrada, e o job falha com `capture_type_unavailable` e estorno.
+**Captura de tela** (#30, RF13): Chromium headless do Playwright, um navegador por worker
+e um contexto novo por captura (cookies isolados).
+
+- PNG da página inteira e o HTML do DOM, entregues ao storage como arquivos da mesma prova.
+- Viewport 1366×768, ou `"device": "mobile"` no pedido para emular um celular (Pixel 7).
+- Espera a rede ficar ociosa (até 30 s), rola a página até o fim para carregar o *lazy
+  loading* e aguarda 2 s. Banners de cookies não são clicados: a prova mostra a página
+  como ela é.
+- O manifest (`details`) leva a URL final depois dos redirecionamentos, o status HTTP, o
+  título, o IP do servidor, o certificado TLS (emissor, assunto, validade), o viewport e as
+  requisições da página (até 200). O IP de saída vem de `CAPTURE_EGRESS_IP`; vazio, é o da
+  interface do worker, que atrás de NAT não é o público.
+- **Limitação:** páginas que exigem login (redes sociais, por exemplo) não são capturadas.
+  Um redirecionamento para tela de login, ou uma resposta 401, termina com
+  `error_code = "auth_required"` e os créditos voltam. Páginas de erro (404, 500) são
+  capturadas como estão.
+
+O worker roda na imagem `veriditi-capture-worker` (estágio `worker` do Dockerfile do
+capture, com o Chromium); a API fica na imagem enxuta. Para o `make dev-worker`, instale o
+navegador uma vez com `uv run playwright install --only-shell chromium`. A gravação de vídeo
+entra com a #31; até lá, um pedido de vídeo falha com `capture_type_unavailable` e estorno.
 
 ```bash
 make dev s=capture   # API na 8006

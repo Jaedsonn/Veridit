@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, HttpUrl, StringConstraints, field_validator
 
-from capture_service.domain import Capture, CaptureStatus, CaptureType
+from capture_service.domain import Capture, CaptureDevice, CaptureStatus, CaptureType
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
@@ -22,6 +22,7 @@ class CaptureCreate(BaseModel):
     title: Title
     url: HttpUrl
     notes: Notes | None = None
+    device: CaptureDevice = CaptureDevice.DESKTOP
 
     @field_validator("url")
     @classmethod
@@ -34,6 +35,7 @@ class CaptureCreate(BaseModel):
 class CaptureOut(BaseModel):
     id: uuid.UUID
     type: CaptureType
+    device: CaptureDevice
     title: str
     url: str
     notes: str | None
@@ -52,6 +54,7 @@ class CaptureOut(BaseModel):
         return cls(
             id=capture.id,
             type=capture.type,
+            device=capture.device,
             title=capture.title,
             url=capture.url,
             notes=capture.notes,

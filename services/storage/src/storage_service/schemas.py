@@ -1,8 +1,9 @@
 """Contratos HTTP do storage (só a captura chama, pela rede interna)"""
 
+import json
 import uuid
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 
 from pydantic import (
     AfterValidator,
@@ -12,11 +13,14 @@ from pydantic import (
     Field,
     HttpUrl,
     IPvAnyAddress,
+    JsonValue,
     StringConstraints,
     model_validator,
 )
 
 from storage_service.domain import CaptureMetadata, Evidence, EvidenceKind, StoredFile
+
+MAX_DETAILS_BYTES: Final = 64 * 1024
 
 
 class CaptureMetadataIn(BaseModel):
@@ -31,6 +35,8 @@ class CaptureMetadataIn(BaseModel):
     finished_at: AwareDatetime
     user_agent: Annotated[str, StringConstraints(min_length=1, max_length=512)]
     egress_ip: IPvAnyAddress
+    # Do navegador (#30): URL final, status, título, TLS, requisições; vai inteiro ao manifest
+    details: dict[str, JsonValue] | None = None
     # Título do registro (REQ08), que a captura (#29) recebe da pessoa
     title: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -43,6 +49,8 @@ class CaptureMetadataIn(BaseModel):
             raise ValueError("finished_at antes de started_at")
         if len(str(self.url)) > 2048:
             raise ValueError("url acima de 2048 caracteres")
+        if self.details is not None and len(json.dumps(self.details)) > MAX_DETAILS_BYTES:
+            raise ValueError("details acima de 64 KiB")
         return self
 
     def to_domain(self) -> CaptureMetadata:
@@ -55,6 +63,7 @@ class CaptureMetadataIn(BaseModel):
             user_agent=self.user_agent,
             egress_ip=str(self.egress_ip),
             title=self.title,
+            details=self.details or {},
         )
 
 

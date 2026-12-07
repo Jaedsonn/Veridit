@@ -18,7 +18,9 @@ from typing import Final
 from capture_service.domain import (
     BlockedUrlError,
     Capture,
+    CaptureDevice,
     CaptureNotFoundError,
+    CaptureRejectedError,
     CaptureStatus,
     CaptureType,
     DependencyUnavailableError,
@@ -51,6 +53,7 @@ FAILURE_REASONS: Final[dict[str, str]] = {
     "capture_failed": "Não foi possível abrir o site para a captura.",
     "storage_failed": "Não foi possível guardar a prova.",
     "queue_unavailable": "O serviço de captura estava indisponível.",
+    "auth_required": "A página pede login; o Veriditi só captura páginas públicas.",
 }
 
 
@@ -64,6 +67,7 @@ class RequestCaptureCommand:
     url: str
     notes: str | None
     idempotency_key: str
+    device: CaptureDevice = CaptureDevice.DESKTOP
 
 
 class CaptureAudit:
@@ -139,6 +143,7 @@ class RequestCapture:
             requested_at=now,
             started_at=None,
             finished_at=None,
+            device=cmd.device,
         )
         # 1. Débito: sem saldo é 402 e nada mais acontece
         await self._credits.debit(
@@ -188,7 +193,12 @@ class RequestCapture:
 
     @staticmethod
     def _replay(existing: Capture, cmd: RequestCaptureCommand) -> Capture:
-        same = (existing.type, existing.url, existing.title) == (cmd.type, cmd.url, cmd.title)
+        same = (existing.type, existing.url, existing.title, existing.device) == (
+            cmd.type,
+            cmd.url,
+            cmd.title,
+            cmd.device,
+        )
         if not same:
             raise IdempotencyKeyReusedError()
         return existing
@@ -327,10 +337,15 @@ class ProcessCapture:
             raise _PermanentFailure("blocked_url") from None
 
         with tempfile.TemporaryDirectory(prefix="captura-", dir=self._workdir) as tmp:
-            job = CaptureJob(capture_id=capture.id, url=capture.url, workdir=Path(tmp))
-            result = await asyncio.wait_for(
-                strategy.capture(job), timeout=self._timeouts[capture.type]
+            job = CaptureJob(
+                capture_id=capture.id, url=capture.url, workdir=Path(tmp), device=capture.device
             )
+            try:
+                result = await asyncio.wait_for(
+                    strategy.capture(job), timeout=self._timeouts[capture.type]
+                )
+            except CaptureRejectedError as rejected:
+                raise _PermanentFailure(rejected.error_code) from None
             await self._repository.transition(
                 capture.id,
                 from_statuses=(CaptureStatus.PROCESSING,),

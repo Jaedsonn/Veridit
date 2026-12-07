@@ -5,9 +5,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
-from capture_service.domain import Capture, CaptureStatus, CaptureType
+from capture_service.domain import Capture, CaptureDevice, CaptureStatus, CaptureType
 
 Clock = Callable[[], datetime]
 
@@ -97,6 +97,8 @@ class CaptureResult:
     egress_ip: str
     started_at: datetime
     finished_at: datetime
+    # Vai para o manifest: URL final, status, título, TLS, requisições (#30)
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +106,7 @@ class CaptureJob:
     capture_id: uuid.UUID
     url: str
     workdir: Path
+    device: CaptureDevice = CaptureDevice.DESKTOP
 
 
 class CaptureStrategy(Protocol):

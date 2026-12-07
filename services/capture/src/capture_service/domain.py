@@ -11,6 +11,13 @@ class CaptureType(enum.StrEnum):
     VIDEO = "video"
 
 
+class CaptureDevice(enum.StrEnum):
+    """Viewport da captura: desktop 1366×768 ou emulação de celular"""
+
+    DESKTOP = "desktop"
+    MOBILE = "mobile"
+
+
 class CaptureStatus(enum.StrEnum):
     QUEUED = "queued"
     PROCESSING = "processing"
@@ -40,6 +47,7 @@ class Capture:
     requested_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    device: CaptureDevice = CaptureDevice.DESKTOP
 
 
 class CaptureError(Exception):
@@ -79,3 +87,13 @@ class DependencyUnavailableError(CaptureError):
 
     code = "capture_unavailable"
     message = "Não foi possível registrar a captura agora. Tente novamente em instantes."
+
+
+class CaptureRejectedError(CaptureError):
+    """Repetir não adianta (ex.: a página pede login): falha sem nova tentativa"""
+
+    code = "capture_rejected"
+
+    def __init__(self, error_code: str, message: str | None = None) -> None:
+        super().__init__(message)
+        self.error_code = error_code

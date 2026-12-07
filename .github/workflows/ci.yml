@@ -30,6 +30,9 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
+      # A captura de tela (#30) testa com o Chromium de verdade contra um servidor local
+      - if: matrix.service == 'capture'
+        run: uv run playwright install --with-deps --only-shell chromium
       - run: make cov s=${{ matrix.service }}
 
   database:
@@ -98,6 +101,9 @@ jobs:
             dockerfile: services/storage/Dockerfile
           - name: capture
             dockerfile: services/capture/Dockerfile
+          - name: capture-worker
+            dockerfile: services/capture/Dockerfile
+            target: worker
           - name: web
             dockerfile: apps/web/Dockerfile
     steps:
@@ -107,6 +113,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           tags: veriditi-${{ matrix.name }}:ci
           push: false
           cache-from: type=gha,scope=${{ matrix.name }}
