@@ -8,20 +8,24 @@ import httpx
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from storage_service.adapters.monitoring_timeline import MonitoringTimeline
 from storage_service.adapters.s3_store import S3ObjectStore, s3_client
-from storage_service.api import evidences
+from storage_service.api import evidences, queries
 from storage_service.config import Settings, get_settings
 from storage_service.dependencies import get_session
 from storage_service.domain import (
     EvidenceAlreadyStoredError,
+    EvidenceNotFoundError,
+    FileNotInEvidenceError,
     FileTooLargeError,
     HashMismatchError,
+    IntegrityViolationError,
     InvalidEvidenceError,
     ObjectStoreUnavailableError,
     StorageError,
     UnsupportedMediaTypeError,
 )
-from storage_service.ports import Clock, ObjectStore, system_clock
+from storage_service.ports import Clock, ObjectStore, Timeline, system_clock
 from veriditi_common.audit import AuditLogger, HttpAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.errors import error_body, install_error_handlers
@@ -37,6 +41,9 @@ _STATUS: Final[dict[type[StorageError], int]] = {
     FileTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
     EvidenceAlreadyStoredError: status.HTTP_409_CONFLICT,
     ObjectStoreUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    EvidenceNotFoundError: status.HTTP_404_NOT_FOUND,
+    FileNotInEvidenceError: status.HTTP_404_NOT_FOUND,
+    IntegrityViolationError: status.HTTP_409_CONFLICT,
 }
 
 
@@ -47,6 +54,7 @@ def create_app(
     *,
     object_store: ObjectStore | None = None,
     clock: Clock | None = None,
+    timeline: Timeline | None = None,
 ) -> FastAPI:
     """App factory: os testes injetam config, banco, auditoria, Object Storage e relógio"""
     resolved = settings or get_settings()
@@ -60,6 +68,9 @@ def create_app(
             stack.push_async_callback(app.state.db.dispose)
             app.state.http = await stack.enter_async_context(httpx.AsyncClient())
             app.state.audit_logger = audit_logger or HttpAuditLogger(
+                app.state.http, resolved.monitoring_url, token
+            )
+            app.state.timeline = timeline or MonitoringTimeline(
                 app.state.http, resolved.monitoring_url, token
             )
             if object_store is None:
@@ -91,6 +102,8 @@ def create_app(
 
     app.include_router(build_health_router(get_session))
     app.include_router(evidences.router)
+    app.include_router(queries.router)
+    app.include_router(queries.verify_router)
     # Sem BodySizeLimitMiddleware: o corpo é o vídeo; o teto é por arquivo (MAX_EVIDENCE_FILE_BYTES)
     app.add_middleware(RequestContextMiddleware)
     return app

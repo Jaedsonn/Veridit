@@ -9,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from storage_service.adapters.hashing import sha256_hasher
 from storage_service.adapters.sqlalchemy_repo import SqlAlchemyEvidenceRepository
 from storage_service.config import Settings
-from storage_service.ports import Clock, EvidenceRepository, ObjectStore
+from storage_service.ports import Clock, EvidenceRepository, ObjectStore, Timeline
+from storage_service.use_cases.query import EvidenceQueries, VerifyHash
 from storage_service.use_cases.store_evidence import StoreEvidence
 from veriditi_common.audit import AuditLoggerDep
 
@@ -68,3 +69,33 @@ def get_store_evidence(
 
 
 StoreEvidenceDep = Annotated[StoreEvidence, Depends(get_store_evidence)]
+
+
+def get_timeline(request: Request) -> Timeline:
+    timeline: Timeline = request.app.state.timeline
+    return timeline
+
+
+def get_evidence_queries(
+    repository: RepositoryDep,
+    store: ObjectStoreDep,
+    audit: AuditLoggerDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    timeline: Annotated[Timeline, Depends(get_timeline)],
+) -> EvidenceQueries:
+    return EvidenceQueries(
+        repository, store, audit, sha256_hasher, clock, timeline, web_url=settings.web_url
+    )
+
+
+EvidenceQueriesDep = Annotated[EvidenceQueries, Depends(get_evidence_queries)]
+
+
+def get_verify_hash(
+    repository: RepositoryDep, audit: AuditLoggerDep, clock: ClockDep
+) -> VerifyHash:
+    return VerifyHash(repository, audit, clock, hasher=sha256_hasher)
+
+
+VerifyHashDep = Annotated[VerifyHash, Depends(get_verify_hash)]

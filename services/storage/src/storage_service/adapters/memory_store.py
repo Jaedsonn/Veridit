@@ -4,6 +4,7 @@ Cada gravação vira uma versão nova com retenção; objeto concluído não pod
 """
 
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -59,6 +60,15 @@ class InMemoryObjectStore:
 
     async def put(self, key: str, data: bytes, content_type: str) -> StoredObject:
         return self._write(key, data, content_type)
+
+    async def read(self, key: str, version_id: str) -> AsyncIterator[bytes]:
+        obj = next(o for o in self.objects[key] if o.version_id == version_id)
+        for start in range(0, len(obj.data), 64 * 1024):
+            yield obj.data[start : start + 64 * 1024]
+
+    def tamper(self, key: str, data: bytes) -> None:
+        """Simula o objeto adulterado fora do Veriditi (no MinIO real o Object Lock impede)"""
+        self.objects[key][-1].data = data
 
     def latest(self, key: str) -> bytes:
         return self.objects[key][-1].data

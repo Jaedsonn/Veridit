@@ -60,6 +60,18 @@ async def test_multipart_upload_becomes_a_locked_version(client: object) -> None
         )
 
 
+async def test_read_returns_exactly_the_recorded_version(client: object) -> None:
+    store = S3ObjectStore(client, BUCKET)  # type: ignore[arg-type]
+    key = f"teste/{uuid.uuid4()}/html.html"
+    first = await store.put(key, b"<p>original</p>", "text/html")
+    # Mesma chave de novo: versão nova, e a antiga continua lá (Object Lock)
+    await store.put(key, b"<p>outra</p>", "text/html")
+
+    data = b"".join([chunk async for chunk in store.read(key, first.version_id)])
+
+    assert data == b"<p>original</p>"
+
+
 async def test_put_returns_version_and_retention(client: object) -> None:
     store = S3ObjectStore(client, BUCKET)  # type: ignore[arg-type]
     stored = await store.put(f"teste/{uuid.uuid4()}/manifest.json", b"{}", "application/json")

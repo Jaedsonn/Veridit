@@ -41,6 +41,8 @@ class CaptureMetadata:
     finished_at: datetime
     user_agent: str
     egress_ip: str
+    # Título do registro (REQ08); opcional para quem chama sem ele
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +64,28 @@ class Evidence:
     retention_until: datetime
     files: tuple[StoredFile, ...]
     created_at: datetime
+    # Da captura, repetidos do manifest para listar sem abrir o bucket (REQ12, REQ13)
+    url: str
+    started_at: datetime
+    finished_at: datetime
+    title: str | None = None
+
+    def file(self, kind: EvidenceKind) -> StoredFile | None:
+        return next((f for f in self.files if f.kind is kind), None)
+
+
+@dataclass(frozen=True, slots=True)
+class EvidencePage:
+    items: list[Evidence]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class HashMatch:
+    """Resposta da verificação pública: nunca o dono nem o conteúdo"""
+
+    registered_at: datetime
+    kind: EvidenceKind
 
 
 class StorageError(Exception):
@@ -102,3 +126,22 @@ class EvidenceAlreadyStoredError(StorageError):
 class ObjectStoreUnavailableError(StorageError):
     code = "object_store_unavailable"
     message = "Object Storage indisponível. Tente novamente em instantes."
+
+
+class EvidenceNotFoundError(StorageError):
+    """Inexistente ou de outra pessoa: as duas respostas são iguais (anti-IDOR)"""
+
+    code = "evidence_not_found"
+    message = "Prova não encontrada."
+
+
+class FileNotInEvidenceError(StorageError):
+    code = "file_not_found"
+    message = "Esta prova não tem o arquivo pedido."
+
+
+class IntegrityViolationError(StorageError):
+    """O hash do objeto lido não confere com o gravado: nada é entregue"""
+
+    code = "integrity_violation"
+    message = "O arquivo não passou na verificação de integridade e não foi entregue."

@@ -7,7 +7,7 @@ retenção (a policy nega PutObjectRetention), então a data vem do HEAD da vers
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from aiobotocore.config import AioConfig
 from aiobotocore.session import get_session
@@ -70,6 +70,9 @@ async def _stored(client: "S3Client", bucket: str, key: str, version_id: str) ->
     return StoredObject(version_id=version_id, retain_until=retain_until)
 
 
+READ_CHUNK: Final = 1024 * 1024
+
+
 class S3ObjectStore:
     def __init__(self, client: "S3Client", bucket: str) -> None:
         self._client = client
@@ -83,6 +86,15 @@ class S3ObjectStore:
         except (BotoCoreError, ClientError) as exc:
             raise ObjectStoreUnavailableError() from exc
         return S3MultipartUpload(self._client, self._bucket, key, res["UploadId"])
+
+    async def read(self, key: str, version_id: str) -> AsyncIterator[bytes]:
+        try:
+            res = await self._client.get_object(Bucket=self._bucket, Key=key, VersionId=version_id)
+        except (BotoCoreError, ClientError) as exc:
+            raise ObjectStoreUnavailableError() from exc
+        async with res["Body"] as body:
+            async for chunk in body.iter_chunks(READ_CHUNK):
+                yield chunk
 
     async def put(self, key: str, data: bytes, content_type: str) -> StoredObject:
         try:

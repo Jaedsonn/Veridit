@@ -1,12 +1,12 @@
 """Portas do armazenamento: os casos de uso só conhecem estas interfaces (DIP)"""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
-from storage_service.domain import Evidence
+from storage_service.domain import Evidence, EvidenceKind, EvidencePage, HashMatch
 
 Clock = Callable[[], datetime]
 
@@ -48,6 +48,10 @@ class ObjectStore(Protocol):
 
     async def put(self, key: str, data: bytes, content_type: str) -> StoredObject: ...
 
+    def read(self, key: str, version_id: str) -> AsyncIterator[bytes]:
+        """Conteúdo da versão gravada, em pedaços; a versão fixa o que o banco registrou"""
+        ...
+
 
 class DuplicateEvidenceError(Exception):
     """A captura já tem prova (UNIQUE de capture_id)"""
@@ -59,3 +63,29 @@ class EvidenceRepository(Protocol):
     async def save(self, evidence: Evidence) -> None:
         """Grava a prova e os arquivos numa transação; DuplicateEvidenceError se repetir"""
         ...
+
+    async def get(self, evidence_id: uuid.UUID) -> Evidence | None: ...
+
+    async def list_for_user(
+        self, user_id: int, *, cursor: str | None, kind: EvidenceKind | None, limit: int
+    ) -> EvidencePage:
+        """Mais recentes primeiro; o cursor é opaco (created_at e id da última da página)"""
+        ...
+
+    async def find_by_sha256(self, sha256: str) -> HashMatch | None:
+        """Registro mais antigo com esse hash de arquivo ou de prova (manifest)"""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineEntry:
+    occurred_at: datetime
+    action: str
+    outcome: str
+    service: str
+
+
+class Timeline(Protocol):
+    """Eventos de auditoria de um recurso, lidos do monitoring (#34)"""
+
+    async def events_for(self, resource_type: str, resource_id: str) -> list[TimelineEntry]: ...

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Final
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from storage_service.domain import EvidenceKind
@@ -33,7 +33,11 @@ class EvidenceRecord(Base):
     """Uma prova por captura; nunca muda (o storage_svc só tem SELECT e INSERT)"""
 
     __tablename__ = "evidences"
-    __table_args__ = (UniqueConstraint("capture_id", name=EVIDENCE_CAPTURE_UNIQUE),)
+    __table_args__ = (
+        UniqueConstraint("capture_id", name=EVIDENCE_CAPTURE_UNIQUE),
+        # "Minhas provas": WHERE user_id = :u ORDER BY created_at DESC, id DESC (REQ12)
+        Index(None, "user_id", "created_at", "id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUIDStr(), primary_key=True)
     # Referências lógicas: captures é do capture e users é do auth
@@ -43,6 +47,11 @@ class EvidenceRecord(Base):
     manifest_sha256: Mapped[str] = mapped_column(HashHex())
     # Fim do Object Lock COMPLIANCE do arquivo que vence primeiro
     retention_until: Mapped[datetime] = mapped_column(UTCDateTime())
+    # Da captura (também no manifest), para listar sem abrir o bucket (REQ12, REQ13)
+    title: Mapped[str | None] = mapped_column(String(200))
+    url: Mapped[str] = mapped_column(String(2048))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    finished_at: Mapped[datetime] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utcnow, server_default=UtcNow()
     )
