@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { Logo } from "@/components/brand/logo";
 import { HashIcon, HistoryIcon, ShieldCheckIcon } from "@/components/ui/icons";
+import { TextLink } from "@/components/ui/text-link";
 
 const HIGHLIGHTS = [
   { icon: HashIcon, text: "Integridade SHA-256" },
@@ -28,7 +29,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
 
       <main className="flex flex-1 flex-col items-center px-4 pb-8">{children}</main>
 
-      <footer className="px-4 pb-10">
+      <footer className="flex flex-col items-center gap-3 px-4 pb-10">
         <ul className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-body-sm">
           {HIGHLIGHTS.map(({ icon: Icon, text }) => (
             <li key={text} className="inline-flex items-center gap-1.5">
@@ -37,6 +38,9 @@ export function AuthShell({ children }: { children: ReactNode }) {
             </li>
           ))}
         </ul>
+        <p className="text-body-sm">
+          Recebeu uma prova do Veriditi? <TextLink href="/verificar">Verifique a autenticidade</TextLink>
+        </p>
       </footer>
     </div>
   );
