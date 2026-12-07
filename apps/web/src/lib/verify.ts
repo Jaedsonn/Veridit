@@ -8,7 +8,7 @@ import { gatewayFetch } from "./gateway";
  */
 export type VerifyResult =
   | { found: false }
-  | { found: true; registered_at: string; kind: "screenshot" | "video" };
+  | { found: true; registered_at: string; kind: "screenshot" | "video" | "html" | "manifest" };
 
 export type VerifyOutcome =
   | { ok: true; result: VerifyResult }

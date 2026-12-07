@@ -13,6 +13,7 @@ from gateway_service.routes import (
     RESEND_LIMIT,
     RESET_LIMIT,
     ROUTES,
+    VERIFY_LIMIT,
 )
 from gateway_service.routing import ALLOWED_METHODS, RouteTable, is_safe_path
 
@@ -20,6 +21,7 @@ UPSTREAMS = {
     "auth": Upstream("auth", "http://auth.test", "autenticação"),
     "payment": Upstream("payment", "http://payment.test", "pagamento"),
     "monitoring": Upstream("monitoring", "http://monitoring.test", "auditoria"),
+    "storage": Upstream("storage", "http://storage.test", "armazenamento"),
 }
 
 
@@ -94,6 +96,7 @@ def test_rate_limits_by_route(table: RouteTable) -> None:
     assert limit("/api/auth/mfa/verify") == (MFA_LIMIT,)
     assert limit("/api/auth/mfa/email/send") == (MFA_EMAIL_LIMIT,)
     assert limit("/api/me/mfa/totp/confirm") == (MFA_LIMIT,)
+    assert limit("/api/verify") == (VERIFY_LIMIT,)
     assert limit("/api/orders/0c3b9b6e-6c43-4a49-9d3f-1d0f1b2e3c4d/simulate-payment") == (
         ORDER_LIMIT,
     )
@@ -111,11 +114,12 @@ def test_public_and_protected_routes() -> None:
         "/api/orders",
         "/api/credits",
         "/api/audit/me",
+        "/api/evidences",
     }
 
 
 def test_table_does_not_reach_internal_services() -> None:
-    assert {r.upstream for r in ROUTES} == {"auth", "payment", "monitoring"}
+    assert {r.upstream for r in ROUTES} == {"auth", "payment", "monitoring", "storage"}
     for route in ROUTES:
         assert "notification" not in route.path
         assert "monitoring" not in route.path

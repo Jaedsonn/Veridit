@@ -26,6 +26,7 @@ class Settings(BaseServiceSettings):
     auth_url: str = "http://localhost:8001"
     payment_url: str = "http://localhost:8004"
     monitoring_url: str = "http://localhost:8003"
+    storage_url: str = "http://localhost:8005"
     upstream_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
     health_timeout_s: float = Field(default=2.0, gt=0, le=60)
     jwt_public_key: str | None = None
@@ -36,6 +37,8 @@ class Settings(BaseServiceSettings):
     trusted_proxies: Annotated[tuple[ProxyNetwork, ...], NoDecode] = ()
     web_url: str = "http://localhost:3000"
     max_body_bytes: int = Field(default=1_048_576, ge=1024, le=104_857_600)
+    # Só o POST /api/verify com o arquivo (RF17); as demais rotas ficam no max_body_bytes
+    verify_max_body_bytes: int = Field(default=200 * 1_048_576, ge=1024)
 
     @field_validator("auth_url")
     @classmethod
@@ -51,6 +54,11 @@ class Settings(BaseServiceSettings):
     @classmethod
     def _monitoring_url(cls, value: str) -> str:
         return _http_url("MONITORING_URL", value)
+
+    @field_validator("storage_url")
+    @classmethod
+    def _storage_url(cls, value: str) -> str:
+        return _http_url("STORAGE_URL", value)
 
     @field_validator("web_url")
     @classmethod
@@ -89,19 +97,21 @@ class Settings(BaseServiceSettings):
             "auth": Upstream("auth", self.auth_url, "autenticação"),
             "payment": Upstream("payment", self.payment_url, "pagamento"),
             "monitoring": Upstream("monitoring", self.monitoring_url, "auditoria"),
+            "storage": Upstream("storage", self.storage_url, "armazenamento"),
         }
 
     @property
     def upstream_urls(self) -> dict[str, str]:
         """Serviços que o /health/ready agrega
 
-        Sem o monitoring: com ele fora do ar só o histórico fica indisponível, e a
-        auditoria dos outros serviços já cai no log (ADR-016). O gateway segue de pé.
+        Sem o monitoring e o storage: com um deles fora do ar só o histórico ou as provas
+        ficam indisponíveis, e a auditoria dos outros serviços já cai no log (ADR-016). O
+        gateway segue de pé para entrar, comprar créditos e o resto.
         """
         return {
             name: upstream.base_url
             for name, upstream in self.upstreams.items()
-            if name != "monitoring"
+            if name not in {"monitoring", "storage"}
         }
 
     @property

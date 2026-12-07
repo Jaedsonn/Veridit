@@ -5,7 +5,7 @@ import ipaddress
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Final
 
 import structlog
@@ -187,19 +187,27 @@ def client_ip(request: Request) -> str | None:
 
 
 class BodySizeLimitMiddleware:
-    """413 pelo Content-Length antes de ler e pela contagem do stream quando ele falta"""
+    """413 pelo Content-Length antes de ler e pela contagem do stream quando ele falta
 
-    def __init__(self, app: ASGIApp, *, max_bytes: int) -> None:
+    `path_limits` troca o teto só no caminho exato (ex.: o upload da verificação pública),
+    sem afrouxar as demais rotas.
+    """
+
+    def __init__(
+        self, app: ASGIApp, *, max_bytes: int, path_limits: Mapping[str, int] | None = None
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.path_limits = dict(path_limits or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        max_bytes = self.path_limits.get(scope.get("path", ""), self.max_bytes)
         declared = Headers(scope=scope).get("content-length", "")
         # isascii: "²".isdigit() é True, mas int("²") levanta
-        if declared.isascii() and declared.isdigit() and int(declared) > self.max_bytes:
+        if declared.isascii() and declared.isdigit() and int(declared) > max_bytes:
             response = JSONResponse(http_error_body(413), status_code=413)
             await response(scope, receive, send)
             return
@@ -211,7 +219,7 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     # Dentro do app: o handler de HTTPException responde no formato padrão
                     raise HTTPException(413)
             return message

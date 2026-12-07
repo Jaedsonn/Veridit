@@ -28,7 +28,13 @@ const dateTime = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/Sao_Paulo",
 });
 
-const KINDS = { screenshot: "captura de tela", video: "gravação de navegação" } as const;
+const KINDS = {
+  screenshot: "captura de tela",
+  video: "gravação de navegação",
+  html: "código HTML da página",
+  // O hash da prova inteira: o SHA-256 do manifest.json do pacote
+  manifest: "manifest da prova",
+} as const;
 
 function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;

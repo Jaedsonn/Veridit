@@ -618,8 +618,14 @@ CREATE TABLE evidences (
   manifest_sha256 CHAR(64)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   retention_until DATETIME(6) NOT NULL,
   created_at      DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  -- Migration 0002 (#28): da captura, também no manifest, para listar sem abrir o bucket
+  title           VARCHAR(200)  NULL,
+  url             VARCHAR(2048) NOT NULL,
+  started_at      DATETIME(6)   NOT NULL,
+  finished_at     DATETIME(6)   NOT NULL,
   CONSTRAINT pk_evidences PRIMARY KEY (id),
-  CONSTRAINT uq_evidences_capture_id UNIQUE (capture_id)
+  CONSTRAINT uq_evidences_capture_id UNIQUE (capture_id),
+  INDEX ix_evidences_user_id_created_at_id (user_id, created_at, id)
 );
 
 CREATE TABLE evidence_files (
@@ -729,6 +735,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 - `audit_events.occurred_at` sozinho: o `GET /internal/events` só com `from`/`to` varre a PK até completar o `limit`. A rota é interna; um keyset `(occurred_at, id)` fica para o volume do RF20 (#34).
 
 | `uq_evidences_capture_id` | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27 |
+| `ix_evidences_user_id_created_at_id` | "Minhas provas" (REQ12): `WHERE user_id = :u [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n`, com cursor opaco | #28 |
 | `ix_evidence_files_sha256` | Verificação pública: `SELECT … FROM evidence_files WHERE sha256 = :h` acha um arquivo ou, pelo manifest, a prova inteira | #27, #28 |
 
 Índice previsto para a Sprint 2 (#41): `ix_captures_user_id_requested_at` ("Minhas provas").
@@ -873,6 +880,7 @@ Já na Sprint 2:
 | payment | `0002` | `0001` | #22 | `orders` + GRANT `SELECT, INSERT, UPDATE` |
 | payment | `0003` | `0002` | #73 | `credit_wallets` (`SELECT, INSERT, UPDATE`) e `credit_ledger` (`SELECT, INSERT`) |
 | storage / `alembic_version_storage` | `0001` | — | #27 | `evidences` e `evidence_files` + GRANT `SELECT, INSERT` ao `storage_svc` |
+| storage | `0002` | `0001` | #28 | `title`, `url`, `started_at` e `finished_at` em `evidences` + `ix_evidences_user_id_created_at_id`; falha se `evidences` tiver linhas (dev: `make reset`) |
 | monitoring | `0002` | `0001` | #34 | `prev_hash` e `hash` em `audit_events` (com o encadeamento dos eventos existentes), `audit_chain_head` + GRANT `SELECT, UPDATE` e os índices `(actor_id, id)` e `(resource_type, resource_id)` |
 | auth | `0007` | `0006` | #18 | `user_mfa`, `mfa_recovery_codes` e `mfa_challenges` + GRANT `SELECT, INSERT, UPDATE` |
 | auth | `0006` | `0005` | #60 | `user_type`, `cpf_enc`, `cpf_hmac` e as colunas da OAB em `users`, com `uq_users_cpf_hmac`, `uq_users_oab_uf_oab_number` e `ck_users_oab_matches_type`; falha se `users` tiver linhas (dev: `make reset`) |
@@ -898,6 +906,9 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #7 | `updated_at … ON UPDATE CURRENT_TIMESTAMP` | Mantido com fsp 6 no DDL do MySQL, mais `onupdate=utcnow` no model | O SQLite dos testes não tem `ON UPDATE` |
 | #5 | Índices `ix_actor_time` e `ix_action_time` | `ix_audit_events_actor_id_occurred_at`, `ix_audit_events_action_occurred_at` | `naming_convention` |
 | #5 | `audit_events` sem `prev_hash`/`hash`; o #41 os tem no DER | Entraram na migration `0002` do #34 | O #5 adiou o encadeamento para o #34 |
+| #28 | REQ12/REQ13: título, status e "usuário responsável" na listagem e no detalhe | `title`, `url`, `started_at` e `finished_at` copiados do manifest para `evidences`; o status de uma prova é sempre concluída, e as capturas em andamento ou com falha vêm do capture (#29). O responsável é o e-mail da sessão (só o dono vê a prova) | Listar sem abrir o bucket; o storage não lê tabela do capture nem do auth (§7) |
+| #28 | `POST /api/verify` "recebe um arquivo (até 200 MB)" | JSON com o hash ou o arquivo em `application/octet-stream`; o limite de 200 MB vale só nessa rota do gateway | A web calcula o hash no navegador e não envia o arquivo (privacidade); o octet-stream evita o parser multipart para um único arquivo |
+| #28 | REQ15: o relatório do registro no `.zip` | Fica para a #117 (RF27) | O pacote já leva arquivos, manifest, README e a linha do tempo |
 | #34 | "Inserção serializada (lock de aplicação/`SELECT ... FOR UPDATE` no último evento)" | `FOR UPDATE` na linha única de `audit_chain_head`, que o writer pode atualizar | Travar o último evento deixa duas transações encadearem no mesmo hash; a cabeça também denuncia o fim cortado |
 | #34 | "Job diário" | `make audit-anchor` agendado no cron, como o backup | Sem scheduler no stack; o job sai com 1 quando a cadeia quebra |
 | #34 | `GET /api/evidences/{id}/audit` e a linha do tempo no `.zip` | Ficam na #28 | Quem é dono da prova é o storage; o monitoring já filtra por `resource_type`/`resource_id` |

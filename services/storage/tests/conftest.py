@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from storage_service.adapters.memory_store import InMemoryObjectStore
+from storage_service.adapters.memory_timeline import InMemoryTimeline
 from storage_service.config import MIB, Settings
 from storage_service.main import create_app
 from storage_service.models import Base
@@ -64,14 +65,22 @@ def store(clock: FakeClock) -> InMemoryObjectStore:
 
 
 @pytest.fixture
+def timeline() -> InMemoryTimeline:
+    return InMemoryTimeline()
+
+
+@pytest.fixture
 async def app(
     settings: Settings,
     db: Database,
     audit: InMemoryAuditLogger,
     store: InMemoryObjectStore,
     clock: FakeClock,
+    timeline: InMemoryTimeline,
 ) -> AsyncIterator[FastAPI]:
-    application = create_app(settings, db, audit, object_store=store, clock=clock)
+    application = create_app(
+        settings, db, audit, object_store=store, clock=clock, timeline=timeline
+    )
     async with application.router.lifespan_context(application):
         yield application
 

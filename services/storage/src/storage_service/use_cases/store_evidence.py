@@ -218,6 +218,10 @@ class EvidenceUpload:
             retention_until=min(retain_until),
             files=tuple(stored),
             created_at=now,
+            url=capture.url,
+            started_at=capture.started_at,
+            finished_at=capture.finished_at,
+            title=capture.title,
         )
         try:
             await self._owner.repository.save(evidence)
@@ -277,6 +281,7 @@ class EvidenceUpload:
             "evidence_id": str(self._evidence_id),
             "capture_id": str(capture.capture_id),
             "url": capture.url,
+            "title": capture.title,
             "started_at": _utc(capture.started_at),
             "finished_at": _utc(capture.finished_at),
             "stored_at": _utc(stored_at),

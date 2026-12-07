@@ -129,3 +129,23 @@ async def test_invalid_content_length_falls_back_to_counting(declared: str) -> N
     await app(scope, receive, send)
 
     assert sent[0]["status"] == 413
+
+
+async def test_path_limit_raises_the_ceiling_only_on_that_path() -> None:
+    app = FastAPI()
+
+    @app.post("/upload")
+    async def upload(request: Request) -> dict[str, int]:
+        return {"size": len(await request.body())}
+
+    @app.post("/other")
+    async def other(request: Request) -> dict[str, int]:
+        return {"size": len(await request.body())}
+
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=LIMIT, path_limits={"/upload": 4 * LIMIT})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+        big = b"a" * (2 * LIMIT)
+        assert (await client.post("/upload", content=big)).status_code == 200
+        assert (await client.post("/upload", content=_chunks(2 * LIMIT))).status_code == 200
+        assert (await client.post("/upload", content=b"a" * (4 * LIMIT + 1))).status_code == 413
+        assert (await client.post("/other", content=big)).status_code == 413
