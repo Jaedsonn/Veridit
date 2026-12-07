@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [auth, gateway, notification, monitoring, payment, storage, common]
+        service: [auth, gateway, notification, monitoring, payment, storage, capture, common]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -96,6 +96,8 @@ jobs:
             dockerfile: services/payment/Dockerfile
           - name: storage
             dockerfile: services/storage/Dockerfile
+          - name: capture
+            dockerfile: services/capture/Dockerfile
           - name: web
             dockerfile: apps/web/Dockerfile
     steps:

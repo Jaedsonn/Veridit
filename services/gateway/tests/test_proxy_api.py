@@ -94,7 +94,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 
 def test_routing_test_covers_the_whole_table() -> None:
-    assert sum(len(r.methods) for r in ROUTES) == 24
+    assert sum(len(r.methods) for r in ROUTES) == 26
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -1039,3 +1039,20 @@ async def test_public_verify_accepts_a_file_bigger_than_the_global_limit(
     assert resp.status_code == 200
     assert route.calls.last.request.content == big
     assert other.status_code == 413
+
+
+async def test_capture_request_forwards_the_idempotency_key(
+    client: AsyncClient, capture_mock: respx.MockRouter, make_token: TokenFactory
+) -> None:
+    route = capture_mock.post("/captures").respond(202, json={"id": "c1", "status": "queued"})
+
+    resp = await client.post(
+        "/api/captures",
+        json={"type": "screenshot", "title": "Post", "url": "https://exemplo.com.br/"},
+        headers={**_bearer(make_token()), "Idempotency-Key": "chave-0001"},
+    )
+
+    assert resp.status_code == 202
+    sent = route.calls.last.request
+    assert sent.headers["Idempotency-Key"] == "chave-0001"
+    assert sent.headers["X-User-Email"] == EMAIL

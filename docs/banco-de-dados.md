@@ -42,7 +42,6 @@ erDiagram
   USERS ||..o{ CAPTURES : "ref logica"
   CREDIT_PACKAGES ||--o{ ORDERS : "e comprado em"
   CREDIT_WALLETS ||--o{ CREDIT_LEDGER : "registra"
-  CAPTURE_PRICES ||..o{ CAPTURES : "define custo"
   CAPTURES ||..o| EVIDENCES : "gera"
   EVIDENCES ||--|{ EVIDENCE_FILES : "contem"
 
@@ -149,9 +148,11 @@ erDiagram
     char id PK "UUID"
     bigint user_id "ref logica"
     enum type
+    varchar title
     varchar url
     enum status
     int credits_charged
+    char evidence_id "ref logica"
   }
   EVIDENCES {
     char id PK "UUID"
@@ -701,6 +702,43 @@ CREATE TABLE mfa_challenges (
 - **`mfa_challenges`** guarda o estado do `mfa_token`: o JWT leva o `id` no `jti` e não pode ser revogado sozinho. Cada código errado faz `UPDATE … SET consumed_at = CASE WHEN failed_attempts + 1 >= 5 THEN :now ELSE consumed_at END, failed_attempts = failed_attempts + 1 WHERE id = :id AND consumed_at IS NULL`. O `consumed_at` vem antes no `SET` porque o MySQL avalia as atribuições da esquerda para a direita (teste com MySQL real em `services/auth/tests/mysql/test_mfa_mysql.py`). O sucesso consome o desafio com `WHERE consumed_at IS NULL AND expires_at > :now`: só uma requisição leva a sessão.
 - O código de MFA por e-mail reaproveita `email_verification_codes` com `purpose = 'mfa'` (§5.2), com o mesmo cooldown e limite por hora do reenvio da verificação.
 
+### 5.12 `veriditi.captures` (dono: capture, #29)
+
+Migration `0001` do capture. O `capture_svc` tem `SELECT, INSERT, UPDATE`, sem `DELETE`: a captura muda de status e fica como histórico do débito e do estorno.
+
+```sql
+CREATE TABLE captures (
+  id              CHAR(36)      CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_id         BIGINT        NOT NULL,
+  type            ENUM('screenshot','video') NOT NULL,
+  title           VARCHAR(120)  NOT NULL,
+  url             VARCHAR(2048) NOT NULL,
+  notes           VARCHAR(500)  NULL,
+  status          ENUM('queued','processing','storing','completed','failed') NOT NULL DEFAULT 'queued',
+  credits_charged INT           NOT NULL,
+  evidence_id     CHAR(36)      CHARACTER SET ascii COLLATE ascii_bin NULL,
+  manifest_sha256 CHAR(64)      CHARACTER SET ascii COLLATE ascii_bin NULL,
+  error_code      VARCHAR(40)   CHARACTER SET ascii COLLATE ascii_bin NULL,
+  attempts        TINYINT       NOT NULL DEFAULT 0,
+  idempotency_key VARCHAR(80)   CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  requested_at    DATETIME(6)   NOT NULL,
+  started_at      DATETIME(6)   NULL,
+  finished_at     DATETIME(6)   NULL,
+  updated_at      DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_captures PRIMARY KEY (id),
+  CONSTRAINT uq_captures_user_id_idempotency_key UNIQUE (user_id, idempotency_key),
+  CONSTRAINT ck_captures_credits_positive CHECK (credits_charged > 0),
+  CONSTRAINT ck_captures_completed_has_evidence CHECK (status <> 'completed' OR evidence_id IS NOT NULL),
+  INDEX ix_captures_user_id_requested_at_id (user_id, requested_at, id)
+);
+```
+
+- `user_id` e `evidence_id` são referências lógicas (`users` é do auth, `evidences` é do storage).
+- **Saga do pedido**: débito no payment (`reference_id` = id da captura), `INSERT` com `status = 'queued'` e o job na fila `capture:jobs` do Redis. Se o `INSERT` ou a fila falharem depois do débito, o débito é estornado; a fila fora do ar deixa a captura `failed` com `error_code = 'queue_unavailable'`.
+- **Transições** sempre condicionais: `UPDATE captures SET status = :novo … WHERE id = :id AND status IN (:atuais)`. O job é idempotente: uma captura `completed` ou `failed` é ignorada se o job voltar, e dois workers terminando juntos mudam o status uma vez só. `started_at = COALESCE(started_at, :agora)` guarda o início da 1ª tentativa; `attempts` soma uma por tentativa.
+- `credits_charged` grava o preço cobrado (configurável: `CAPTURE_PRICE_SCREENSHOT` e `CAPTURE_PRICE_VIDEO`, 1 e 3 por padrão), para o estorno devolver o valor da época.
+- O e-mail do aviso (`capture_receipt`, `capture_failed`) vai só no job da fila, não na tabela.
+
 ## 6. Índices e as consultas que eles atendem
 
 Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não aparecem na tabela. O InnoDB exige índice na coluna de FK, e os índices compostos abaixo já começam por ela.
@@ -735,6 +773,8 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 - `audit_events.occurred_at` sozinho: o `GET /internal/events` só com `from`/`to` varre a PK até completar o `limit`. A rota é interna; um keyset `(occurred_at, id)` fica para o volume do RF20 (#34).
 
 | `uq_evidences_capture_id` | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27 |
+| `uq_captures_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :u AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada (e estorna o 2º débito) | #29 |
+| `ix_captures_user_id_requested_at_id` | Capturas do usuário, mais recentes primeiro, com cursor `(requested_at, id)` | #29 |
 | `ix_evidences_user_id_created_at_id` | "Minhas provas" (REQ12): `WHERE user_id = :u [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n`, com cursor opaco | #28 |
 | `ix_evidence_files_sha256` | Verificação pública: `SELECT … FROM evidence_files WHERE sha256 = :h` acha um arquivo ou, pelo manifest, a prova inteira | #27, #28 |
 
@@ -754,8 +794,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `credit_packages` | veriditi | payment | `payment_svc` | SELECT (o catálogo muda por migration) | 1 (REQ05) |
 | `orders`, `credit_wallets` | veriditi | payment | `payment_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: pedido muda de status) | 1 (REQ05) |
 | `credit_ledger` | veriditi | payment | `payment_svc` | SELECT, INSERT (**append-only**) | 1 (REQ05) |
-| `capture_prices` | veriditi | payment | `payment_svc` | a definir (#29) | 2 |
-| `captures` | veriditi | capture | `capture_svc` | a definir (#29) | 2 |
+| `captures` | veriditi | capture | `capture_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: muda de status) | 2 |
 | `evidences`, `evidence_files` | veriditi | storage | `storage_svc` | SELECT, INSERT (provas nunca mudam) | 2 |
 | `<serviço>_outbox` | veriditi | cada produtor | o do serviço | SELECT, INSERT, UPDATE (o relay marca `published_at`) | 2 |
 | `audit_events` | veriditi_logs | monitoring | `veriditi_logs_writer` | SELECT, INSERT (**append-only**, ADR-015) | 1 |
@@ -816,17 +855,16 @@ Cada serviço declara a própria `Base` com `metadata = make_metadata()` (`verid
 |---|---|---|
 | `root` | Só o initdb e a administração | imagem `mysql` |
 | `migrator` | Alembic de todos os serviços: DDL + DML em `veriditi.*` e `veriditi_logs.*` `WITH GRANT OPTION` | `02-service-users.sh` |
-| `auth_svc`, `notification_svc`, `payment_svc`, `storage_svc` | Runtime dos serviços do Banco Central | `02-service-users.sh` |
+| `auth_svc`, `notification_svc`, `payment_svc`, `storage_svc`, `capture_svc` | Runtime dos serviços do Banco Central | `02-service-users.sh` |
 | `veriditi_logs_writer` | Runtime do monitoring | `02-service-users.sh` |
-| `capture_svc` | Runtime da Sprint 2 | Sprint 2, na issue do serviço (#29) |
 
 - `docker/mysql/init/01-logs-db.sql`: fixa a collation do `veriditi` e cria o `veriditi_logs`.
-- `docker/mysql/init/02-service-users.sh`: cria os usuários com as senhas de `DB_MIGRATOR_PASSWORD`, `AUTH_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD`, `STORAGE_DB_PASSWORD` e `LOGS_DB_PASSWORD`. Num volume que já existia, o `payment_svc` e o `storage_svc` são criados reaplicando o script (`docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`), sem `make reset`.
+- `docker/mysql/init/02-service-users.sh`: cria os usuários com as senhas de `DB_MIGRATOR_PASSWORD`, `AUTH_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD`, `PAYMENT_DB_PASSWORD`, `STORAGE_DB_PASSWORD`, `CAPTURE_DB_PASSWORD` e `LOGS_DB_PASSWORD`. Num volume que já existia, o `payment_svc`, o `storage_svc` e o `capture_svc` são criados reaplicando o script (`docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`), sem `make reset`.
   - É `.sh` porque o initdb não expande `${VAR}` em `.sql`. O arquivo não é executável, para que o entrypoint faça `source` e exponha o `docker_process_sql`.
   - Falha o container se faltar uma senha ou se ela tiver `'` ou `\`.
   - Pode ser reaplicado (`CREATE USER IF NOT EXISTS` + `ALTER USER`): `docker compose exec mysql bash /docker-entrypoint-initdb.d/02-service-users.sh`.
 - Os scripts **só rodam com o volume vazio**. Depois de mudá-los: `docker compose down -v`.
-- Se o init falhar (senha faltando ou com `'`/`\`), o MySQL reinicia com o datadir já criado e **não roda o init de novo**. Por isso o healthcheck do compose exige que os seis usuários existam em vez de só responder ao ping: o `mysql` fica `unhealthy` e os `*-migrate` não chegam a rodar com erro 1045. Corrija o `.env` e rode `make reset`.
+- Se o init falhar (senha faltando ou com `'`/`\`), o MySQL reinicia com o datadir já criado e **não roda o init de novo**. Por isso o healthcheck do compose exige que os sete usuários existam em vez de só responder ao ping: o `mysql` fica `unhealthy` e os `*-migrate` não chegam a rodar com erro 1045. Corrija o `.env` e rode `make reset`.
 - O initdb **não concede nenhum privilégio de tabela**. As tabelas ainda não existem nessa hora, e o MySQL só aceita GRANT de SELECT/INSERT em tabela existente. Cada GRANT nasce na migration que cria a tabela (seção 11).
 - Um usuário sem nenhum privilégio num banco **nem consegue conectar** a ele (erro 1044). Por isso o `<serviço>-migrate` precisa terminar antes de o serviço subir.
 
@@ -880,6 +918,7 @@ Já na Sprint 2:
 | payment | `0002` | `0001` | #22 | `orders` + GRANT `SELECT, INSERT, UPDATE` |
 | payment | `0003` | `0002` | #73 | `credit_wallets` (`SELECT, INSERT, UPDATE`) e `credit_ledger` (`SELECT, INSERT`) |
 | storage / `alembic_version_storage` | `0001` | — | #27 | `evidences` e `evidence_files` + GRANT `SELECT, INSERT` ao `storage_svc` |
+| capture / `alembic_version_capture` | `0001` | — | #29 | `captures` + GRANT `SELECT, INSERT, UPDATE` ao `capture_svc` |
 | storage | `0002` | `0001` | #28 | `title`, `url`, `started_at` e `finished_at` em `evidences` + `ix_evidences_user_id_created_at_id`; falha se `evidences` tiver linhas (dev: `make reset`) |
 | monitoring | `0002` | `0001` | #34 | `prev_hash` e `hash` em `audit_events` (com o encadeamento dos eventos existentes), `audit_chain_head` + GRANT `SELECT, UPDATE` e os índices `(actor_id, id)` e `(resource_type, resource_id)` |
 | auth | `0007` | `0006` | #18 | `user_mfa`, `mfa_recovery_codes` e `mfa_challenges` + GRANT `SELECT, INSERT, UPDATE` |
@@ -906,6 +945,9 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #7 | `updated_at … ON UPDATE CURRENT_TIMESTAMP` | Mantido com fsp 6 no DDL do MySQL, mais `onupdate=utcnow` no model | O SQLite dos testes não tem `ON UPDATE` |
 | #5 | Índices `ix_actor_time` e `ix_action_time` | `ix_audit_events_actor_id_occurred_at`, `ix_audit_events_action_occurred_at` | `naming_convention` |
 | #5 | `audit_events` sem `prev_hash`/`hash`; o #41 os tem no DER | Entraram na migration `0002` do #34 | O #5 adiou o encadeamento para o #34 |
+| #29 | `capture_prices` no payment (DER do #41) | Preço por tipo na configuração do capture e gravado em `captures.credits_charged` | Nenhum requisito define o preço nem a mudança dele; uma tabela entra quando houver tela de administração. O estorno usa o valor gravado |
+| #29 | Auditoria `capture.requested`, `capture.started`… | `capture.capture.requested`, `.started`, `.completed` e `.failed` | O `AuditEvent` exige `<serviço>.<entidade>.<verbo>` |
+| #29 | DDL sem `title`, sem `idempotency_key` e com `requested_at` como `ix_user_time` | `title` obrigatório (REQ08), `UNIQUE (user_id, idempotency_key)`, `manifest_sha256` e índice `(user_id, requested_at, id)` | Alinhamento da #70 e pedido idempotente, como em `orders` |
 | #28 | REQ12/REQ13: título, status e "usuário responsável" na listagem e no detalhe | `title`, `url`, `started_at` e `finished_at` copiados do manifest para `evidences`; o status de uma prova é sempre concluída, e as capturas em andamento ou com falha vêm do capture (#29). O responsável é o e-mail da sessão (só o dono vê a prova) | Listar sem abrir o bucket; o storage não lê tabela do capture nem do auth (§7) |
 | #28 | `POST /api/verify` "recebe um arquivo (até 200 MB)" | JSON com o hash ou o arquivo em `application/octet-stream`; o limite de 200 MB vale só nessa rota do gateway | A web calcula o hash no navegador e não envia o arquivo (privacidade); o octet-stream evita o parser multipart para um único arquivo |
 | #28 | REQ15: o relatório do registro no `.zip` | Fica para a #117 (RF27) | O pacote já leva arquivos, manifest, README e a linha do tempo |

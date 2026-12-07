@@ -36,6 +36,7 @@ AUTH = "http://auth.test"
 PAYMENT = "http://payment.test"
 MONITORING = "http://monitoring.test"
 STORAGE = "http://storage.test"
+CAPTURE = "http://capture.test"
 
 TokenFactory = Callable[..., str]
 JsonLogs = Callable[[], list[dict[str, Any]]]
@@ -156,6 +157,7 @@ def settings(rsa_keys: RsaKeys) -> Settings:
         payment_url=PAYMENT,
         monitoring_url=MONITORING,
         storage_url=STORAGE,
+        capture_url=CAPTURE,
         internal_api_token=TOKEN,  # type: ignore[arg-type]
         jwt_public_key=rsa_keys.public_pem_escaped,
         trusted_proxies="10.0.0.0/8",  # type: ignore[arg-type]
@@ -196,6 +198,12 @@ def auth_mock() -> Iterator[respx.MockRouter]:
 @pytest.fixture
 def monitoring_mock() -> Iterator[respx.MockRouter]:
     with respx.mock(base_url=MONITORING, assert_all_called=False) as mock:
+        yield mock
+
+
+@pytest.fixture
+def capture_mock() -> Iterator[respx.MockRouter]:
+    with respx.mock(base_url=CAPTURE, assert_all_called=False) as mock:
         yield mock
 
 

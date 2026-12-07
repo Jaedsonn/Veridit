@@ -27,6 +27,7 @@ class Settings(BaseServiceSettings):
     payment_url: str = "http://localhost:8004"
     monitoring_url: str = "http://localhost:8003"
     storage_url: str = "http://localhost:8005"
+    capture_url: str = "http://localhost:8006"
     upstream_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
     health_timeout_s: float = Field(default=2.0, gt=0, le=60)
     jwt_public_key: str | None = None
@@ -59,6 +60,11 @@ class Settings(BaseServiceSettings):
     @classmethod
     def _storage_url(cls, value: str) -> str:
         return _http_url("STORAGE_URL", value)
+
+    @field_validator("capture_url")
+    @classmethod
+    def _capture_url(cls, value: str) -> str:
+        return _http_url("CAPTURE_URL", value)
 
     @field_validator("web_url")
     @classmethod
@@ -98,20 +104,21 @@ class Settings(BaseServiceSettings):
             "payment": Upstream("payment", self.payment_url, "pagamento"),
             "monitoring": Upstream("monitoring", self.monitoring_url, "auditoria"),
             "storage": Upstream("storage", self.storage_url, "armazenamento"),
+            "capture": Upstream("capture", self.capture_url, "captura"),
         }
 
     @property
     def upstream_urls(self) -> dict[str, str]:
         """Serviços que o /health/ready agrega
 
-        Sem o monitoring e o storage: com um deles fora do ar só o histórico ou as provas
-        ficam indisponíveis, e a auditoria dos outros serviços já cai no log (ADR-016). O
+        Sem monitoring, storage e capture: com um deles fora do ar só o histórico, as provas
+        ou as novas capturas ficam indisponíveis, e a auditoria já cai no log (ADR-016). O
         gateway segue de pé para entrar, comprar créditos e o resto.
         """
         return {
             name: upstream.base_url
             for name, upstream in self.upstreams.items()
-            if name not in {"monitoring", "storage"}
+            if name not in {"monitoring", "storage", "capture"}
         }
 
     @property

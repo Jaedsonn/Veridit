@@ -1,0 +1,26 @@
+[project]
+name = "capture-service"
+version = "0.1.0"
+description = "Serviço de captura (registro, fila de jobs e worker de captura de tela e vídeo)"
+requires-python = ">=3.12"
+dependencies = [
+    "aiomysql>=0.3.2",
+    "alembic>=1.20.1",
+    "arq>=0.26.3",
+    "fastapi>=0.162.0",
+    "httpx>=0.28.1",
+    "pydantic-settings>=2.16.2",
+    "sqlalchemy[asyncio]>=2.1.7",
+    "uvicorn[standard]>=0.54.0",
+    "veriditi-common",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/capture_service"]
+
+[tool.uv.sources]
+veriditi-common = { workspace = true }

@@ -1,0 +1,162 @@
+"""POST/GET /captures (#29): saga de débito, fila e consulta do dono"""
+
+from typing import Any
+
+from httpx import AsyncClient
+
+from veriditi_common.audit import AuditOutcome, InMemoryAuditLogger
+from veriditi_common.security import INTERNAL_TOKEN_HEADER, USER_EMAIL_HEADER, USER_ID_HEADER
+
+TOKEN = "test-internal-token-0123456789"
+
+
+def _user(user_id: int = 7, key: str | None = "chave-0001") -> dict[str, str]:
+    headers = {
+        INTERNAL_TOKEN_HEADER: TOKEN,
+        USER_ID_HEADER: str(user_id),
+        USER_EMAIL_HEADER: f"u{user_id}@x.com",
+        "X-Forwarded-For": "203.0.113.9",
+    }
+    if key:
+        headers["Idempotency-Key"] = key
+    return headers
+
+
+def _body(**overrides: Any) -> dict[str, Any]:
+    return {
+        "type": "screenshot",
+        "title": "Publicação ofensiva",
+        "url": "https://exemplo.com.br/post/1",
+        **overrides,
+    }
+
+
+async def test_request_debits_saves_queued_and_enqueues(
+    client: AsyncClient, credits: Any, queue: Any, audit: InMemoryAuditLogger
+) -> None:
+    res = await client.post("/captures", json=_body(notes="  print do post  "), headers=_user())
+
+    assert res.status_code == 202, res.text
+    body = res.json()
+    assert body["status"] == "queued"
+    assert body["credits_charged"] == 1
+    assert body["title"] == "Publicação ofensiva"
+    assert body["notes"] == "print do post"
+    assert credits.debits == {body["id"]: 1}
+    assert queue.jobs == [(body["id"], "u7@x.com")]
+    [event] = [e for e in audit.events if e.action == "capture.capture.requested"]
+    assert event.actor_id == 7
+    assert event.metadata == {"type": "screenshot", "credits": 1}
+
+    video = await client.post(
+        "/captures", json=_body(type="video"), headers=_user(key="chave-0002")
+    )
+    assert video.json()["credits_charged"] == 3
+
+
+async def test_same_key_returns_the_same_capture_without_charging_again(
+    client: AsyncClient, credits: Any, queue: Any
+) -> None:
+    first = await client.post("/captures", json=_body(), headers=_user())
+    again = await client.post("/captures", json=_body(), headers=_user())
+    other = await client.post("/captures", json=_body(title="Outro"), headers=_user())
+
+    assert again.status_code == 200
+    assert again.json()["id"] == first.json()["id"]
+    assert len(credits.debits) == 1
+    assert len(queue.jobs) == 1
+    assert other.status_code == 409
+    assert other.json()["detail"]["code"] == "idempotency_key_reused"
+
+
+async def test_without_balance_is_402_and_nothing_is_saved(
+    client: AsyncClient, credits: Any, queue: Any
+) -> None:
+    credits.balance = 0
+
+    res = await client.post("/captures", json=_body(), headers=_user())
+
+    assert res.status_code == 402
+    assert res.json()["detail"]["code"] == "insufficient_credits"
+    assert queue.jobs == []
+    assert (await client.get("/captures", headers=_user())).json()["items"] == []
+
+
+async def test_internal_addresses_are_blocked_before_charging(
+    client: AsyncClient, credits: Any
+) -> None:
+    res = await client.post("/captures", json=_body(url="http://169.254.169.254/"), headers=_user())
+
+    assert res.status_code == 422
+    assert res.json()["detail"]["code"] == "blocked_url"
+    assert credits.debits == {}
+
+
+async def test_queue_down_fails_the_capture_and_refunds(
+    client: AsyncClient, credits: Any, queue: Any, audit: InMemoryAuditLogger
+) -> None:
+    queue.down = True
+
+    res = await client.post("/captures", json=_body(), headers=_user())
+
+    assert res.status_code == 503
+    assert res.json()["detail"]["code"] == "capture_unavailable"
+    assert credits.balance == 10
+    [capture] = (await client.get("/captures", headers=_user())).json()["items"]
+    assert (capture["status"], capture["error_code"]) == ("failed", "queue_unavailable")
+    failed = [e for e in audit.events if e.action == "capture.capture.failed"]
+    assert [e.outcome for e in failed] == [AuditOutcome.FAILURE]
+
+
+async def test_payment_down_is_503_without_saving(client: AsyncClient, credits: Any) -> None:
+    credits.down = True
+    res = await client.post("/captures", json=_body(), headers=_user())
+    assert res.status_code == 503
+    assert (await client.get("/captures", headers=_user())).json()["items"] == []
+
+
+async def test_validation(client: AsyncClient) -> None:
+    for body, headers in [
+        (_body(type="pdf"), _user()),
+        (_body(title=""), _user()),
+        (_body(title="x" * 121), _user()),
+        (_body(url="ftp://exemplo.com"), _user()),
+        (_body(url="nao-e-url"), _user()),
+        (_body(extra=1), _user()),
+        (_body(), _user(key=None)),
+        (_body(), _user(key="curta")),
+    ]:
+        res = await client.post("/captures", json=body, headers=headers)
+        assert res.status_code == 422, (body, headers, res.text)
+
+
+async def test_list_and_get_are_only_mine(client: AsyncClient, clock: Any) -> None:
+    ids = []
+    for i in range(3):
+        res = await client.post("/captures", json=_body(), headers=_user(key=f"chave-000{i}"))
+        ids.append(res.json()["id"])
+        clock.advance(minutes=1)
+    await client.post("/captures", json=_body(), headers=_user(8))
+
+    page = (await client.get("/captures?limit=2", headers=_user())).json()
+    rest = (
+        await client.get(f"/captures?limit=2&cursor={page['next_cursor']}", headers=_user())
+    ).json()
+
+    assert [c["id"] for c in page["items"]] == [ids[2], ids[1]]
+    assert [c["id"] for c in rest["items"]] == [ids[0]]
+    assert (await client.get(f"/captures/{ids[0]}", headers=_user())).status_code == 200
+    stranger = await client.get(f"/captures/{ids[0]}", headers=_user(8))
+    assert stranger.status_code == 404
+    assert stranger.json()["detail"]["code"] == "capture_not_found"
+    assert (await client.get("/captures?cursor=lixo", headers=_user())).status_code == 422
+
+
+async def test_prices_and_session(client: AsyncClient) -> None:
+    assert (await client.get("/captures/prices", headers=_user())).json() == {
+        "screenshot": 1,
+        "video": 3,
+    }
+    assert (
+        await client.get("/captures", headers={INTERNAL_TOKEN_HEADER: TOKEN})
+    ).status_code == 401

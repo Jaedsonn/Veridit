@@ -17,6 +17,8 @@ MFA_LIMIT: Final = RateLimit("mfa", 20, 60.0)
 MFA_EMAIL_LIMIT: Final = RateLimit("mfa_email", 5, 60.0)
 # Verificação pública (RF17): cada pedido consulta o banco e pode trazer até 200 MB
 VERIFY_LIMIT: Final = RateLimit("verify", 30, 60.0)
+# Captura (#29): cobra créditos no POST; a web consulta o status a cada 2 s no GET
+CAPTURE_LIMIT: Final = RateLimit("captures", 60, 60.0)
 # Cada pedido gera uma cobrança no provedor: limita rajadas de cliques e scripts (REQ05)
 ORDER_LIMIT: Final = RateLimit("orders", 10, 60.0)
 
@@ -104,6 +106,17 @@ ROUTES: Final[tuple[Route, ...]] = (
         methods=frozenset({"GET", "POST"}),
         prefix=True,
         rate_limits=(ORDER_LIMIT,),
+        extra_request_headers=frozenset({"idempotency-key"}),
+    ),
+    # Capturas (#29): POST cria (com Idempotency-Key), GET lista; /{id} e /prices pelo prefixo
+    Route(
+        "/api/captures",
+        "capture",
+        "/captures",
+        public=False,
+        methods=frozenset({"GET", "POST"}),
+        prefix=True,
+        rate_limits=(CAPTURE_LIMIT,),
         extra_request_headers=frozenset({"idempotency-key"}),
     ),
     # Provas (#28): só as do dono, que o storage filtra pelo X-User-Id; /{id}, /download,
