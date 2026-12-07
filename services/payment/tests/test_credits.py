@@ -1,5 +1,6 @@
 """Débito e estorno de créditos pela rede interna e extrato paginado (#24)"""
 
+from collections.abc import Callable
 from typing import Any
 
 from httpx import AsyncClient
@@ -8,8 +9,9 @@ from veriditi_common.audit import AuditOutcome, InMemoryAuditLogger
 from veriditi_common.notifications import InMemoryNotifier
 from veriditi_common.security import INTERNAL_TOKEN_HEADER
 
-from .conftest import TOKEN, UserHeaders
-
+TOKEN = "test-internal-token-0123456789"
+# Tipo da fixture do conftest (que não é importável no modo importlib do pytest)
+UserHeaders = Callable[..., dict[str, str]]
 INTERNAL = {INTERNAL_TOKEN_HEADER: TOKEN}
 
 
@@ -34,6 +36,11 @@ async def _buy(
 async def _debit(client: AsyncClient, **body: Any) -> Any:
     payload = {"user_id": 7, "amount": 2, "reference_id": "cap-1", **body}
     return await client.post("/internal/credits/debit", json=payload, headers=INTERNAL)
+
+
+def _credits_low(notifier: InMemoryNotifier) -> list[Any]:
+    """Só os avisos de saldo baixo: a compra do _buy também manda o comprovante"""
+    return [n for n in notifier.sent if n.template == "credits_low"]
 
 
 async def _balance(client: AsyncClient, headers: dict[str, str]) -> int:
@@ -172,14 +179,13 @@ async def test_low_balance_after_a_debit_sends_credits_low_once(
     await _buy(client, user_headers(), billing)
 
     await _debit(client, amount=2, reference_id="cap-1", notify_email="ana@example.com")
-    assert notifier.sent == []  # saldo 3: acima do limite
+    assert _credits_low(notifier) == []  # saldo 3: acima do limite
 
     await _debit(client, amount=2, reference_id="cap-2", notify_email="ana@example.com")
     await _debit(client, amount=2, reference_id="cap-2", notify_email="ana@example.com")
 
-    assert len(notifier.sent) == 1
-    sent = notifier.sent[0]
-    assert sent.template == "credits_low"
+    assert len(_credits_low(notifier)) == 1
+    sent = _credits_low(notifier)[0]
     assert sent.to == "ana@example.com"
     assert sent.idempotency_key == "credits_low:cap-2"
     assert sent.data == {"balance": 1}
@@ -193,7 +199,7 @@ async def test_low_balance_without_email_sends_nothing(
 ) -> None:
     await _buy(client, user_headers(), billing)
     await _debit(client, amount=5, reference_id="cap-1")
-    assert notifier.sent == []
+    assert _credits_low(notifier) == []
 
 
 async def test_debit_rejects_invalid_payloads(client: AsyncClient) -> None:

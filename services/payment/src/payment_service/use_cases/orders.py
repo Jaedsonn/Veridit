@@ -28,6 +28,7 @@ from payment_service.ports import (
 )
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 from veriditi_common.logging import get_logger
+from veriditi_common.notifications import NotificationRequest, NotificationTemplate, Notifier
 
 log = get_logger(__name__)
 
@@ -214,12 +215,19 @@ class Confirmation:
 
 
 class ConfirmPayment:
-    """Pedido pago e créditos lançados na mesma transação, uma vez só (#73)"""
+    """Pedido pago e créditos lançados na mesma transação, uma vez só (#73).
 
-    def __init__(self, uow: UnitOfWork, audit: AuditLogger, clock: Clock) -> None:
+    Só quem de fato creditou manda o comprovante (REQ07): uma confirmação repetida
+    ou concorrente não reenvia o e-mail.
+    """
+
+    def __init__(
+        self, uow: UnitOfWork, audit: AuditLogger, clock: Clock, notifier: Notifier
+    ) -> None:
         self._uow = uow
         self._audit = audit
         self._clock = clock
+        self._notifier = notifier
 
     async def _already_paid(self, actor: Actor, order_id: uuid.UUID) -> Confirmation:
         order = await _load_owned(self._uow, actor, order_id)
@@ -237,11 +245,12 @@ class ConfirmPayment:
             raise OrderNotPayableError()
 
         await self._uow.wallets.ensure(actor.user_id)
+        paid_at = self._clock()
         paid = await self._uow.orders.transition(
             order.id,
             from_status=OrderStatus.PENDING,
             to_status=OrderStatus.PAID,
-            paid_at=self._clock(),
+            paid_at=paid_at,
         )
         if not paid:
             # Outra confirmação chegou antes e já creditou
@@ -278,6 +287,22 @@ class ConfirmPayment:
                 "reason": entry.reason.value,
                 "order_id": str(order.id),
             },
+        )
+        # Comprovante para o e-mail de faturamento informado na compra (Apêndice A)
+        await self._notifier.send(
+            NotificationRequest(
+                idempotency_key=f"payment_receipt:{order.id}",
+                template=NotificationTemplate.PAYMENT_RECEIPT.value,
+                to=order.billing.email,
+                data={
+                    "name": order.billing.name,
+                    "package": order.package_name,
+                    "credits": order.credits,
+                    "amount_cents": order.amount_cents,
+                    "paid_at": paid_at.isoformat(),
+                    "order_id": str(order.id),
+                },
+            )
         )
         return Confirmation(
             order=await _load_owned(self._uow, actor, order.id),

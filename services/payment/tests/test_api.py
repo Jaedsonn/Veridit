@@ -8,6 +8,7 @@ from httpx import AsyncClient
 
 from payment_service.adapters.sandbox_provider import crc16_ccitt
 from veriditi_common.audit import InMemoryAuditLogger
+from veriditi_common.notifications import InMemoryNotifier
 from veriditi_common.security import INTERNAL_TOKEN_HEADER
 
 TOKEN = "test-internal-token-0123456789"
@@ -388,3 +389,31 @@ async def test_expired_or_failed_order_cannot_be_paid(
 async def test_credits_require_an_authenticated_user(client: AsyncClient) -> None:
     res = await client.get("/credits/balance", headers={INTERNAL_TOKEN_HEADER: TOKEN})
     assert res.status_code == 401
+
+
+async def test_payment_receipt_is_sent_once_to_the_billing_email(
+    client: AsyncClient,
+    user_headers: UserHeaders,
+    billing: dict[str, Any],
+    notifier: InMemoryNotifier,
+    clock: FakeClock,
+) -> None:
+    headers = user_headers()
+    order = (await _order(client, headers, billing, package="medio")).json()
+
+    await client.post(f"/orders/{order['id']}/simulate-payment", headers=headers)
+    await client.post(f"/orders/{order['id']}/simulate-payment", headers=headers)
+
+    assert len(notifier.sent) == 1
+    sent = notifier.sent[0]
+    assert sent.template == "payment_receipt"
+    assert sent.to == "ana@example.com"
+    assert sent.idempotency_key == f"payment_receipt:{order['id']}"
+    assert sent.data == {
+        "name": "Ana Maria Souza",
+        "package": "Médio",
+        "credits": 20,
+        "amount_cents": 8000,
+        "paid_at": clock.now.isoformat(),
+        "order_id": order["id"],
+    }
