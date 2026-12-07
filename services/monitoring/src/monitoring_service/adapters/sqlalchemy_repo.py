@@ -2,12 +2,13 @@ from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monitoring_service.domain import AuditEventFilter, StoredAuditEvent
-from monitoring_service.models import EVENT_ID_UNIQUE, AuditEventRecord
+from monitoring_service.chain import canonical_event, chain_hash
+from monitoring_service.domain import AuditEventFilter, ChainHead, StoredAuditEvent
+from monitoring_service.models import EVENT_ID_UNIQUE, AuditChainHead, AuditEventRecord
 from veriditi_common.audit import AuditEvent
 from veriditi_common.logging import get_logger
 
@@ -32,8 +33,8 @@ def _is_deadlock(exc: OperationalError) -> bool:
     return bool(args) and args[0] == MYSQL_DEADLOCK
 
 
-def _record(event: AuditEvent, received_at: datetime) -> AuditEventRecord:
-    return AuditEventRecord(
+def _record(event: AuditEvent, received_at: datetime, prev_hash: str) -> AuditEventRecord:
+    record = AuditEventRecord(
         event_id=event.event_id,
         occurred_at=event.occurred_at,
         received_at=received_at,
@@ -46,6 +47,26 @@ def _record(event: AuditEvent, received_at: datetime) -> AuditEventRecord:
         resource_type=event.resource_type,
         resource_id=event.resource_id,
         metadata_=event.metadata or None,
+        prev_hash=prev_hash,
+    )
+    record.hash = chain_hash(prev_hash, canonical_of(record))
+    return record
+
+
+def canonical_of(record: AuditEventRecord) -> bytes:
+    return canonical_event(
+        event_id=record.event_id,
+        occurred_at=record.occurred_at,
+        received_at=record.received_at,
+        service=record.service,
+        action=record.action,
+        outcome=record.outcome.value,
+        actor_id=record.actor_id,
+        actor_ip=record.actor_ip,
+        request_id=record.request_id,
+        resource_type=record.resource_type,
+        resource_id=record.resource_id,
+        metadata=record.metadata_,
     )
 
 
@@ -68,8 +89,21 @@ class SqlAlchemyAuditEventRepository:
             return await self._insert(event, received_at)
 
     async def _insert(self, event: AuditEvent, received_at: datetime) -> bool:
-        self._session.add(_record(event, received_at))
         try:
+            # A cabeça travada serializa os INSERTs: dois eventos nunca encadeiam no mesmo hash
+            head = await self._session.scalar(
+                select(AuditChainHead).where(AuditChainHead.id == 1).with_for_update()
+            )
+            if head is None:
+                raise RuntimeError("audit_chain_head sem a linha 1 (migration 0002)")
+            record = _record(event, received_at, head.last_hash)
+            self._session.add(record)
+            await self._session.flush()
+            await self._session.execute(
+                update(AuditChainHead)
+                .where(AuditChainHead.id == 1)
+                .values(last_event_id=record.id, last_hash=record.hash, updated_at=received_at)
+            )
             await self._session.commit()
         except IntegrityError as exc:
             await self._session.rollback()
@@ -96,10 +130,44 @@ class SqlAlchemyAuditEventRepository:
             stmt = stmt.where(AuditEventRecord.actor_id == filters.actor_id)
         if filters.action is not None:
             stmt = stmt.where(AuditEventRecord.action == filters.action)
+        if filters.resource_type is not None:
+            stmt = stmt.where(AuditEventRecord.resource_type == filters.resource_type)
+        if filters.resource_id is not None:
+            stmt = stmt.where(AuditEventRecord.resource_id == filters.resource_id)
         if filters.occurred_from is not None:
             stmt = stmt.where(AuditEventRecord.occurred_at >= filters.occurred_from)
         if filters.occurred_to is not None:
             stmt = stmt.where(AuditEventRecord.occurred_at < filters.occurred_to)
+        return [_to_domain(record) for record in await self._session.scalars(stmt)]
+
+    async def hash_before(self, event_id: int) -> str | None:
+        stmt = (
+            select(AuditEventRecord.hash)
+            .where(AuditEventRecord.id < event_id)
+            .order_by(AuditEventRecord.id.desc())
+            .limit(1)
+        )
+        return await self._session.scalar(stmt)
+
+    async def head(self) -> ChainHead:
+        head = await self._session.get(AuditChainHead, 1, populate_existing=True)
+        if head is None:
+            raise RuntimeError("audit_chain_head sem a linha 1 (migration 0002)")
+        return ChainHead(last_event_id=head.last_event_id, last_hash=head.last_hash)
+
+    async def recent_for_actor(
+        self, actor_id: int, *, before_id: int | None, action: str | None, limit: int
+    ) -> list[StoredAuditEvent]:
+        stmt = (
+            select(AuditEventRecord)
+            .where(AuditEventRecord.actor_id == actor_id)
+            .order_by(AuditEventRecord.id.desc())
+            .limit(limit)
+        )
+        if before_id is not None:
+            stmt = stmt.where(AuditEventRecord.id < before_id)
+        if action is not None:
+            stmt = stmt.where(AuditEventRecord.action == action)
         return [_to_domain(record) for record in await self._session.scalars(stmt)]
 
 
@@ -118,4 +186,6 @@ def _to_domain(record: AuditEventRecord) -> StoredAuditEvent:
         resource_type=record.resource_type,
         resource_id=record.resource_id,
         metadata=record.metadata_ or {},
+        prev_hash=record.prev_hash,
+        hash=record.hash,
     )

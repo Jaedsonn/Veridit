@@ -35,9 +35,9 @@ TABLE_ACCESS_DENIED = 1142
 TOKEN = "test-internal-token-0123456789"
 
 INSERT_EVENT = (
-    "INSERT INTO audit_events (event_id, occurred_at, service, action, outcome) "
+    "INSERT INTO audit_events (event_id, occurred_at, service, action, outcome, prev_hash, hash) "
     "VALUES ('8d0b3f0e-6a51-4c1e-9a43-2f4f7f1c9b11', '2026-11-12 12:00:00.123456', "
-    "'auth', 'auth.user.registered', 'success')"
+    "'auth', 'auth.user.registered', 'success', REPEAT('0', 64), REPEAT('a', 64))"
 )
 
 
@@ -94,6 +94,11 @@ def migrated(monkeypatch: pytest.MonkeyPatch) -> Iterator[Config]:
         "UNIQUE KEY `uq_audit_events_event_id`",
         "KEY `ix_audit_events_actor_id_occurred_at` (`actor_id`,`occurred_at`)",
         "KEY `ix_audit_events_action_occurred_at` (`action`,`occurred_at`)",
+        "`prev_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+        "`hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+        "UNIQUE KEY `uq_audit_events_hash` (`hash`)",
+        "KEY `ix_audit_events_actor_id_id` (`actor_id`,`id`)",
+        "KEY `ix_audit_events_resource_type_resource_id` (`resource_type`,`resource_id`)",
         "ENGINE=InnoDB",
     ],
 )
@@ -103,7 +108,6 @@ def test_audit_events_has_contract_ddl(migrated: Config, fragment: str) -> None:
         ddl = cur.fetchone()[1]  # type: ignore[index]
 
     assert fragment in ddl
-    assert "hash" not in ddl
 
 
 def test_writer_can_only_append(migrated: Config) -> None:
@@ -124,7 +128,8 @@ def test_writer_can_only_append(migrated: Config) -> None:
 
     grants = _writer_grants()
     assert "GRANT SELECT, INSERT ON `veriditi_logs`.`audit_events`" in grants
-    assert "UPDATE" not in grants
+    # O único UPDATE é na cabeça da cadeia (#34); a trilha continua append-only
+    assert "GRANT SELECT, UPDATE ON `veriditi_logs`.`audit_chain_head`" in grants
     assert "DELETE" not in grants
 
 
@@ -311,8 +316,9 @@ def test_resends_waiting_on_a_rolled_back_insert_survive_the_deadlock(migrated: 
         try:
             with first.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO audit_events (event_id, occurred_at, service, action, outcome) "
-                    "VALUES (%s, NOW(6), 'auth', 'auth.user.registered', 'success')",
+                    "INSERT INTO audit_events (event_id, occurred_at, service, action, outcome,"
+                    " prev_hash, hash) VALUES (%s, NOW(6), 'auth', 'auth.user.registered',"
+                    " 'success', REPEAT('0', 64), REPEAT('a', 64))",
                     (str(event.event_id),),
                 )
             tasks = [asyncio.create_task(add()) for _ in range(3)]

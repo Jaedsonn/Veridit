@@ -2,12 +2,20 @@ import uuid
 from datetime import datetime
 from typing import Any, Final
 
-from sqlalchemy import JSON, BigInteger, Index, String
+from sqlalchemy import DDL, JSON, BigInteger, CheckConstraint, Index, SmallInteger, String, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from veriditi_common.audit import AuditOutcome
 from veriditi_common.db import make_metadata
-from veriditi_common.db_types import BigIntPK, UTCDateTime, UtcNow, UUIDStr, str_enum
+from veriditi_common.db_types import (
+    BigIntPK,
+    HashHex,
+    UTCDateTime,
+    UtcNow,
+    UUIDStr,
+    str_enum,
+    utcnow,
+)
 
 EVENT_ID_UNIQUE: Final = "uq_audit_events_event_id"
 
@@ -19,12 +27,16 @@ class Base(DeclarativeBase):
 
 
 class AuditEventRecord(Base):
-    """Trilha append-only (docs/banco-de-dados.md §5.5); prev_hash e hash entram no #34"""
+    """Trilha append-only e encadeada por hash (docs/banco-de-dados.md §5.5, #34)"""
 
     __tablename__ = "audit_events"
     __table_args__ = (
         Index(None, "actor_id", "occurred_at"),
         Index(None, "action", "occurred_at"),
+        # Atividades do próprio usuário, mais recentes primeiro (RF20)
+        Index(None, "actor_id", "id"),
+        # Linha do tempo de um recurso, como a prova (#28)
+        Index(None, "resource_type", "resource_id"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
@@ -41,3 +53,35 @@ class AuditEventRecord(Base):
     resource_id: Mapped[str | None] = mapped_column(String(64))
     # metadata é reservado no declarativo; none_as_null grava NULL de SQL, não o JSON null
     metadata_: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSON(none_as_null=True))
+    # hash = SHA-256(prev_hash || json canônico do evento); o 1º evento encadeia no GENESIS
+    prev_hash: Mapped[str] = mapped_column(HashHex())
+    hash: Mapped[str] = mapped_column(HashHex(), unique=True)
+
+
+class AuditChainHead(Base):
+    """Cabeça da cadeia, uma linha só: o SELECT ... FOR UPDATE nela serializa os INSERTs
+
+    Também denuncia o corte do fim da trilha: apagar os últimos eventos não deixa um
+    prev_hash quebrado, mas a cabeça continua apontando para o hash que sumiu.
+    """
+
+    __tablename__ = "audit_chain_head"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger(), primary_key=True, autoincrement=False)
+    last_event_id: Mapped[int] = mapped_column(BigInteger())
+    last_hash: Mapped[str] = mapped_column(HashHex())
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow()
+    )
+
+
+# A migration 0002 grava a linha da cabeça; o create_all dos testes faz o mesmo
+event.listen(
+    AuditChainHead.__table__,
+    "after_create",
+    DDL(
+        "INSERT INTO audit_chain_head (id, last_event_id, last_hash) "
+        "VALUES (1, 0, '0000000000000000000000000000000000000000000000000000000000000000')"
+    ),
+)

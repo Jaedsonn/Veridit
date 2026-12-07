@@ -15,6 +15,7 @@ from monitoring_service.adapters.sqlalchemy_repo import (
     SqlAlchemyAuditEventRepository,
     is_duplicate_event_id,
 )
+from monitoring_service.chain import GENESIS
 from monitoring_service.domain import AuditEventFilter, StoredAuditEvent
 from monitoring_service.models import AuditEventRecord
 from monitoring_service.ports import AuditEventRepository
@@ -216,6 +217,12 @@ def test_is_duplicate_event_id(orig: Exception, expected: bool) -> None:
     assert is_duplicate_event_id(_integrity_error(orig)) is expected
 
 
+class _Head:
+    """Linha da cabeça da cadeia que o INSERT trava antes de gravar (#34)"""
+
+    last_hash = GENESIS
+
+
 class _FailingSession:
     def __init__(self, error: IntegrityError) -> None:
         self.error = error
@@ -224,8 +231,14 @@ class _FailingSession:
     def add(self, record: object) -> None:
         pass
 
-    async def commit(self) -> None:
+    async def scalar(self, _stmt: object) -> _Head:
+        return _Head()
+
+    async def flush(self) -> None:
         raise self.error
+
+    async def commit(self) -> None:
+        pass
 
     async def rollback(self) -> None:
         self.rolled_back = True
@@ -244,7 +257,7 @@ async def test_other_integrity_errors_are_raised_after_rollback(received_at: dat
 
 
 class _ScriptedSession:
-    """Cada commit consome o próximo resultado: None é sucesso, exceção é levantada"""
+    """Cada INSERT (flush) consome o próximo resultado: None é sucesso, exceção é levantada"""
 
     def __init__(self, *outcomes: Exception | None) -> None:
         self.outcomes = list(outcomes)
@@ -254,9 +267,18 @@ class _ScriptedSession:
     def add(self, record: object) -> None:
         self.added += 1
 
-    async def commit(self) -> None:
+    async def scalar(self, _stmt: object) -> _Head:
+        return _Head()
+
+    async def flush(self) -> None:
         if (outcome := self.outcomes.pop(0)) is not None:
             raise outcome
+
+    async def execute(self, _stmt: object) -> None:
+        pass
+
+    async def commit(self) -> None:
+        pass
 
     async def rollback(self) -> None:
         self.rollbacks += 1

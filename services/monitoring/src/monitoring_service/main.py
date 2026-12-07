@@ -41,6 +41,7 @@ def create_app(
     install_internal_auth(app, settings.internal_token)
     app.include_router(build_health_router(get_session))
     app.include_router(events.router)
+    app.include_router(events.me_router)
     # Dentro do RequestContextMiddleware: o 413 também leva X-Request-ID e entra no log
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_BODY_BYTES)
     app.add_middleware(RequestContextMiddleware)

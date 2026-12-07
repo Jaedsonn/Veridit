@@ -42,8 +42,39 @@ class AuditEventOut(BaseModel):
     resource_type: str | None
     resource_id: str | None
     metadata: dict[str, JsonValue]
+    prev_hash: str
+    hash: str
 
 
 class AuditEventsPage(BaseModel):
     items: list[AuditEventOut]
+    next_cursor: int | None
+
+
+class ChainVerificationOut(BaseModel):
+    """`last_hash` é a âncora: publicada fora do banco, prova o estado da trilha naquele dia"""
+
+    valid: bool
+    checked: int
+    last_id: int | None
+    last_hash: str | None
+    broken_id: int | None
+    reason: Literal["prev_hash", "hash", "head"] | None
+
+
+class ActivityOut(BaseModel):
+    """Evento do próprio usuário sem o metadata (pode trazer detalhe interno de outro serviço)"""
+
+    id: int
+    occurred_at: datetime
+    action: str
+    label: str
+    outcome: AuditOutcome
+    ip: str | None
+    resource_type: str | None
+    resource_id: str | None
+
+
+class ActivityPageOut(BaseModel):
+    items: list[ActivityOut]
     next_cursor: int | None
