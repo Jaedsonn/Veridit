@@ -13,6 +13,7 @@ from payment_service.main import create_app
 from payment_service.models import Base, CreditPackageRecord
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
+from veriditi_common.notifications import InMemoryNotifier
 from veriditi_common.security import INTERNAL_TOKEN_HEADER, USER_EMAIL_HEADER, USER_ID_HEADER
 
 TOKEN = "test-internal-token-0123456789"
@@ -89,6 +90,11 @@ def audit() -> InMemoryAuditLogger:
 
 
 @pytest.fixture
+def notifier() -> InMemoryNotifier:
+    return InMemoryNotifier()
+
+
+@pytest.fixture
 def provider() -> FlakyProvider:
     return FlakyProvider()
 
@@ -100,8 +106,9 @@ async def app(
     audit: InMemoryAuditLogger,
     clock: FakeClock,
     provider: FlakyProvider,
+    notifier: InMemoryNotifier,
 ) -> AsyncIterator[FastAPI]:
-    application = create_app(settings, db, audit, clock=clock, provider=provider)
+    application = create_app(settings, db, audit, notifier=notifier, clock=clock, provider=provider)
     async with application.router.lifespan_context(application):
         yield application
 

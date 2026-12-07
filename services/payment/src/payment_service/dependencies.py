@@ -10,9 +10,11 @@ from payment_service.adapters.sqlalchemy_repo import SqlAlchemyUnitOfWork
 from payment_service.config import Settings
 from payment_service.ports import Clock, PaymentProvider, QrRenderer, UnitOfWork
 from payment_service.use_cases.catalog import GetBalance, GetStatement, ListPackages
+from payment_service.use_cases.credits import DebitCredits, RefundCredits
 from payment_service.use_cases.orders import Actor, ConfirmPayment, CreateOrder, GetOrder
 from veriditi_common.audit import AuditLoggerDep
 from veriditi_common.middleware import client_ip
+from veriditi_common.notifications import NotifierDep
 from veriditi_common.security import CurrentUserDep
 
 
@@ -91,9 +93,21 @@ def get_confirm_payment(uow: UowDep, audit: AuditLoggerDep, clock: ClockDep) -> 
     return ConfirmPayment(uow, audit, clock)
 
 
+def get_debit_credits(
+    uow: UowDep, audit: AuditLoggerDep, notifier: NotifierDep, settings: SettingsDep
+) -> DebitCredits:
+    return DebitCredits(uow, audit, notifier, low_threshold=settings.credits_low_threshold)
+
+
+def get_refund_credits(uow: UowDep, audit: AuditLoggerDep) -> RefundCredits:
+    return RefundCredits(uow, audit)
+
+
 ListPackagesDep = Annotated[ListPackages, Depends(get_list_packages)]
 GetBalanceDep = Annotated[GetBalance, Depends(get_balance)]
 GetStatementDep = Annotated[GetStatement, Depends(get_statement)]
 CreateOrderDep = Annotated[CreateOrder, Depends(get_create_order)]
 GetOrderDep = Annotated[GetOrder, Depends(get_get_order)]
 ConfirmPaymentDep = Annotated[ConfirmPayment, Depends(get_confirm_payment)]
+DebitCreditsDep = Annotated[DebitCredits, Depends(get_debit_credits)]
+RefundCreditsDep = Annotated[RefundCredits, Depends(get_refund_credits)]

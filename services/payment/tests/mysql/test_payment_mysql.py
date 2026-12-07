@@ -180,3 +180,80 @@ async def test_concurrent_creates_with_same_key_make_one_order(client: AsyncClie
     )
     assert {r.json()["id"] for r in results} == {results[0].json()["id"]}
     assert sorted(r.status_code for r in results).count(201) == 1
+
+
+async def _buy_basico(client: AsyncClient, headers: dict[str, str], key: str) -> None:
+    """5 créditos pagos pelo sandbox"""
+    created = await client.post(
+        "/orders",
+        json={"package_code": "basico", "billing": BILLING},
+        headers={**headers, "Idempotency-Key": key},
+    )
+    paid = await client.post(f"/orders/{created.json()['id']}/simulate-payment", headers=headers)
+    assert paid.status_code == 200
+
+
+def _user(user_id: int) -> dict[str, str]:
+    return {**HEADERS, USER_ID_HEADER: str(user_id)}
+
+
+def _ledger_matches_wallet(user_id: int) -> tuple[int, int]:
+    """(saldo da carteira, soma do ledger): o saldo é só um cache da soma (#24)"""
+    with _runtime() as conn, conn.cursor() as cur:
+        cur.execute("SELECT balance FROM credit_wallets WHERE user_id = %s", (user_id,))
+        (balance,) = cur.fetchone()
+        cur.execute(
+            "SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE user_id = %s", (user_id,)
+        )
+        (total,) = cur.fetchone()
+    return int(balance), int(total)
+
+
+async def test_concurrent_debits_never_leave_the_balance_negative(client: AsyncClient) -> None:
+    await _buy_basico(client, _user(21), "key-mysql-21")
+
+    results = await asyncio.gather(
+        *(
+            client.post(
+                "/internal/credits/debit",
+                json={"user_id": 21, "amount": 2, "reference_id": f"cap-21-{i}"},
+                headers={INTERNAL_TOKEN_HEADER: TOKEN},
+            )
+            for i in range(4)
+        )
+    )
+
+    assert sorted(r.status_code for r in results) == [200, 200, 402, 402]
+    assert _ledger_matches_wallet(21) == (1, 1)
+
+
+async def test_concurrent_debits_with_the_same_reference_charge_once(client: AsyncClient) -> None:
+    await _buy_basico(client, _user(22), "key-mysql-22")
+    debit = {"user_id": 22, "amount": 1, "reference_id": "cap-22"}
+
+    results = await asyncio.gather(
+        *(
+            client.post(
+                "/internal/credits/debit", json=debit, headers={INTERNAL_TOKEN_HEADER: TOKEN}
+            )
+            for _ in range(5)
+        )
+    )
+
+    assert {r.status_code for r in results} == {200}
+    assert [r.json()["replayed"] for r in results].count(False) == 1
+    assert _ledger_matches_wallet(22) == (4, 4)
+
+    refunds = await asyncio.gather(
+        *(
+            client.post(
+                "/internal/credits/refund",
+                json={"reference_id": "cap-22"},
+                headers={INTERNAL_TOKEN_HEADER: TOKEN},
+            )
+            for _ in range(5)
+        )
+    )
+    assert {r.status_code for r in refunds} == {200}
+    assert [r.json()["replayed"] for r in refunds].count(False) == 1
+    assert _ledger_matches_wallet(22) == (5, 5)
