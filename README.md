@@ -57,6 +57,7 @@ veriditi/
 ├── libs/
 │   └── python/common/        # Infra compartilhada: settings, conexão, tipos, health
 ├── docker/mysql/init/        # Bancos e usuários MySQL (só rodam com o volume vazio)
+├── docker/minio/             # MinIO compilado do código oficial, bucket com Object Lock e testes
 ├── packages/                 # (futuro) pacotes TS compartilhados
 ├── docker-compose.yml
 ├── Makefile
@@ -112,6 +113,8 @@ não podem mais ser lidos. Elas também ficam vazias no `.env.example`.
 | Mailpit (e-mails de dev)  | http://localhost:8025              |
 | Mailpit SMTP              | localhost:1025 (`MAILPIT_SMTP_PORT`) |
 | MySQL (host)              | localhost:3307                     |
+| MinIO, console (só dev)   | http://localhost:9001              |
+| MinIO, API S3 (só dev)    | http://localhost:9000              |
 
 O gateway **não expõe `/docs`, `/redoc` nem `/openapi.json`**
 (`docs_url`, `redoc_url` e `openapi_url` ficam `None` em
@@ -119,10 +122,11 @@ O gateway **não expõe `/docs`, `/redoc` nem `/openapi.json`**
 de [API Gateway](#api-gateway). O `/docs` de cada serviço interno existe só na rede do compose.
 
 As portas do host vêm do `.env` (`WEB_PORT`, `GATEWAY_PORT`, `MAILPIT_UI_PORT`,
-`MAILPIT_SMTP_PORT`, `DB_PORT`). `auth`, `notification` e `monitoring` não
+`MAILPIT_SMTP_PORT`, `DB_PORT`, `MINIO_API_PORT`, `MINIO_CONSOLE_PORT`). `auth`, `notification` e `monitoring` não
 publicam porta: só o gateway e a web são acessíveis de fora da rede do compose.
-Em dev, todas as portas publicadas (MySQL, Mailpit, gateway e web) ficam presas a
-`127.0.0.1`. Para web e gateway isso é requisito de segurança: o gateway confia no
+Em dev, todas as portas publicadas (MySQL, Mailpit, MinIO, gateway e web) ficam presas a
+`127.0.0.1`; o MinIO só publica a API e o console para inspeção em dev, e em produção fica só
+na rede interna, acessado pelo serviço de armazenamento. Para web e gateway isso é requisito de segurança: o gateway confia no
 `X-Forwarded-For` que a web repassa, e o Next só preenche esse header quando ele
 não veio, então uma web exposta na LAN deixaria qualquer máquina forjar o IP
 usado no rate limit e no `actor_ip` (veja [API Gateway](#api-gateway)). O SMTP do Mailpit também é
@@ -194,6 +198,18 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `GATEWAY_PORT` | Porta do gateway no host (8080) | [Setup](#setup) |
 | `MAILPIT_UI_PORT` | Porta da UI do Mailpit no host (8025) | [Setup](#setup) |
 | `MAILPIT_SMTP_PORT` | Porta SMTP do Mailpit no host (1025) | [Setup](#setup) |
+| `MINIO_ROOT_USER` | Administrador do MinIO (só o `minio-init` e o backup usam) | [Object Storage](#object-storage) |
+| `MINIO_ROOT_PASSWORD` | Senha do administrador do MinIO (mínimo de 8 caracteres) | [Object Storage](#object-storage) |
+| `STORAGE_S3_ACCESS_KEY` | Usuário S3 do serviço de armazenamento (`storage-svc`) | [Object Storage](#object-storage) |
+| `STORAGE_S3_SECRET_KEY` | Senha S3 do serviço de armazenamento (mínimo de 8 caracteres) | [Object Storage](#object-storage) |
+| `EVIDENCE_RETENTION_DAYS` | Retenção COMPLIANCE das provas: 1 em dev, 1825 em produção | [Object Storage](#object-storage) |
+| `EVIDENCE_PRESIGNED_TTL_SECONDS` | Validade das URLs pré-assinadas de download (300 s) | [Object Storage](#object-storage) |
+| `MINIO_API_PORT` | Porta da API S3 no host (9000) | [Setup](#setup) |
+| `MINIO_CONSOLE_PORT` | Porta do console do MinIO no host (9001) | [Setup](#setup) |
+| `BACKUP_S3_URL` | Destino S3 do `make backup-evidences` | [Object Storage](#object-storage) |
+| `BACKUP_S3_ACCESS_KEY` | Usuário do destino do backup | [Object Storage](#object-storage) |
+| `BACKUP_S3_SECRET_KEY` | Senha do destino do backup | [Object Storage](#object-storage) |
+| `BACKUP_S3_BUCKET` | Bucket do destino do backup | [Object Storage](#object-storage) |
 
 ## Operação e referência
 
@@ -234,6 +250,41 @@ Se o `mysql` ficar `unhealthy` logo na primeira subida, o init falhou (veja
 `make reset`, porque o init não roda de novo sobre um volume já criado.
 
 O modelo de dados está em [`docs/banco-de-dados.md`](docs/banco-de-dados.md).
+
+### Object Storage
+
+As provas ficam no bucket `evidences` de um **MinIO** ([ADR-019](docs/adr/0019-minio-como-object-storage.md)),
+que só o serviço de armazenamento acessa. O projeto MinIO foi arquivado e as imagens
+oficiais saíram do ar, então `docker/minio/Dockerfile` **compila o servidor e o `mc` do
+código oficial**, em releases fixas, e confere o commit de cada tag.
+
+O `minio-init` roda a cada `make up` ([`docker/minio/init.sh`](docker/minio/init.sh), idempotente):
+
+- **Object Lock em modo COMPLIANCE** com retenção de `EVIDENCE_RETENTION_DAYS` dias
+  (1 em dev, 1825 em produção). Até o fim do prazo, ninguém apaga nem altera uma versão,
+  nem o administrador. Gravar a mesma chave cria outra versão; a original continua igual.
+- **Bucket privado**, sem acesso anônimo. O download sai por URL pré-assinada de
+  `EVIDENCE_PRESIGNED_TTL_SECONDS` (5 min) ou pelo próprio armazenamento (#27/#28).
+- **Usuário `storage-svc`** com a policy [`storage-svc.json`](docker/minio/policies/storage-svc.json):
+  grava, lê e lista; apagar, mexer na retenção ou no versionamento é negado explicitamente.
+
+O Object Lock só pode ser ligado na criação do bucket. Se o `minio-init` disser que o bucket
+existe sem ele, recrie os volumes com `make reset`. O mesmo vale para os dados: `make reset`
+apaga o volume do MinIO junto com o do MySQL, e as provas de dev vão junto.
+
+```bash
+make storage-test-lock   # MinIO descartável: prova que nem o storage-svc nem o root apagam uma prova
+```
+
+**Backup.** `make backup-evidences` espelha o bucket em outro provedor S3 (`BACKUP_S3_*` do
+`.env`) com `mc mirror`, que só copia e nunca apaga no destino. Para rodar todo dia às 3h, no
+crontab da máquina:
+
+```
+0 3 * * * cd /caminho/do/Veredict && make backup-evidences >> /var/log/veriditi-backup.log 2>&1
+```
+
+Use no destino um bucket também com Object Lock, para o backup ter a mesma garantia.
 
 ### Desenvolvimento com hot reload
 

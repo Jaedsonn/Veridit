@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help install keys up down reset logs db dev dev-web migrate migration test lint format check \
-	db-test db-test-contract db-test-migrations _migrations-check cov audit-tail
+	db-test db-test-contract db-test-migrations _migrations-check cov audit-tail \
+	storage-test-lock backup-evidences
 
 # Variáveis da linha de comando vão para o ambiente das receitas, e exportar expande o valor:
 # um m='$(shell ...)' executaria. As receitas leem m e s por $(value), nunca do ambiente
@@ -70,7 +71,7 @@ compose_any = docker compose --env-file .env.example $(if $(wildcard .env),--env
 down: ## Para o stack, inclusive containers de serviços que saíram do compose (mantém o volume)
 	$(compose_any) down --remove-orphans
 
-reset: ## Apaga o volume do MySQL: reaplica docker/mysql/init e as migrations
+reset: ## Apaga os volumes do MySQL e do MinIO: reaplica o init, as migrations e o bucket
 	$(compose_any) down -v --remove-orphans
 
 logs: ## Acompanha os logs do stack
@@ -178,6 +179,30 @@ _migrations-check:
 		information_schema.TABLES WHERE TABLE_SCHEMA='$$DB_NAME' \
 		AND TABLE_NAME='alembic_version_$(s)'" 2>/dev/null); \
 	[ "$$vt" = 1 ] || { echo "$(s): falta alembic_version_$(s) em $$DB_NAME (VERSION_TABLE)"; exit 1; }
+
+# MinIO descartável numa rede própria: init.sh + test-object-lock.sh (mesmo comando no CI,
+# que compila a imagem antes com cache e passa STORAGE_BUILD=0)
+STORAGE_TEST := veriditi-storage-test
+STORAGE_TEST_ENV := -e MINIO_URL=http://$(STORAGE_TEST):9000 -e MINIO_ROOT_USER=teste-root \
+	-e MINIO_ROOT_PASSWORD=teste-root-senha -e STORAGE_S3_ACCESS_KEY=storage-svc \
+	-e STORAGE_S3_SECRET_KEY=teste-storage-senha -e EVIDENCE_RETENTION_DAYS=1
+
+storage-test-lock: ## Prova o Object Lock das provas num MinIO descartável (roda no CI)
+	$(if $(filter 0,$(STORAGE_BUILD)),,DOCKER_BUILDKIT=1 docker build -q -t veriditi-minio docker/minio >/dev/null)
+	@docker rm -f $(STORAGE_TEST) >/dev/null 2>&1 || true
+	@docker network rm $(STORAGE_TEST) >/dev/null 2>&1 || true
+	@docker network create $(STORAGE_TEST) >/dev/null
+	@docker run --rm -d --name $(STORAGE_TEST) --network $(STORAGE_TEST) \
+		-e MINIO_ROOT_USER=teste-root -e MINIO_ROOT_PASSWORD=teste-root-senha \
+		veriditi-minio >/dev/null
+	@status=0; \
+	for i in $$(seq 1 30); do docker exec $(STORAGE_TEST) mc ready local >/dev/null 2>&1 && break; sleep 1; done; \
+	docker run --rm --network $(STORAGE_TEST) $(STORAGE_TEST_ENV) veriditi-minio \
+		sh -c 'sh /opt/veriditi/init.sh && sh /opt/veriditi/test-object-lock.sh' || status=1; \
+	docker rm -f $(STORAGE_TEST) >/dev/null; docker network rm $(STORAGE_TEST) >/dev/null; exit $$status
+
+backup-evidences: ## Espelha o bucket das provas no destino BACKUP_S3_* do .env (agende no cron)
+	$(compose_any) run --rm --no-deps minio-init sh /opt/veriditi/backup.sh
 
 lint: ## ruff, mypy e lint/typecheck da web
 	uv run ruff check .

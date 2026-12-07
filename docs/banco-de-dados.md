@@ -641,6 +641,8 @@ Nenhuma tabela é lida por outro serviço na Sprint 1. O `orders.user_id` e o `c
 
 O MySQL guarda só os metadados do arquivo (`object_key`, `version_id`, `sha256`, `size_bytes`). Blob no MySQL é proibido.
 
+O bucket `evidences` é criado pelo `minio-init` (`docker/minio/init.sh`) com Object Lock COMPLIANCE e o usuário `storage-svc`, cuja policy (`docker/minio/policies/storage-svc.json`) grava, lê e lista, mas nunca apaga nem afrouxa a retenção. Em dev a retenção é de 1 dia. Os buckets `log-archive` e `backups` entram com a #35 e a #37.
+
 ## 9. Convenções
 
 | Tema | Regra | Por quê |

@@ -43,7 +43,7 @@ Nenhuma ADR de desvio pode ser marcada como **Aceita** sem o registro do aceite.
 | [016](0016-comunicacao-interna-http-fire-and-forget.md) | Comunicação interna por HTTP "fire-and-forget" na Sprint 1 | Aceita | 005, 012 | Em uso: consumidores no monitoring (#5) e no notification (#6); produtores a partir do #7 | #4, #5, #6 |
 | [017](0017-aplicacao-web-nextjs-com-bff.md) | Aplicação Web em Next.js com padrão BFF | Aceita | 006 | Em uso | #12 |
 | [018](0018-api-gateway-como-servico-fastapi.md) | API Gateway como serviço FastAPI próprio | Aceita | 005 | Em uso (#11) | #11 |
-| [019](0019-minio-como-object-storage.md) | MinIO como Object Storage | Aceita | 004, 010 | Planejada (Sprint 2) | #26 |
+| [019](0019-minio-como-object-storage.md) | MinIO como Object Storage | Aceita | 004, 010 | Em uso: bucket `evidences` com Object Lock COMPLIANCE; MinIO compilado do código oficial | #26 |
 | [020](0020-banco-central-compartilhado-com-posse-por-servico.md) | Banco Central compartilhado com posse por serviço e privilégio mínimo | Aceita | 005, 010, 015 | Em uso | #41 |
 | [021](0021-datas-utc-datetime6.md) | Datas em UTC com DATETIME(6) | Aceita | 001 | Em uso | #41 |
 | [022](0022-convencoes-do-modelo-fisico.md) | Convenções do modelo físico | Aceita | 014 | Em uso | #41 |
