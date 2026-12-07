@@ -90,6 +90,7 @@ def test_template_catalog() -> None:
         "welcome",
         "password_reset",
         "password_changed",
+        "credits_low",
     }
 
 

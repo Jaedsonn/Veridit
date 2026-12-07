@@ -1,0 +1,7 @@
+Olá!
+
+Seu saldo no Veriditi agora é de {{ balance }} {% if balance == 1 %}crédito{% else %}créditos{% endif %}. Cada registro de ocorrência usa créditos da sua carteira.
+
+Para continuar registrando provas sem interrupção, compre um novo pacote em {{ web_url }}/creditos.
+
+Equipe Veriditi

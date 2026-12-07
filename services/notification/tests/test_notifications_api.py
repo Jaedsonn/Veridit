@@ -171,8 +171,8 @@ async def test_unknown_template_lists_valid_names(
                 "type": "unknown_template",
                 "loc": ["body", "template"],
                 "msg": (
-                    "Template desconhecido. Válidos: email_verification, password_changed, "
-                    "password_reset, welcome"
+                    "Template desconhecido. Válidos: credits_low, email_verification, "
+                    "password_changed, password_reset, welcome"
                 ),
             }
         ]
