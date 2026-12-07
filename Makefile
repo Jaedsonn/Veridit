@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help install keys up down reset logs db dev dev-web migrate migration test lint format check \
 	db-test db-test-contract db-test-migrations _migrations-check cov audit-tail \
-	storage-test-lock storage-test-s3 backup-evidences
+	storage-test-lock storage-test-s3 backup-evidences audit-anchor
 
 # Variáveis da linha de comando vão para o ambiente das receitas, e exportar expande o valor:
 # um m='$(shell ...)' executaria. As receitas leem m e s por $(value), nunca do ambiente
@@ -85,6 +85,9 @@ logs: ## Acompanha os logs do stack
 audit-tail: ## Acompanha a trilha de auditoria (n=<qtd> eventos do histórico, padrão 10)
 	@$(compose_any) exec -e AUDIT_N='$(subst ','\'',$(value n))' monitoring \
 		python -u -c "$$(cat scripts/audit_tail.py)"
+
+audit-anchor: ## Confere a cadeia de hash da auditoria e manda a âncora aos admins (agende no cron)
+	$(compose_any) exec monitoring python -m monitoring_service.anchor
 
 db: ## Sobe só o MySQL no Docker
 	docker compose up -d --wait mysql
