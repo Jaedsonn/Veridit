@@ -8,4 +8,4 @@ O link expira em {{ expires_in_minutes }} {{ "minuto" if expires_in_minutes == 1
 
 Se você não pediu a redefinição, ignore este e-mail: sua senha continua a mesma.
 
-Equipe Veriditi
+{% include "_footer.txt" %}

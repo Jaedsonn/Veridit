@@ -6,4 +6,4 @@ O código expira em {{ expires_in_minutes }} {{ "minuto" if expires_in_minutes =
 
 Se você não criou uma conta no Veriditi, ignore este e-mail.
 
-Equipe Veriditi
+{% include "_footer.txt" %}

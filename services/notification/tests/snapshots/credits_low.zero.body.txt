@@ -5,3 +5,8 @@ Seu saldo no Veriditi agora é de 0 créditos. Cada registro de ocorrência usa 
 Para continuar registrando provas sem interrupção, compre um novo pacote em http://localhost:3000/creditos.
 
 Equipe Veriditi
+
+--
+Este e-mail foi enviado automaticamente pelo Veriditi, plataforma de provas digitais.
+Nunca pedimos sua senha, nem códigos de verificação, por e-mail, telefone ou mensagem.
+Se você não reconhece esta ação, ignore esta mensagem e troque sua senha em http://localhost:3000/perfil.

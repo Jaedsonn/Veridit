@@ -4,4 +4,4 @@ A senha da sua conta no Veriditi foi redefinida, e todas as sessões abertas for
 
 Se não foi você, peça uma nova redefinição em {{ web_url }}/esqueci-senha imediatamente e avise o suporte.
 
-Equipe Veriditi
+{% include "_footer.txt" %}

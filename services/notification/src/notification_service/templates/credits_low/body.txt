@@ -4,4 +4,4 @@ Seu saldo no Veriditi agora é de {{ balance }} {% if balance == 1 %}crédito{% 
 
 Para continuar registrando provas sem interrupção, compre um novo pacote em {{ web_url }}/creditos.
 
-Equipe Veriditi
+{% include "_footer.txt" %}

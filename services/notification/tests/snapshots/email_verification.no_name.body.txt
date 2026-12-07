@@ -7,3 +7,8 @@ O código expira em 15 minutos. Informe-o em http://localhost:3000/verificar-ema
 Se você não criou uma conta no Veriditi, ignore este e-mail.
 
 Equipe Veriditi
+
+--
+Este e-mail foi enviado automaticamente pelo Veriditi, plataforma de provas digitais.
+Nunca pedimos sua senha, nem códigos de verificação, por e-mail, telefone ou mensagem.
+Se você não reconhece esta ação, ignore esta mensagem e troque sua senha em http://localhost:3000/perfil.
