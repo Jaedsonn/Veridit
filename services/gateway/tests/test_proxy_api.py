@@ -94,7 +94,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 
 def test_routing_test_covers_the_whole_table() -> None:
-    assert sum(len(r.methods) for r in ROUTES) == 22
+    assert sum(len(r.methods) for r in ROUTES) == 24
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -995,3 +995,47 @@ async def test_audit_me_reaches_monitoring_with_the_user(
 
 async def test_audit_me_requires_the_session(client: AsyncClient) -> None:
     assert (await client.get("/api/audit/me")).status_code == 401
+
+
+async def test_evidence_download_streams_with_integrity_headers(
+    client: AsyncClient, storage_mock: respx.MockRouter, make_token: TokenFactory
+) -> None:
+    route = storage_mock.get("/evidences/e1/download").respond(
+        200,
+        content=b"png",
+        headers={
+            "Content-Type": "image/png",
+            "Content-Disposition": 'attachment; filename="veriditi-e1-screenshot.png"',
+            "X-Content-SHA256": "ab" * 32,
+        },
+    )
+
+    resp = await client.get(
+        "/api/evidences/e1/download?file=screenshot", headers=_bearer(make_token())
+    )
+
+    assert resp.status_code == 200
+    assert resp.content == b"png"
+    assert resp.headers["x-content-sha256"] == "ab" * 32
+    assert resp.headers["content-disposition"].startswith("attachment;")
+    assert route.calls.last.request.headers["X-User-Id"] == str(USER_ID)
+
+
+async def test_evidences_require_the_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/evidences")).status_code == 401
+
+
+async def test_public_verify_accepts_a_file_bigger_than_the_global_limit(
+    client: AsyncClient, storage_mock: respx.MockRouter
+) -> None:
+    route = storage_mock.post("/verify").respond(200, json={"found": False})
+    big = b"a" * (2 * 1_048_576)
+
+    resp = await client.post(
+        "/api/verify", content=big, headers={"Content-Type": "application/octet-stream"}
+    )
+    other = await client.post("/api/auth/login", content=big)
+
+    assert resp.status_code == 200
+    assert route.calls.last.request.content == big
+    assert other.status_code == 413

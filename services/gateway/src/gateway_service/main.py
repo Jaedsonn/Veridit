@@ -67,7 +67,11 @@ def create_app(
         build_health_router(get_http_client, settings.upstream_urls, settings.health_timeout_s)
     )
     app.include_router(proxy.router)
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_body_bytes,
+        path_limits={"/api/verify": settings.verify_max_body_bytes},
+    )
     # Bearer e não cookie: sem credenciais; o BFF chama server-to-server e nem manda Origin
     app.add_middleware(
         CORSMiddleware,

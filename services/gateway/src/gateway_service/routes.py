@@ -15,6 +15,8 @@ RESET_LIMIT: Final = RateLimit("reset_ip", 10, 3600.0)
 # Segundo fator (#18): o auth trava o mfa_token na 5ª falha; aqui limita a troca de tokens
 MFA_LIMIT: Final = RateLimit("mfa", 20, 60.0)
 MFA_EMAIL_LIMIT: Final = RateLimit("mfa_email", 5, 60.0)
+# Verificação pública (RF17): cada pedido consulta o banco e pode trazer até 200 MB
+VERIFY_LIMIT: Final = RateLimit("verify", 30, 60.0)
 # Cada pedido gera uma cobrança no provedor: limita rajadas de cliques e scripts (REQ05)
 ORDER_LIMIT: Final = RateLimit("orders", 10, 60.0)
 
@@ -104,6 +106,18 @@ ROUTES: Final[tuple[Route, ...]] = (
         rate_limits=(ORDER_LIMIT,),
         extra_request_headers=frozenset({"idempotency-key"}),
     ),
+    # Provas (#28): só as do dono, que o storage filtra pelo X-User-Id; /{id}, /download,
+    # /package e /audit pelo prefixo
+    Route(
+        "/api/evidences",
+        "storage",
+        "/evidences",
+        public=False,
+        methods=frozenset({"GET"}),
+        prefix=True,
+    ),
+    # Pública: responde só se o hash foi registrado, quando e de que tipo
+    Route("/api/verify", "storage", "/verify", public=True, rate_limits=(VERIFY_LIMIT,)),
     # Histórico do próprio usuário (RF20, #34); o monitoring filtra pelo X-User-Id
     Route("/api/audit/me", "monitoring", "/audit/me", public=False, methods=frozenset({"GET"})),
     Route(

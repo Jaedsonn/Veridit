@@ -83,14 +83,16 @@ def test_upstreams_are_registered_without_trailing_slash() -> None:
         auth_url="http://auth:8000/",
         payment_url="http://payment:8000/",
         monitoring_url="http://monitoring:8000/",
+        storage_url="http://storage:8000/",
     )
 
     assert settings.upstreams == {
         "auth": Upstream("auth", "http://auth:8000", "autenticação"),
         "payment": Upstream("payment", "http://payment:8000", "pagamento"),
         "monitoring": Upstream("monitoring", "http://monitoring:8000", "auditoria"),
+        "storage": Upstream("storage", "http://storage:8000", "armazenamento"),
     }
-    # O health não agrega o monitoring: sem ele o gateway continua atendendo
+    # O health não agrega monitoring nem storage: sem eles o gateway continua atendendo
     assert settings.upstream_urls == {
         "auth": "http://auth:8000",
         "payment": "http://payment:8000",
