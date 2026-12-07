@@ -11,13 +11,13 @@ import pytest
 
 from capture_service.domain import CaptureDevice, CaptureRejectedError
 from capture_service.ports import CaptureJob
-from capture_service.strategies.screenshot import (
+from capture_service.strategies.browser import (
     BrowserProvider,
-    ScreenshotStrategy,
     asks_for_login,
     local_egress_ip,
     tls_details,
 )
+from capture_service.strategies.screenshot import ScreenshotStrategy
 
 LONG_PAGE = b"""<!doctype html><html><head><title>Noticia de exemplo</title>
 <style>body{margin:0} .bloco{height:900px;border-bottom:1px solid #ccc}</style></head>

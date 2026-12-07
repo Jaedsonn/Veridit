@@ -47,6 +47,7 @@ def _to_domain(r: CaptureRecord) -> Capture:
         started_at=r.started_at,
         finished_at=r.finished_at,
         device=r.device,
+        duration_seconds=r.duration_seconds,
     )
 
 
@@ -61,6 +62,7 @@ class SqlAlchemyCaptureRepository:
                 user_id=capture.user_id,
                 type=capture.type,
                 device=capture.device,
+                duration_seconds=capture.duration_seconds,
                 title=capture.title,
                 url=capture.url,
                 notes=capture.notes,

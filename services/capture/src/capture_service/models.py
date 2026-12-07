@@ -45,6 +45,11 @@ class CaptureRecord(Base):
         Index(None, "user_id", "requested_at", "id"),
         CheckConstraint("credits_charged > 0", name="credits_positive"),
         CheckConstraint(
+            "(type = 'video' AND duration_seconds BETWEEN 10 AND 60)"
+            " OR (type <> 'video' AND duration_seconds IS NULL)",
+            name="duration_matches_type",
+        ),
+        CheckConstraint(
             "status <> 'completed' OR evidence_id IS NOT NULL", name="completed_has_evidence"
         ),
     )
@@ -56,6 +61,10 @@ class CaptureRecord(Base):
     # Viewport da captura (#30): desktop 1366×768 ou celular emulado
     device: Mapped[CaptureDevice] = mapped_column(
         str_enum(CaptureDevice, "device"), server_default=CaptureDevice.DESKTOP.value
+    )
+    # Só no vídeo (#31), de 10 a 60 s
+    duration_seconds: Mapped[int | None] = mapped_column(
+        SmallInteger().with_variant(mysql.TINYINT(), "mysql")
     )
     title: Mapped[str] = mapped_column(String(120))
     url: Mapped[str] = mapped_column(String(2048))

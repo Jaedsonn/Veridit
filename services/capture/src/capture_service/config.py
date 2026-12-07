@@ -31,6 +31,8 @@ class Settings(ServiceSettings):
     capture_concurrency: int = Field(default=2, ge=1, le=16)
     # IP público de saída para o manifest; vazio usa o da interface (atrás de NAT, configure)
     capture_egress_ip: str | None = None
+    # Vídeo acima disso (#31) não é guardado: a captura falha e os créditos voltam
+    max_video_mb: int = Field(default=100, ge=1, le=2048)
 
 
 @lru_cache

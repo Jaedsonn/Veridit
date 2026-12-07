@@ -2,11 +2,21 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Final
 
-from pydantic import BaseModel, ConfigDict, HttpUrl, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from capture_service.domain import Capture, CaptureDevice, CaptureStatus, CaptureType
+
+DEFAULT_VIDEO_SECONDS: Final = 30
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
@@ -23,6 +33,8 @@ class CaptureCreate(BaseModel):
     url: HttpUrl
     notes: Notes | None = None
     device: CaptureDevice = CaptureDevice.DESKTOP
+    # Só no vídeo; sem valor, 30 s
+    duration_seconds: Annotated[int, Field(ge=10, le=60)] | None = None
 
     @field_validator("url")
     @classmethod
@@ -31,11 +43,21 @@ class CaptureCreate(BaseModel):
             raise ValueError("Use um endereço http ou https de até 2048 caracteres.")
         return value
 
+    @model_validator(mode="after")
+    def _duration_only_for_video(self) -> "CaptureCreate":
+        if self.type is CaptureType.VIDEO:
+            if self.duration_seconds is None:
+                self.duration_seconds = DEFAULT_VIDEO_SECONDS
+        elif self.duration_seconds is not None:
+            raise ValueError("duration_seconds só vale para type=video")
+        return self
+
 
 class CaptureOut(BaseModel):
     id: uuid.UUID
     type: CaptureType
     device: CaptureDevice
+    duration_seconds: int | None
     title: str
     url: str
     notes: str | None
@@ -55,6 +77,7 @@ class CaptureOut(BaseModel):
             id=capture.id,
             type=capture.type,
             device=capture.device,
+            duration_seconds=capture.duration_seconds,
             title=capture.title,
             url=capture.url,
             notes=capture.notes,

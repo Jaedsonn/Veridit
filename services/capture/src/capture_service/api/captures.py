@@ -42,6 +42,7 @@ async def request_capture(
             notes=payload.notes or None,
             idempotency_key=idempotency_key,
             device=payload.device,
+            duration_seconds=payload.duration_seconds,
         )
     )
     if not created:
