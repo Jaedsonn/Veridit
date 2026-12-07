@@ -32,6 +32,7 @@ class HttpEvidenceStore:
             "finished_at": result.finished_at.astimezone(UTC).isoformat(),
             "user_agent": result.user_agent,
             "egress_ip": result.egress_ip,
+            "details": {"device": capture.device.value, **result.details},
         }
         with ExitStack() as stack:
             # Arquivos abertos: o httpx envia em streaming, sem o vídeo inteiro em memória

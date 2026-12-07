@@ -21,6 +21,7 @@ from capture_service.config import get_settings
 from capture_service.domain import CaptureType
 from capture_service.ports import system_clock
 from capture_service.strategies import build_registry
+from capture_service.strategies.screenshot import BrowserProvider
 from capture_service.use_cases.captures import ProcessCapture, RetryLater
 from veriditi_common.audit import HttpAuditLogger
 from veriditi_common.db import Database
@@ -36,7 +37,9 @@ async def startup(ctx: dict[str, Any]) -> None:
     http = httpx.AsyncClient()
     ctx["http"] = http
     ctx["db"] = Database(settings.database_url)
-    ctx["registry"] = build_registry()
+    # Um Chromium por worker, aberto na 1ª captura; um contexto novo por captura
+    ctx["browsers"] = BrowserProvider()
+    ctx["registry"] = build_registry(ctx["browsers"], egress_ip=settings.capture_egress_ip)
     ctx["credits"] = HttpCredits(http, settings.payment_url, token)
     ctx["store"] = HttpEvidenceStore(http, settings.storage_url, token)
     ctx["notifier"] = HttpNotifier(http, settings.notification_url, token)
@@ -45,6 +48,7 @@ async def startup(ctx: dict[str, Any]) -> None:
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
+    await ctx["browsers"].close()
     await ctx["http"].aclose()
     await ctx["db"].dispose()
 
@@ -91,4 +95,4 @@ class WorkerSettings:
     on_shutdown = shutdown
     queue_name = QUEUE_NAME
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
-    max_jobs = settings.worker_concurrency
+    max_jobs = settings.capture_concurrency

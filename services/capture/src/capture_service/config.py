@@ -27,7 +27,10 @@ class Settings(ServiceSettings):
     screenshot_timeout_seconds: int = Field(default=60, ge=5, le=600)
     video_timeout_seconds: int = Field(default=180, ge=10, le=900)
     capture_retry_delay_seconds: int = Field(default=5, ge=0, le=300)
-    worker_concurrency: int = Field(default=2, ge=1, le=16)
+    # Capturas simultâneas por worker: cada uma abre uma aba do Chromium (memória)
+    capture_concurrency: int = Field(default=2, ge=1, le=16)
+    # IP público de saída para o manifest; vazio usa o da interface (atrás de NAT, configure)
+    capture_egress_ip: str | None = None
 
 
 @lru_cache

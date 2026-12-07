@@ -16,7 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from capture_service.domain import CaptureStatus, CaptureType
+from capture_service.domain import CaptureDevice, CaptureStatus, CaptureType
 from veriditi_common.db import make_metadata
 from veriditi_common.db_types import (
     HashHex,
@@ -53,6 +53,10 @@ class CaptureRecord(Base):
     # Referência lógica a users.id (auth)
     user_id: Mapped[int] = mapped_column(BigInteger())
     type: Mapped[CaptureType] = mapped_column(str_enum(CaptureType, "type"))
+    # Viewport da captura (#30): desktop 1366×768 ou celular emulado
+    device: Mapped[CaptureDevice] = mapped_column(
+        str_enum(CaptureDevice, "device"), server_default=CaptureDevice.DESKTOP.value
+    )
     title: Mapped[str] = mapped_column(String(120))
     url: Mapped[str] = mapped_column(String(2048))
     notes: Mapped[str | None] = mapped_column(String(500))
