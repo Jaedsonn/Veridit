@@ -40,6 +40,7 @@ UPSTREAMS = {
     "payment": Upstream("payment", "http://payment.test", "pagamento"),
     "monitoring": Upstream("monitoring", "http://monitoring.test", "auditoria"),
     "storage": Upstream("storage", "http://storage.test", "armazenamento"),
+    "capture": Upstream("capture", "http://capture.test", "captura"),
 }
 TABLE = RouteTable(ROUTES, UPSTREAMS)
 IP = "203.0.113.7"

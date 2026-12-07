@@ -3,6 +3,7 @@ from starlette.exceptions import HTTPException
 
 from gateway_service.domain import RateLimit, Route, Upstream
 from gateway_service.routes import (
+    CAPTURE_LIMIT,
     FORGOT_EMAIL_LIMIT,
     FORGOT_IP_LIMIT,
     LOGIN_LIMIT,
@@ -22,6 +23,7 @@ UPSTREAMS = {
     "payment": Upstream("payment", "http://payment.test", "pagamento"),
     "monitoring": Upstream("monitoring", "http://monitoring.test", "auditoria"),
     "storage": Upstream("storage", "http://storage.test", "armazenamento"),
+    "capture": Upstream("capture", "http://capture.test", "captura"),
 }
 
 
@@ -97,6 +99,7 @@ def test_rate_limits_by_route(table: RouteTable) -> None:
     assert limit("/api/auth/mfa/email/send") == (MFA_EMAIL_LIMIT,)
     assert limit("/api/me/mfa/totp/confirm") == (MFA_LIMIT,)
     assert limit("/api/verify") == (VERIFY_LIMIT,)
+    assert limit("/api/captures/0c3b9b6e-6c43-4a49-9d3f-1d0f1b2e3c4d") == (CAPTURE_LIMIT,)
     assert limit("/api/orders/0c3b9b6e-6c43-4a49-9d3f-1d0f1b2e3c4d/simulate-payment") == (
         ORDER_LIMIT,
     )
@@ -115,11 +118,12 @@ def test_public_and_protected_routes() -> None:
         "/api/credits",
         "/api/audit/me",
         "/api/evidences",
+        "/api/captures",
     }
 
 
 def test_table_does_not_reach_internal_services() -> None:
-    assert {r.upstream for r in ROUTES} == {"auth", "payment", "monitoring", "storage"}
+    assert {r.upstream for r in ROUTES} == {"auth", "payment", "monitoring", "storage", "capture"}
     for route in ROUTES:
         assert "notification" not in route.path
         assert "monitoring" not in route.path
@@ -212,21 +216,13 @@ def test_rejects_invalid_rate_limits(limits: tuple[RateLimit, ...]) -> None:
 
 
 def test_prefix_route_matches_segment_boundary() -> None:
-    captures = Route(
-        "/api/captures",
-        "auth",
-        "/captures",
-        public=False,
-        methods=frozenset({"GET"}),
-        prefix=True,
-    )
-    table = RouteTable((*ROUTES, captures), UPSTREAMS)
+    table = RouteTable(ROUTES, UPSTREAMS)
 
     assert table.match("GET", "/api/captures").upstream_path == "/captures"
     assert table.match("GET", "/api/captures/12").upstream_path == "/captures/12"
     assert table.match("GET", "/api/captures/12/files").upstream_path == "/captures/12/files"
     assert _status(table, "GET", "/api/capturesx") == 404
-    assert _status(table, "POST", "/api/captures/12") == 405
+    assert _status(table, "DELETE", "/api/captures/12") == 405
 
 
 def test_longest_prefix_wins() -> None:
