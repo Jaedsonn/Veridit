@@ -15,6 +15,7 @@ from auth_service.adapters.token_issuer import PyJwtTokenIssuer
 from auth_service.adapters.totp import PyOtpTotp
 from auth_service.api.auth import router as auth_router
 from auth_service.api.mfa import router as mfa_router
+from auth_service.api.mfa import session_router as mfa_session_router
 from auth_service.api.profile import router as profile_router
 from auth_service.config import Settings, get_settings
 from auth_service.dependencies import get_session
@@ -119,16 +120,10 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(InvalidMfaCodeError)
     async def handle_invalid_mfa_code(_request: Request, exc: InvalidMfaCodeError) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "detail": {
-                    "code": exc.code,
-                    "message": exc.message,
-                    "attempts_remaining": exc.attempts_remaining,
-                }
-            },
-        )
+        detail: dict[str, object] = {"code": exc.code, "message": exc.message}
+        if exc.attempts_remaining is not None:
+            detail["attempts_remaining"] = exc.attempts_remaining
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": detail})
 
     @app.exception_handler(MfaAlreadyEnabledError)
     async def handle_conflict(_request: Request, exc: DomainError) -> JSONResponse:
@@ -250,6 +245,7 @@ def create_app(
     app.include_router(build_health_router(get_session))
     app.include_router(auth_router)
     app.include_router(mfa_router)
+    app.include_router(mfa_session_router)
     app.include_router(profile_router)
     # Último add_middleware para envolver toda a pilha e drenar tarefas adiadas no finally
     app.add_middleware(RequestContextMiddleware)

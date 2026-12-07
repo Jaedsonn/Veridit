@@ -221,9 +221,9 @@ class MfaLockedError(DomainError):
 
 
 class InvalidMfaCodeError(DomainError):
-    """Código do segundo fator não confere (`400`), com as tentativas que restam"""
+    """Código do 2º fator não confere (`400`); `None` quando não há limite (setup com sessão)"""
 
-    def __init__(self, attempts_remaining: int) -> None:
+    def __init__(self, attempts_remaining: int | None) -> None:
         super().__init__(code="invalid_mfa_code", message="Código incorreto.", field="code")
         self.attempts_remaining = attempts_remaining
 

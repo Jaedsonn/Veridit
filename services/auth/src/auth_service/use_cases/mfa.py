@@ -29,6 +29,7 @@ from auth_service.domain.errors import (
     MfaAlreadyEnabledError,
     MfaLockedError,
     MfaSetupNotStartedError,
+    UserNotFoundError,
 )
 from auth_service.domain.recovery_code import RecoveryCodeService
 from auth_service.domain.verification_code import VerificationCodeService
@@ -199,6 +200,13 @@ class ChallengeGuard:
             raise InvalidMfaTokenError()
         return OpenChallenge(challenge=challenge, user=user)
 
+    async def active_user(self, user_id: int) -> UserEntity:
+        """Dono da sessão (rotas `/me/mfa/*`): conta ativa ou 404"""
+        user = await self._users.get_by_id(user_id)
+        if user is None or user.status != UserStatus.ACTIVE:
+            raise UserNotFoundError()
+        return user
+
     async def fail(
         self, opened: OpenChallenge, method: str, ctx: RequestContext, *, now: datetime
     ) -> NoReturn:
@@ -312,16 +320,23 @@ class StartTotpSetup:
     async def execute(self, mfa_token: str) -> TotpSetupResult:
         now = self._clock.now()
         opened = await self._guard.open(mfa_token, MfaChallengePurpose.SETUP, now=now)
+        return await self._start(opened.user, now)
+
+    async def execute_for_session(self, user_id: int) -> TotpSetupResult:
+        """Quem já tem sessão sem MFA (entrou com MFA_ENFORCED=false) configura pelo `/me`"""
+        return await self._start(await self._guard.active_user(user_id), self._clock.now())
+
+    async def _start(self, user: UserEntity, now: datetime) -> TotpSetupResult:
         secret = self._totp.new_secret()
         saved = await self._mfa.save_pending_secret(
-            opened.user.id, secret_enc=self._cipher.encrypt(secret.encode()), now=now
+            user.id, secret_enc=self._cipher.encrypt(secret.encode()), now=now
         )
         if not saved:
             raise MfaAlreadyEnabledError()
         return TotpSetupResult(
             secret=secret,
             otpauth_uri=self._totp.provisioning_uri(
-                secret, account=opened.user.email, issuer=self._issuer
+                secret, account=user.email, issuer=self._issuer
             ),
         )
 
@@ -353,18 +368,54 @@ class ConfirmTotpSetup:
         now = self._clock.now()
         opened = await self._guard.open(mfa_token, MfaChallengePurpose.SETUP, now=now)
         user = opened.user
-        mfa = await self._mfa.get(user.id)
-        if mfa is None:
-            raise MfaSetupNotStartedError()
-        if mfa.enabled:
-            raise MfaAlreadyEnabledError()
-
-        secret = self._cipher.decrypt(mfa.totp_secret_enc).decode()
+        secret = await self._pending_secret(user)
         step = self._totp.matching_step(secret, code, now=now)
         if step is None:
             await self._guard.fail(opened, METHOD_TOTP, ctx, now=now)
 
         await self._guard.consume(opened, now=now)
+        recovery_codes = await self._activate(user, step, ctx, now)
+        tokens = await self._sessions.issue(user, ctx, now=now, mfa_method=METHOD_TOTP)
+        return MfaEnabledResult(tokens=tokens, recovery_codes=recovery_codes)
+
+    async def execute_for_session(
+        self, user_id: int, code: str, ctx: RequestContext
+    ) -> tuple[str, ...]:
+        """Ativa para quem já tem sessão; devolve só os códigos de recuperação"""
+        now = self._clock.now()
+        user = await self._guard.active_user(user_id)
+        secret = await self._pending_secret(user)
+        step = self._totp.matching_step(secret, code, now=now)
+        if step is None:
+            # Sem desafio para travar: quem chama já tem a sessão e acabou de receber o segredo
+            await self._audit.record(
+                AuditEvent(
+                    occurred_at=now,
+                    service="auth",
+                    action="auth.mfa.failed",
+                    outcome=AuditOutcome.FAILURE,
+                    actor_id=user.id,
+                    actor_ip=ctx.actor_ip_address,
+                    request_id=ctx.request_uuid,
+                    resource_type="user",
+                    resource_id=str(user.id),
+                    metadata={"method": METHOD_TOTP, "stage": "setup"},
+                )
+            )
+            raise InvalidMfaCodeError(None)
+        return await self._activate(user, step, ctx, now)
+
+    async def _pending_secret(self, user: UserEntity) -> str:
+        mfa = await self._mfa.get(user.id)
+        if mfa is None:
+            raise MfaSetupNotStartedError()
+        if mfa.enabled:
+            raise MfaAlreadyEnabledError()
+        return self._cipher.decrypt(mfa.totp_secret_enc).decode()
+
+    async def _activate(
+        self, user: UserEntity, step: int, ctx: RequestContext, now: datetime
+    ) -> tuple[str, ...]:
         recovery_codes = self._recovery.generate()
         enabled = await self._mfa.enable(
             user.id,
@@ -374,7 +425,6 @@ class ConfirmTotpSetup:
         )
         if not enabled:
             raise MfaAlreadyEnabledError()
-
         await self._audit.record(
             AuditEvent(
                 occurred_at=now,
@@ -389,8 +439,7 @@ class ConfirmTotpSetup:
                 metadata={"method": METHOD_TOTP, "recovery_codes": len(recovery_codes)},
             )
         )
-        tokens = await self._sessions.issue(user, ctx, now=now, mfa_method=METHOD_TOTP)
-        return MfaEnabledResult(tokens=tokens, recovery_codes=recovery_codes)
+        return recovery_codes
 
 
 class SendMfaEmailCode:
