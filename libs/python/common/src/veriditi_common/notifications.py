@@ -28,6 +28,8 @@ class NotificationTemplate(StrEnum):
     PAYMENT_RECEIPT = "payment_receipt"
     CAPTURE_RECEIPT = "capture_receipt"
     CAPTURE_FAILED = "capture_failed"
+    # Âncora diária da trilha de auditoria para os admins (#34)
+    AUDIT_ANCHOR = "audit_anchor"
 
 
 class NotificationRequest(BaseModel):

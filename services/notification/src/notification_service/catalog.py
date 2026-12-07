@@ -132,6 +132,21 @@ class CaptureFailedData(TemplateData):
     refunded_credits: Credits
 
 
+HashHex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class AuditAnchorData(TemplateData):
+    """Resultado da verificação diária da trilha (#34), para os admins (AUDIT_ADMIN_EMAILS)"""
+
+    checked_at: AwareDatetime
+    valid: bool
+    checked: Annotated[StrictInt, Field(ge=0)]
+    last_id: Annotated[StrictInt, Field(ge=1)] | None = None
+    last_hash: HashHex | None = None
+    broken_id: Annotated[StrictInt, Field(ge=1)] | None = None
+    reason: Literal["hash", "prev_hash", "head"] | None = None
+
+
 def build_registry() -> TemplateRegistry:
     return TemplateRegistry(
         [
@@ -144,5 +159,6 @@ def build_registry() -> TemplateRegistry:
             TemplateSpec(NotificationTemplate.PAYMENT_RECEIPT.value, PaymentReceiptData),
             TemplateSpec(NotificationTemplate.CAPTURE_RECEIPT.value, CaptureReceiptData),
             TemplateSpec(NotificationTemplate.CAPTURE_FAILED.value, CaptureFailedData),
+            TemplateSpec(NotificationTemplate.AUDIT_ANCHOR.value, AuditAnchorData),
         ]
     )

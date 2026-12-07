@@ -1,0 +1,18 @@
+Olá!
+
+A verificação diária encontrou a cadeia de hash quebrada: a trilha de auditoria foi alterada fora do Veriditi.
+
+Primeiro evento quebrado: 42
+Motivo: o conteúdo do evento foi alterado
+Eventos íntegros antes dele: 41
+Último hash íntegro: abababababababababababababababababababababababababababababababab
+Verificado em: 07/12/2026 às 06:00 (horário de Brasília)
+
+Preserve o banco veriditi_logs como está e compare com a âncora do dia anterior.
+
+Equipe Veriditi
+
+--
+Este e-mail foi enviado automaticamente pelo Veriditi, plataforma de provas digitais.
+Nunca pedimos sua senha, nem códigos de verificação, por e-mail, telefone ou mensagem.
+Se você não reconhece esta ação, ignore esta mensagem e troque sua senha em http://localhost:3000/perfil.

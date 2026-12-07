@@ -42,6 +42,24 @@ FAILED: dict[str, JsonValue] = {
 }
 
 
+ANCHOR: dict[str, JsonValue] = {
+    "checked_at": "2026-12-07T09:00:00Z",
+    "valid": True,
+    "checked": 1284,
+    "last_id": 1284,
+    "last_hash": "ab" * 32,
+}
+BROKEN_ANCHOR: dict[str, JsonValue] = {
+    "checked_at": "2026-12-07T09:00:00Z",
+    "valid": False,
+    "checked": 41,
+    "last_id": 41,
+    "last_hash": "ab" * 32,
+    "broken_id": 42,
+    "reason": "hash",
+}
+
+
 def _render(template: str, data: dict[str, JsonValue], web_url: str = WEB_URL) -> RenderedEmail:
     renderer = JinjaEmailRenderer(web_url=web_url)
     return renderer.render(template, build_registry().parse(template, data))
@@ -64,6 +82,8 @@ def _render(template: str, data: dict[str, JsonValue], web_url: str = WEB_URL) -
         ("capture_receipt.video", "capture_receipt", {**CAPTURE, "type": "video", "name": "João"}),
         ("capture_failed", "capture_failed", FAILED),
         ("capture_failed.none_refunded", "capture_failed", {**FAILED, "refunded_credits": 0}),
+        ("audit_anchor", "audit_anchor", ANCHOR),
+        ("audit_anchor.broken", "audit_anchor", BROKEN_ANCHOR),
     ],
 )
 @pytest.mark.parametrize("part", ["txt", "html"])
@@ -77,6 +97,10 @@ def test_bodies_match_reviewed_snapshots(
 
 
 def test_subjects_are_exact() -> None:
+    assert _render("audit_anchor", ANCHOR).subject == "Âncora da trilha de auditoria: evento 1284"
+    assert _render("audit_anchor", BROKEN_ANCHOR).subject == (
+        "ALERTA: trilha de auditoria adulterada no evento 42"
+    )
     assert _render("email_verification", VERIFICATION).subject == (
         "Seu código de verificação Veriditi"
     )
