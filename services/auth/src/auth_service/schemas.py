@@ -3,13 +3,14 @@
 import re
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     EmailStr,
     Field,
+    StringConstraints,
     TypeAdapter,
     ValidationError,
     ValidationInfo,
@@ -221,6 +222,61 @@ class TokenPairResponse(BaseModel):
     expires_in: int
 
 
+class MfaRequiredResponse(BaseModel):
+    """`POST /auth/login` de quem tem MFA ativo: falta o segundo fator, sem sessão (#18)"""
+
+    mfa_required: Literal[True] = True
+    mfa_token: str
+    methods: list[str]
+
+
+class MfaSetupRequiredResponse(BaseModel):
+    """`POST /auth/login` no 1º acesso: configurar o TOTP antes de liberar o painel (#18)"""
+
+    mfa_setup_required: Literal[True] = True
+    mfa_token: str
+
+
+MfaToken = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+
+
+class MfaTokenRequest(BaseModel):
+    """`POST /auth/mfa/totp/setup` e `POST /auth/mfa/email/send`"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    mfa_token: MfaToken
+
+
+class TotpConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    mfa_token: MfaToken
+    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
+
+
+class MfaVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    mfa_token: MfaToken
+    method: Literal["totp", "email", "recovery_code"]
+    # 6 dígitos (totp, email) ou XXXX-XXXX (recovery_code); a forma é conferida pelo fator
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+
+
+class TotpSetupResponse(BaseModel):
+    """O QR Code é renderizado pela web a partir da `otpauth_uri` (#20)"""
+
+    secret: str
+    otpauth_uri: str
+
+
+class MfaEnabledResponse(TokenPairResponse):
+    """Sessão do 1º acesso e os 10 códigos de recuperação, exibidos só desta vez"""
+
+    recovery_codes: list[str]
+
+
 class RefreshRequest(BaseModel):
     """Contrato de entrada de `POST /auth/refresh` ([S1-09])"""
 
@@ -291,6 +347,7 @@ class ProfileRead(BaseModel):
     user_type: UserType
     cpf_masked: str
     oab: OabRead | None
+    mfa_enabled: bool
 
 
 class ProfileUpdate(BaseModel):

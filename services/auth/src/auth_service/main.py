@@ -10,8 +10,11 @@ from fastapi.responses import JSONResponse
 from auth_service.adapters.clock import SystemClock
 from auth_service.adapters.cpf_protector import AesGcmCpfProtector
 from auth_service.adapters.password_hasher import Argon2PasswordHasher
+from auth_service.adapters.secret_cipher import FernetSecretCipher
 from auth_service.adapters.token_issuer import PyJwtTokenIssuer
+from auth_service.adapters.totp import PyOtpTotp
 from auth_service.api.auth import router as auth_router
+from auth_service.api.mfa import router as mfa_router
 from auth_service.api.profile import router as profile_router
 from auth_service.config import Settings, get_settings
 from auth_service.dependencies import get_session
@@ -23,9 +26,14 @@ from auth_service.domain.errors import (
     InvalidCredentialsError,
     InvalidCurrentPasswordError,
     InvalidFieldError,
+    InvalidMfaCodeError,
+    InvalidMfaTokenError,
     InvalidRefreshTokenError,
     InvalidResetTokenError,
     InvalidVerificationCodeError,
+    MfaAlreadyEnabledError,
+    MfaLockedError,
+    MfaSetupNotStartedError,
     RefreshTokenReuseDetectedError,
     UserNotFoundError,
     VerificationCodeExpiredError,
@@ -33,7 +41,14 @@ from auth_service.domain.errors import (
     WeakPasswordError,
 )
 from auth_service.domain.password_policy import PasswordPolicy
-from auth_service.ports import Clock, CpfProtector, PasswordHasher, TokenIssuer
+from auth_service.ports import (
+    Clock,
+    CpfProtector,
+    PasswordHasher,
+    SecretCipher,
+    TokenIssuer,
+    TotpGenerator,
+)
 from veriditi_common.audit import AuditLogger, HttpAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.errors import install_error_handlers
@@ -102,6 +117,27 @@ def _register_exception_handlers(app: FastAPI) -> None:
             },
         )
 
+    @app.exception_handler(InvalidMfaCodeError)
+    async def handle_invalid_mfa_code(_request: Request, exc: InvalidMfaCodeError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "attempts_remaining": exc.attempts_remaining,
+                }
+            },
+        )
+
+    @app.exception_handler(MfaAlreadyEnabledError)
+    async def handle_conflict(_request: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(MfaSetupNotStartedError)
     @app.exception_handler(VerificationCodeExpiredError)
     @app.exception_handler(VerificationCodeTooManyAttemptsError)
     @app.exception_handler(InvalidCurrentPasswordError)
@@ -113,6 +149,8 @@ def _register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(InvalidCredentialsError)
+    @app.exception_handler(InvalidMfaTokenError)
+    @app.exception_handler(MfaLockedError)
     @app.exception_handler(InvalidRefreshTokenError)
     @app.exception_handler(RefreshTokenReuseDetectedError)
     async def handle_unauthorized_domain_error(_request: Request, exc: DomainError) -> JSONResponse:
@@ -155,6 +193,8 @@ def create_app(
     password_hasher: PasswordHasher | None = None,
     token_issuer: TokenIssuer | None = None,
     cpf_protector: CpfProtector | None = None,
+    secret_cipher: SecretCipher | None = None,
+    totp: TotpGenerator | None = None,
 ) -> FastAPI:
     """App factory do serviço de Autenticação (`auth-service`)"""
     resolved_settings = settings or get_settings()
@@ -170,8 +210,13 @@ def create_app(
         audience=resolved_settings.jwt_audience,
         access_ttl_seconds=resolved_settings.access_token_ttl_seconds,
         refresh_ttl_days=resolved_settings.refresh_token_ttl_days,
+        mfa_audience=resolved_settings.mfa_audience,
+        mfa_ttl_seconds=resolved_settings.mfa_token_ttl_seconds,
     )
     resolved_cpf_protector = cpf_protector or _build_cpf_protector(resolved_settings)
+    resolved_secret_cipher = secret_cipher or FernetSecretCipher(
+        resolved_settings.resolved_mfa_key()
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -182,6 +227,8 @@ def create_app(
         app.state.password_hasher = password_hasher or Argon2PasswordHasher()
         app.state.token_issuer = resolved_token_issuer
         app.state.cpf_protector = resolved_cpf_protector
+        app.state.secret_cipher = resolved_secret_cipher
+        app.state.totp = totp or PyOtpTotp()
 
         app.state.http = httpx.AsyncClient()
         app.state.audit_logger = audit_logger or HttpAuditLogger(
@@ -202,6 +249,7 @@ def create_app(
     _register_exception_handlers(app)
     app.include_router(build_health_router(get_session))
     app.include_router(auth_router)
+    app.include_router(mfa_router)
     app.include_router(profile_router)
     # Último add_middleware para envolver toda a pilha e drenar tarefas adiadas no finally
     app.add_middleware(RequestContextMiddleware)

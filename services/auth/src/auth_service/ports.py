@@ -10,13 +10,20 @@ from typing import Protocol, runtime_checkable
 
 from auth_service.domain.cpf import Cpf
 from auth_service.domain.entities import (
+    MfaChallengeEntity,
     PasswordResetTokenEntity,
     RefreshTokenEntity,
     UserEntity,
+    UserMfaEntity,
     VerificationCodeEntity,
 )
 from auth_service.domain.oab import Oab
-from auth_service.models import RevokeReason, UserType, VerificationPurpose
+from auth_service.models import (
+    MfaChallengePurpose,
+    RevokeReason,
+    UserType,
+    VerificationPurpose,
+)
 
 
 @runtime_checkable
@@ -68,6 +75,12 @@ class TokenIssuer(Protocol):
 
     def hash_refresh_token(self, raw_token: str) -> str:
         """Calcula o SHA-256 hex de um refresh token opaco"""
+
+    def issue_mfa_token(self, *, user_id: int, challenge_id: uuid.UUID, now: datetime) -> str:
+        """JWT curto com `aud` próprio do MFA: o gateway o recusa nas rotas normais (#18)"""
+
+    def decode_mfa_token(self, token: str, *, now: datetime) -> tuple[int, uuid.UUID]:
+        """`(user_id, challenge_id)`; levanta `InvalidMfaTokenError` se inválido ou expirado"""
 
 
 @runtime_checkable
@@ -283,3 +296,79 @@ class PasswordResetTokenRepository(Protocol):
         for_update: bool = False,
     ) -> PasswordResetTokenEntity | None:
         """Busca o token pelo SHA-256, consumido ou não (opcionalmente com `FOR UPDATE`)"""
+
+
+@runtime_checkable
+class SecretCipher(Protocol):
+    """Cifra simétrica autenticada do segredo TOTP em repouso (#18)"""
+
+    def encrypt(self, plaintext: bytes) -> bytes: ...
+
+    def decrypt(self, ciphertext: bytes) -> bytes:
+        """Levanta erro se a cifra foi adulterada ou é de outra chave"""
+
+
+@runtime_checkable
+class TotpGenerator(Protocol):
+    """TOTP de 6 dígitos em passos de 30 s (RFC 6238)"""
+
+    def new_secret(self) -> str:
+        """Segredo aleatório em base32"""
+
+    def provisioning_uri(self, secret: str, *, account: str, issuer: str) -> str:
+        """URI `otpauth://` que os apps autenticadores leem do QR Code"""
+
+    def matching_step(self, secret: str, code: str, *, now: datetime) -> int | None:
+        """Passo (janela ±1) em que o código confere, ou `None`"""
+
+
+@runtime_checkable
+class MfaRepository(Protocol):
+    """Porta de persistência do TOTP e dos códigos de recuperação"""
+
+    async def get(self, user_id: int) -> UserMfaEntity | None: ...
+
+    async def save_pending_secret(self, user_id: int, *, secret_enc: bytes, now: datetime) -> bool:
+        """Grava ou troca o segredo enquanto o TOTP não foi ativado; `False` se já está ativo"""
+
+    async def enable(
+        self,
+        user_id: int,
+        *,
+        last_step: int,
+        recovery_code_hashes: list[str],
+        now: datetime,
+    ) -> bool:
+        """Ativa o TOTP e grava os códigos de recuperação; `False` se já estava ativo"""
+
+    async def advance_step(self, user_id: int, *, step: int, now: datetime) -> bool:
+        """Aceita o passo só se for maior que o último usado (anti-replay atômico)"""
+
+    async def consume_recovery_code(self, user_id: int, *, code_hash: str, now: datetime) -> bool:
+        """Marca `used_at` se o código existe e não foi usado; `True` se consumiu"""
+
+
+@runtime_checkable
+class MfaChallengeRepository(Protocol):
+    """Porta de persistência dos desafios de MFA (estado do `mfa_token`)"""
+
+    async def create(
+        self,
+        *,
+        challenge_id: uuid.UUID,
+        user_id: int,
+        purpose: MfaChallengePurpose,
+        expires_at: datetime,
+        created_ip: str | None,
+        now: datetime,
+    ) -> MfaChallengeEntity: ...
+
+    async def get(self, challenge_id: uuid.UUID) -> MfaChallengeEntity | None: ...
+
+    async def register_failure(
+        self, challenge_id: uuid.UUID, *, max_attempts: int, now: datetime
+    ) -> MfaChallengeEntity:
+        """Soma uma falha atomicamente; ao chegar em `max_attempts`, trava (`consumed_at`)"""
+
+    async def consume(self, challenge_id: uuid.UUID, *, now: datetime) -> bool:
+        """Uso único: marca `consumed_at` se ainda aberto; `True` se consumiu"""

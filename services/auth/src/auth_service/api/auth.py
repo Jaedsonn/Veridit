@@ -16,13 +16,15 @@ from auth_service.dependencies import (
     get_verify_email_use_case,
 )
 from auth_service.domain.cpf import Cpf
-from auth_service.domain.entities import AuthenticatedResult
+from auth_service.domain.entities import AuthenticatedResult, MfaRequiredResult
 from auth_service.domain.oab import Oab
 from auth_service.schemas import (
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     LoginRequest,
     LogoutRequest,
+    MfaRequiredResponse,
+    MfaSetupRequiredResponse,
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
@@ -118,24 +120,28 @@ async def resend_verification_email(
 
 @router.post(
     "/login",
-    response_model=TokenPairResponse,
+    response_model=TokenPairResponse | MfaRequiredResponse | MfaSetupRequiredResponse,
     status_code=status.HTTP_200_OK,
 )
 async def login(
     payload: LoginRequest,
     ctx: RequestContextDep,
     use_case: Annotated[AuthenticateUser, Depends(get_authenticate_user_use_case)],
-) -> TokenPairResponse:
+) -> TokenPairResponse | MfaRequiredResponse | MfaSetupRequiredResponse:
+    """Sessão direta, ou o desafio do 2º fator (`mfa_required`) ou do 1º acesso (#18)"""
     result = await use_case.execute(
         LoginCommand(email=payload.email, password=payload.password),
         ctx,
     )
-    assert isinstance(result, AuthenticatedResult)
-    return TokenPairResponse(
-        access_token=result.tokens.access_token,
-        refresh_token=result.tokens.refresh_token,
-        expires_in=result.tokens.expires_in,
-    )
+    if isinstance(result, AuthenticatedResult):
+        return TokenPairResponse(
+            access_token=result.tokens.access_token,
+            refresh_token=result.tokens.refresh_token,
+            expires_in=result.tokens.expires_in,
+        )
+    if isinstance(result, MfaRequiredResult):
+        return MfaRequiredResponse(mfa_token=result.mfa_token, methods=list(result.methods))
+    return MfaSetupRequiredResponse(mfa_token=result.mfa_token)
 
 
 @router.post(

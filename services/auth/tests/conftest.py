@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import structlog
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
@@ -35,6 +36,7 @@ TEST_INTERNAL_TOKEN = TOKEN
 TEST_PEPPER = "test-verification-pepper-0123456789"
 TEST_CPF_ENCRYPTION_KEY = base64.b64encode(os.urandom(32)).decode()
 TEST_CPF_HMAC_KEY = base64.b64encode(os.urandom(32)).decode()
+TEST_MFA_KEY = Fernet.generate_key().decode()
 
 RenderedLogs = Callable[[], str]
 
@@ -78,6 +80,9 @@ def settings(rsa_keypair: tuple[str, str]) -> Settings:
         refresh_token_ttl_days=7,
         cpf_encryption_key=SecretStr(TEST_CPF_ENCRYPTION_KEY),
         cpf_hmac_key=SecretStr(TEST_CPF_HMAC_KEY),
+        mfa_encryption_key=SecretStr(TEST_MFA_KEY),
+        # Os testes da Sprint 1 seguem com o login direto; os do MFA ligam por conta própria
+        mfa_enforced=False,
     )
 
 

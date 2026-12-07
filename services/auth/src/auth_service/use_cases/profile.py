@@ -20,6 +20,7 @@ from auth_service.models import RevokeReason, UserStatus, UserType
 from auth_service.ports import (
     Clock,
     CpfProtector,
+    MfaRepository,
     PasswordHasher,
     RefreshTokenRepository,
     TokenIssuer,
@@ -53,6 +54,8 @@ class ProfileView:
     user_type: UserType
     cpf_masked: str
     oab: Oab | None
+    # A web manda quem ainda não configurou para /mfa/configurar (#20)
+    mfa_enabled: bool
 
 
 def _reveal_cpf(user: UserEntity, cpf_protector: CpfProtector) -> str:
@@ -64,7 +67,10 @@ def _reveal_cpf(user: UserEntity, cpf_protector: CpfProtector) -> str:
     return cpf.masked
 
 
-def _to_view(user: UserEntity, cpf_protector: CpfProtector) -> ProfileView:
+async def _to_view(
+    user: UserEntity, cpf_protector: CpfProtector, mfa: MfaRepository
+) -> ProfileView:
+    mfa_state = await mfa.get(user.id)
     return ProfileView(
         id=user.id,
         name=user.name,
@@ -75,6 +81,7 @@ def _to_view(user: UserEntity, cpf_protector: CpfProtector) -> ProfileView:
         user_type=user.user_type,
         cpf_masked=_reveal_cpf(user, cpf_protector),
         oab=user.oab,
+        mfa_enabled=mfa_state is not None and mfa_state.enabled,
     )
 
 
@@ -99,15 +106,18 @@ class GetProfile:
     Único lugar que decifra o CPF, e só para devolvê-lo mascarado (ADR-024).
     """
 
-    def __init__(self, users: UserRepository, cpf_protector: CpfProtector) -> None:
+    def __init__(
+        self, users: UserRepository, cpf_protector: CpfProtector, mfa: MfaRepository
+    ) -> None:
         self._users = users
         self._cpf_protector = cpf_protector
+        self._mfa = mfa
 
     async def execute(self, user_id: int) -> ProfileView:
         user = await self._users.get_by_id(user_id)
         if user is None:
             raise UserNotFoundError()
-        return _to_view(user, self._cpf_protector)
+        return await _to_view(user, self._cpf_protector, self._mfa)
 
 
 class UpdateProfile:
@@ -122,11 +132,13 @@ class UpdateProfile:
         audit: AuditLogger,
         clock: Clock,
         cpf_protector: CpfProtector,
+        mfa: MfaRepository,
     ) -> None:
         self._users = users
         self._audit = audit
         self._clock = clock
         self._cpf_protector = cpf_protector
+        self._mfa = mfa
 
     async def execute(self, cmd: UpdateProfileCommand, ctx: RequestContext) -> ProfileView:
         user = await self._users.get_by_id(cmd.user_id)
@@ -156,7 +168,7 @@ class UpdateProfile:
             )
         )
 
-        return _to_view(user, self._cpf_protector)
+        return await _to_view(user, self._cpf_protector, self._mfa)
 
 
 class ChangePassword:

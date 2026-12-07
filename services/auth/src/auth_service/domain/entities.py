@@ -7,7 +7,13 @@ from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
 
 from auth_service.domain.oab import Oab
-from auth_service.models import RevokeReason, UserStatus, UserType, VerificationPurpose
+from auth_service.models import (
+    MfaChallengePurpose,
+    RevokeReason,
+    UserStatus,
+    UserType,
+    VerificationPurpose,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +105,33 @@ class PasswordResetTokenEntity:
     created_at: datetime
 
 
+@dataclass(slots=True)
+class UserMfaEntity:
+    """Segundo fator do usuário (§5.7); `enabled_at` nulo é setup iniciado e não confirmado"""
+
+    user_id: int
+    totp_secret_enc: bytes = field(repr=False)
+    totp_last_step: int | None
+    enabled_at: datetime | None
+
+    @property
+    def enabled(self) -> bool:
+        return self.enabled_at is not None
+
+
+@dataclass(slots=True)
+class MfaChallengeEntity:
+    """Estado de um `mfa_token` (§5.7)"""
+
+    id: uuid.UUID
+    user_id: int
+    purpose: MfaChallengePurpose
+    failed_attempts: int
+    expires_at: datetime
+    consumed_at: datetime | None
+    created_at: datetime
+
+
 @dataclass(frozen=True, slots=True)
 class TokenPairResult:
     """Par de tokens (Access JWT RS256 + Refresh opaco) emitido em sessões autenticadas"""
@@ -118,17 +151,33 @@ class AuthenticatedResult:
 
 @dataclass(frozen=True, slots=True)
 class MfaRequiredResult:
-    """Ponto de extensão para o desafio de 2º fator na Sprint 2 (#18 / ADR-009)"""
+    """Senha certa de quem tem MFA: falta o segundo fator (#18 / ADR-009)"""
 
     mfa_token: str
-    methods: tuple[str, ...] = ("totp", "email")
+    methods: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class MfaSetupRequiredResult:
-    """Ponto de extensão para configuração obrigatória de MFA no 1º acesso (#18)"""
+    """Senha certa de quem ainda não configurou o MFA: o 1º acesso exige configurar (#18)"""
 
-    mfa_setup_token: str
+    mfa_token: str
+
+
+@dataclass(frozen=True, slots=True)
+class TotpSetupResult:
+    """Segredo em base32 (chave manual) e a URI otpauth que a web transforma em QR Code"""
+
+    secret: str = field(repr=False)
+    otpauth_uri: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class MfaEnabledResult:
+    """TOTP ativado: a sessão do 1º acesso e os códigos de recuperação, exibidos uma única vez"""
+
+    tokens: TokenPairResult
+    recovery_codes: tuple[str, ...] = field(repr=False)
 
 
 type LoginResult = AuthenticatedResult | MfaRequiredResult | MfaSetupRequiredResult
