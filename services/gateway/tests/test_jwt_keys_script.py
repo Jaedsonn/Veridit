@@ -6,6 +6,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from dotenv import dotenv_values
@@ -30,7 +31,8 @@ def _env(tmp_path: Path, content: str = "A=1\nJWT_PRIVATE_KEY=\nJWT_PUBLIC_KEY=\
 
 def _keys(path: Path) -> dict[str, str]:
     values = dotenv_values(path)
-    return {k: v for k, v in values.items() if k.startswith(("JWT_", "CPF_")) and v is not None}
+    prefixes = ("JWT_", "CPF_", "MFA_")
+    return {k: v for k, v in values.items() if k.startswith(prefixes) and v is not None}
 
 
 def test_generates_pair_in_env_without_keys(script: ModuleType, tmp_path: Path) -> None:
@@ -44,7 +46,8 @@ def test_generates_pair_in_env_without_keys(script: ModuleType, tmp_path: Path) 
     assert lines[3].startswith("JWT_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----\\n")
     assert lines[4].startswith("CPF_ENCRYPTION_KEY=")
     assert lines[5].startswith("CPF_HMAC_KEY=")
-    assert len(lines) == 6
+    assert lines[6].startswith("MFA_ENCRYPTION_KEY=")
+    assert len(lines) == 7
 
 
 def test_pair_is_coherent_and_dotenv_keeps_literal_newlines(
@@ -125,7 +128,9 @@ def test_other_lines_preserved_byte_for_byte(script: ModuleType, tmp_path: Path)
 
     data = env.read_bytes()
     kept = b"".join(
-        line for line in data.splitlines(keepends=True) if not line.startswith((b"JWT_", b"CPF_"))
+        line
+        for line in data.splitlines(keepends=True)
+        if not line.startswith((b"JWT_", b"CPF_", b"MFA_"))
     )
     assert kept == others + b"\n"
 
@@ -226,3 +231,14 @@ def test_incomplete_pair_does_not_touch_cpf_keys(script: ModuleType, tmp_path: P
     assert script.main(["--env-file", str(env)]) == 1
 
     assert env.read_bytes() == before
+
+
+def test_mfa_key_is_a_fernet_key_and_force_keeps_it(script: ModuleType, tmp_path: Path) -> None:
+    env = _env(tmp_path, "")
+    assert script.main(["--env-file", str(env)]) == 0
+    before = _keys(env)
+    Fernet(before["MFA_ENCRYPTION_KEY"])
+
+    assert script.main(["--env-file", str(env), "--force"]) == 0
+    # Trocar a chave deixaria os segredos TOTP gravados sem decifrar (#18)
+    assert _keys(env)["MFA_ENCRYPTION_KEY"] == before["MFA_ENCRYPTION_KEY"]

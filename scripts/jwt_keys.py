@@ -1,4 +1,6 @@
-"""Gera no .env o par RS256 de dev (auth assina, gateway valida) e as chaves do CPF (ADR-024)"""
+"""Gera no .env o par RS256 de dev (auth assina, gateway valida), as chaves do CPF (ADR-024)
+e a chave Fernet do segredo TOTP (#18)
+"""
 
 import argparse
 import base64
@@ -12,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -20,7 +23,8 @@ PUBLIC: Final = "JWT_PUBLIC_KEY"
 CPF_ENCRYPTION: Final = "CPF_ENCRYPTION_KEY"
 CPF_HMAC: Final = "CPF_HMAC_KEY"
 CPF_KEYS: Final = (CPF_ENCRYPTION, CPF_HMAC)
-_MANAGED: Final = (PRIVATE, PUBLIC, *CPF_KEYS)
+MFA: Final = "MFA_ENCRYPTION_KEY"
+_MANAGED: Final = (PRIVATE, PUBLIC, *CPF_KEYS, MFA)
 _LINE: Final = re.compile(rb"(" + b"|".join(n.encode() for n in _MANAGED) + rb")=(.*?)\r?\n?")
 
 
@@ -125,6 +129,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # force=1 não troca as chaves do CPF: a de cifra perderia os CPFs gravados e a do HMAC
     # quebraria o UNIQUE (ADR-024); a troca é uma migração de dados (#62)
     values.update({name: generate_cpf_key() for name in CPF_KEYS if name not in filled})
+    # Também nunca trocada pelo force=1: os segredos TOTP gravados deixariam de decifrar
+    if MFA not in filled:
+        values[MFA] = Fernet.generate_key().decode()
     if not values:
         print(f"As chaves já existem em {env_file}; use force=1 para trocar o par RS256")
         return 0
@@ -135,6 +142,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Par RS256 gravado em {env_file} ({PRIVATE} e {PUBLIC}); reinicie auth e gateway")
     if cpf := [name for name in CPF_KEYS if name in values]:
         print(f"Chaves do CPF gravadas em {env_file} ({' e '.join(cpf)}); reinicie o auth")
+    if MFA in values:
+        print(f"Chave do MFA gravada em {env_file} ({MFA}); reinicie o auth")
     return 0
 
 
