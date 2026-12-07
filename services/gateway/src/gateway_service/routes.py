@@ -12,6 +12,9 @@ RESEND_LIMIT: Final = RateLimit("resend", 10, 60.0)
 FORGOT_IP_LIMIT: Final = RateLimit("forgot_ip", 10, 3600.0)
 FORGOT_EMAIL_LIMIT: Final = RateLimit("forgot_email", 3, 3600.0, RateKey.EMAIL)
 RESET_LIMIT: Final = RateLimit("reset_ip", 10, 3600.0)
+# Segundo fator (#18): o auth trava o mfa_token na 5ª falha; aqui limita a troca de tokens
+MFA_LIMIT: Final = RateLimit("mfa", 20, 60.0)
+MFA_EMAIL_LIMIT: Final = RateLimit("mfa_email", 5, 60.0)
 # Cada pedido gera uma cobrança no provedor: limita rajadas de cliques e scripts (REQ05)
 ORDER_LIMIT: Final = RateLimit("orders", 10, 60.0)
 
@@ -29,6 +32,32 @@ ROUTES: Final[tuple[Route, ...]] = (
     ),
     Route("/api/auth/login", "auth", "/auth/login", public=True, rate_limits=(LOGIN_LIMIT,)),
     Route("/api/auth/refresh", "auth", "/auth/refresh", public=True),
+    # O mfa_token vai no corpo e só o auth o valida (aud="mfa"); o gateway nunca o aceita
+    # como Bearer, porque o verificador exige aud="veriditi"
+    Route(
+        "/api/auth/mfa/totp/setup",
+        "auth",
+        "/auth/mfa/totp/setup",
+        public=True,
+        rate_limits=(MFA_LIMIT,),
+    ),
+    Route(
+        "/api/auth/mfa/totp/confirm",
+        "auth",
+        "/auth/mfa/totp/confirm",
+        public=True,
+        rate_limits=(MFA_LIMIT,),
+    ),
+    Route(
+        "/api/auth/mfa/email/send",
+        "auth",
+        "/auth/mfa/email/send",
+        public=True,
+        rate_limits=(MFA_EMAIL_LIMIT,),
+    ),
+    Route(
+        "/api/auth/mfa/verify", "auth", "/auth/mfa/verify", public=True, rate_limits=(MFA_LIMIT,)
+    ),
     # IP antes do e-mail: um IP que varre e-mails para no limite dele sem gastar o dos alvos
     Route(
         "/api/auth/password/forgot",
