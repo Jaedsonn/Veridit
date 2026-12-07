@@ -6,6 +6,8 @@ from gateway_service.routes import (
     FORGOT_EMAIL_LIMIT,
     FORGOT_IP_LIMIT,
     LOGIN_LIMIT,
+    MFA_EMAIL_LIMIT,
+    MFA_LIMIT,
     ORDER_LIMIT,
     REGISTER_LIMIT,
     RESEND_LIMIT,
@@ -88,6 +90,9 @@ def test_rate_limits_by_route(table: RouteTable) -> None:
     assert limit("/api/auth/password/forgot") == (FORGOT_IP_LIMIT, FORGOT_EMAIL_LIMIT)
     assert limit("/api/auth/password/reset") == (RESET_LIMIT,)
     assert limit("/api/orders") == (ORDER_LIMIT,)
+    assert limit("/api/auth/mfa/verify") == (MFA_LIMIT,)
+    assert limit("/api/auth/mfa/email/send") == (MFA_EMAIL_LIMIT,)
+    assert limit("/api/me/mfa/totp/confirm") == (MFA_LIMIT,)
     assert limit("/api/orders/0c3b9b6e-6c43-4a49-9d3f-1d0f1b2e3c4d/simulate-payment") == (
         ORDER_LIMIT,
     )
@@ -100,6 +105,8 @@ def test_public_and_protected_routes() -> None:
         "/api/auth/logout",
         "/api/me",
         "/api/me/password",
+        "/api/me/mfa/totp/setup",
+        "/api/me/mfa/totp/confirm",
         "/api/orders",
         "/api/credits",
     }
