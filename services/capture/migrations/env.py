@@ -1,12 +1,12 @@
 import asyncio
 
 from alembic import context
-from capture_service.models import Base
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from capture_service.config import get_settings
+from capture_service.models import Base
 from veriditi_common.db import connect_args_for
 
 config = context.config
