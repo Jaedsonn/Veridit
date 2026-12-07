@@ -12,6 +12,7 @@ dependencies = [
     "monitoring-service",
     "notification-service",
     "payment-service",
+    "storage-service",
     "veriditi-common",
 ]
 
@@ -24,6 +25,7 @@ gateway-service = { workspace = true }
 notification-service = { workspace = true }
 monitoring-service = { workspace = true }
 payment-service = { workspace = true }
+storage-service = { workspace = true }
 veriditi-common = { workspace = true }
 
 [tool.uv.workspace]
@@ -39,6 +41,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "respx>=0.23.1",
     "ruff>=0.17.3",
+    "types-aiobotocore[s3]>=3.10.0",
 ]
 
 [tool.ruff]
@@ -52,9 +55,12 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM"]
 [tool.pytest.ini_options]
 testpaths = ["services", "libs/python"]
 # importlib: permite vários serviços terem tests/conftest.py sem colisão de nomes
-# `mysql` fica fora do padrão; rode com `make db-test-contract`
-addopts = "--import-mode=importlib -m 'not mysql'"
-markers = ["mysql: precisa de um MySQL real com docker/mysql/init aplicado"]
+# `mysql` e `minio` ficam fora do padrão; rode com `make db-test-contract` e `make storage-test-s3`
+addopts = "--import-mode=importlib -m 'not mysql and not minio'"
+markers = [
+    "mysql: precisa de um MySQL real com docker/mysql/init aplicado",
+    "minio: precisa do MinIO do projeto com docker/minio/init.sh aplicado",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
