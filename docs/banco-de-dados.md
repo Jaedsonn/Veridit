@@ -543,7 +543,7 @@ CREATE TABLE orders (
 | `billing_*` | Dados da compra do Apêndice A | **sim** |
 | `billing_cpf_masked` | `***.982.247-**`, o mesmo formato do `/me` | parcial |
 
-### 5.9 `veriditi.credit_wallets` e `veriditi.credit_ledger` (dono: payment, #73)
+### 5.9 `veriditi.credit_wallets` e `veriditi.credit_ledger` (dono: payment, #73 e #24)
 
 Migration `0003` do payment. A carteira guarda o saldo atual, que é o cache do `SUM(delta)` do ledger. O ledger é **append-only**: o `payment_svc` só tem `SELECT, INSERT` nele.
 
@@ -574,7 +574,7 @@ CREATE TABLE credit_ledger (
 );
 ```
 
-A confirmação do pagamento é uma transação só: `UPDATE orders SET status = 'paid' … WHERE id = :id AND status = 'pending'`, `UPDATE credit_wallets SET balance = balance + :n WHERE user_id = :uid` e o `INSERT` no ledger com `reason = 'purchase'` e `reference_id` = id do pedido. A transição condicional e o `UNIQUE (reason, reference_id)` garantem um crédito por pedido, mesmo com confirmações concorrentes (teste com MySQL real em `services/payment/tests/mysql`). O débito da captura (`reason = 'capture'`) entra com a #24.
+A confirmação do pagamento é uma transação só: `UPDATE orders SET status = 'paid' … WHERE id = :id AND status = 'pending'`, `UPDATE credit_wallets SET balance = balance + :n WHERE user_id = :uid` e o `INSERT` no ledger com `reason = 'purchase'` e `reference_id` = id do pedido. A transição condicional e o `UNIQUE (reason, reference_id)` garantem um crédito por pedido, mesmo com confirmações concorrentes (teste com MySQL real em `services/payment/tests/mysql`). O débito da captura (#24) é o espelho: `UPDATE credit_wallets SET balance = balance - :n WHERE user_id = :uid AND balance >= :n` e o `INSERT` com `reason = 'capture'` e `reference_id` = id da captura. O `UPDATE` condicional é atômico no InnoDB: dois débitos simultâneos nunca deixam o saldo negativo, sem `SELECT … FOR UPDATE`, e 0 linhas afetadas é saldo insuficiente. O estorno (`reason = 'refund'`) usa o mesmo `reference_id` do débito e devolve exatamente o valor dele; o `UNIQUE (reason, reference_id)` garante um débito e um estorno por captura. Os dois sem migration nova: o `payment_svc` já tinha `UPDATE` na carteira e `INSERT` no ledger. O saldo da carteira é só um cache do `SUM(delta)` do ledger, e os testes com MySQL conferem os dois.
 
 ## 6. Índices e as consultas que eles atendem
 
@@ -597,8 +597,8 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `uq_orders_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :uid AND idempotency_key = :k`; a violação no INSERT concorrente devolve o pedido já gravado | #22 |
 | `ix_orders_user_id_created_at` | Pedidos do usuário (histórico de compras); o prefixo `user_id` também atende consultas por dono | #22 |
 | `ix_orders_package_id` | Índice da FK; o InnoDB o exige | #22 |
-| `uq_credit_ledger_reason_reference_id` | Crédito único por pedido: o INSERT do movimento; a violação significa que o crédito já foi lançado | #73 |
-| `ix_credit_ledger_user_id_id` | Extrato: `SELECT … WHERE user_id = :uid ORDER BY id DESC LIMIT 50`; também serve à FK | #73 |
+| `uq_credit_ledger_reason_reference_id` | Um crédito por pedido, um débito e um estorno por captura: a violação no INSERT significa que o movimento já foi lançado; a busca por (`reason`, `reference_id`) é a checagem de idempotência | #73, #24 |
+| `ix_credit_ledger_user_id_id` | Extrato paginado: `SELECT … WHERE user_id = :uid [AND id < :cursor] ORDER BY id DESC LIMIT :n`; também serve à FK | #73, #24 |
 | `ix_audit_events_action_occurred_at` | `GET /internal/events?action=&from=&to=`: `WHERE action = :a AND occurred_at >= :from AND occurred_at < :to AND id > :after ORDER BY id LIMIT :n` (filesort só das linhas filtradas) | #5 |
 
 Índices que **não** existem, e por quê:

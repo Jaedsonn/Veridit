@@ -58,7 +58,7 @@ Os itens que só se conferem no navegador foram conferidos na #69: cadastro com 
 | RF07 | Catálogo de pacotes de créditos (D2) | Pagamento | — | 4.2.2 | 1 | implementado | #21, #25 |
 | RF08 | Compra via PIX (checkout transparente), com os dados de faturamento do Apêndice A | Pagamento | [013](adr/0013-pagamento-por-servico-externo.md), [025](adr/0025-provedor-pix-sandbox-e-faturamento.md) | 4.2.2 | 1 (sandbox) / 2 (provedor real) | em andamento (sandbox implementado) | #22, #23, #25 |
 | RF09 | Confirmação de pagamento e faturamento | Pagamento | [013](adr/0013-pagamento-por-servico-externo.md) | 4.2.2 | 2 | planejado | #23 |
-| RF10 | Saldo e extrato de créditos | Pagamento | — | 4.2.2 | 1 (saldo, extrato, crédito da compra) / 2 (débito e estorno) | em andamento (parte da Sprint 1 implementada) | #73, #24, #25 |
+| RF10 | Saldo e extrato de créditos | Pagamento | — | 4.2.2 | 1 (saldo, extrato, crédito da compra) / 2 (débito e estorno) | em andamento (débito, estorno e extrato paginado prontos no payment pela #24; falta a captura chamá-los, #29) | #73, #24, #25 |
 | RF11 | Notificações transacionais por e-mail | Notificação | [016](adr/0016-comunicacao-interna-http-fire-and-forget.md) | 4.2.3 | 1 (verificação, boas-vindas) / 2 (demais) | em andamento (parte da Sprint 1 implementada) | #6, #33 |
 | RF12 | Registro de captura (prova) com débito de crédito | Captura | [005](adr/0005-arquitetura-baseada-em-servicos.md) | 4.2.4 | 2 | planejado | #29, #32 |
 | RF13 | Captura de tela de URL | Captura | [005](adr/0005-arquitetura-baseada-em-servicos.md) | 4.2.4 | 2 | planejado | #30, #32 |

@@ -431,7 +431,9 @@ POST /internal/notifications
   (`j***@exemplo.com`), a chave, o `message_id` ou o erro, sem o conteúdo.
 
 Templates disponíveis: `email_verification` (`name`, `code` com 6 dígitos em texto,
-`expires_in_minutes`) e `welcome` (`name`). O `name` é obrigatório, mas não é recusado
+`expires_in_minutes`), `welcome` (`name`), `password_reset` (`name`, `token`,
+`expires_in_minutes`), `password_changed` (`name`) e `credits_low` (`balance`, enviado pelo
+payment quando um débito deixa o saldo baixo). O `name` é obrigatório, mas não é recusado
 pelo conteúdo: quebras de linha e caracteres de controle viram espaço, os espaços
 repetidos colapsam e, se nada sobrar, a saudação vira "Olá!" em vez de 422 (que deixaria
 a chave do auth sem e-mail). Só acima de 120 caracteres ele dá 422. Cada um fica em
@@ -469,6 +471,34 @@ fica bloqueada, porque o destinatário não é gravado. O `stop_grace_period: 65
 compose deixa o envio terminar num `docker compose stop` (pior caso de 56 s, com
 4 × `SMTP_TIMEOUT_SECONDS`), e a conta e a consulta de detecção estão em
 `docs/banco-de-dados.md` §5.4.
+
+### Créditos: débito e estorno
+
+A captura (#29) consome créditos pelo payment, pela rede interna, com `X-Internal-Token`
+(sem passar pelo gateway). A referência é o id da captura:
+
+```http
+POST /internal/credits/debit
+{"user_id": 42, "amount": 1, "reference_id": "<capture_id>", "notify_email": "ana@exemplo.com"}
+
+POST /internal/credits/refund
+{"reference_id": "<capture_id>"}
+```
+
+- Os dois respondem `200 {"entry": {...}, "balance": n, "replayed": bool}`. Repetir a
+  referência devolve o mesmo movimento com `replayed: true` e não cobra nem devolve de novo.
+- Débito sem saldo dá `402 insufficient_credits` e não lança nada; a mesma referência
+  pode ser debitada depois de uma nova compra. Reusar a referência com outra pessoa ou
+  outro valor dá `409 reference_conflict`. Estorno sem débito dá `404 debit_not_found`.
+- O estorno devolve exatamente o valor do débito, uma vez só.
+- Se o débito deixar o saldo em 1 crédito ou menos (`credits_low_threshold` do payment) e vier o
+  `notify_email` (o `X-User-Email` que a captura recebe do gateway), sai o e-mail
+  `credits_low`, uma vez por captura.
+- Auditoria: `payment.credits.debited` (sucesso ou falha por saldo) e
+  `payment.credits.refunded`.
+
+O extrato (`GET /api/credits/statement`) pagina por cursor: `?limit=` (1–100, padrão 50)
+e `?cursor=` com o `next_cursor` da página anterior, que vem `null` na última.
 
 ### API Gateway
 
