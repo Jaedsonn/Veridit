@@ -410,10 +410,25 @@ CREATE TABLE audit_events (
   resource_type VARCHAR(40) NULL,
   resource_id   VARCHAR(64) NULL,
   metadata      JSON        NULL,
+  prev_hash     CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  hash          CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   CONSTRAINT pk_audit_events PRIMARY KEY (id),
   CONSTRAINT uq_audit_events_event_id UNIQUE (event_id),
+  CONSTRAINT uq_audit_events_hash UNIQUE (hash),
   INDEX ix_audit_events_actor_id_occurred_at (actor_id, occurred_at),
-  INDEX ix_audit_events_action_occurred_at (action, occurred_at)
+  INDEX ix_audit_events_action_occurred_at (action, occurred_at),
+  INDEX ix_audit_events_actor_id_id (actor_id, id),
+  INDEX ix_audit_events_resource_type_resource_id (resource_type, resource_id)
+);
+
+-- Cabeça da cadeia (#34): uma linha só, criada pela migration 0002
+CREATE TABLE audit_chain_head (
+  id            SMALLINT    NOT NULL,
+  last_event_id BIGINT      NOT NULL,
+  last_hash     CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  updated_at    DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_audit_chain_head PRIMARY KEY (id),
+  CONSTRAINT ck_audit_chain_head_single_row CHECK (id = 1)
 );
 ```
 
@@ -428,7 +443,12 @@ CREATE TABLE audit_events (
 | `request_id` | CHAR(36) ascii | sim | — | Correlação com os logs da aplicação (`X-Request-ID`) | não |
 | `metadata` | JSON | sim | — | Nunca guarda senha, token ou código: o valor de toda chave sensível, em qualquer nível, vira `[redacted]` pelo `veriditi_common.logging.redact` (a mesma regra `is_sensitive_key` dos logs) e a chave fica. `{}` é gravado como NULL e NULL volta como `{}` na API. No model, o atributo Python se chama `metadata_`, porque `metadata` é reservado no SQLAlchemy declarativo | depende |
 
-`prev_hash` e `hash` (`CHAR(64)`, `hash` UNIQUE) entram na migration do **#34**, junto com o encadeamento.
+**Cadeia de hash (#34, migration `0002`).** `hash = SHA-256(prev_hash || JSON canônico)`, com o primeiro evento encadeado em 64 zeros. O JSON canônico (`monitoring_service/chain.py`) tem todas as colunas menos o `id`, chaves ordenadas, datas em UTC com microssegundos, `{}` igual a NULL e números com ponto flutuante em 15 dígitos significativos (o JSON do MySQL devolve o double com 16, e a cadeia sã não pode quebrar por arredondamento).
+
+- **Inserção serializada**: na mesma transação, `SELECT … FROM audit_chain_head WHERE id = 1 FOR UPDATE`, `INSERT` com `prev_hash = last_hash` e `UPDATE audit_chain_head SET last_event_id, last_hash`. Travar o último evento não bastaria: duas transações esperando a mesma linha encadeariam no mesmo hash. Teste com 20 eventos simultâneos em `services/monitoring/tests/mysql/test_hash_chain_mysql.py`.
+- **Verificação**: percorre por `id` em lotes de 500. `prev_hash` diferente do hash anterior aponta evento alterado ou apagado antes dele; hash recalculado diferente aponta o próprio evento alterado; a cabeça diferente do último evento aponta o fim cortado. Os três casos são provados com o `root` do MySQL.
+- **Âncora**: o `make audit-anchor` publica o hash do último evento fora do banco (log e e-mail). Quem reescrever a trilha inteira recalculando os hashes ainda diverge das âncoras já enviadas.
+- A migration `0002` encadeia os eventos que já existiam, na ordem do `id`, antes de tornar as colunas `NOT NULL`.
 
 - Limites de entrada (#5): o `metadata` tem no máximo 16 KiB em JSON compacto (UTF-8) e 8 níveis de aninhamento, contando o próprio objeto; acima disso, 422. O corpo do `POST /internal/events` tem no máximo 64 KiB (`BodySizeLimitMiddleware` da lib, pelo `Content-Length` ou contando o stream), acima disso, `413 payload_too_large`. Um aninhamento acima do limite de recursão do `json.loads` (por volta de 10 mil níveis, o que cabe em 64 KiB) nem chega à validação: o FastAPI responde `400 http_error` ao ler o corpo. Por consequência, uma página do `GET` com `limit=200` fica em torno de 200 × 17 KiB ≈ 3,4 MB.
 - O JSON do MySQL guarda número com casa decimal como double e o devolve com 16 dígitos significativos (`1794481488.1332421` volta `1794481488.133242`): o `metadata` não preserva os 17 dígitos que o Python escreve. Por isso a comparação do `audit_event_conflict` usa `math.isclose(rel_tol=1e-15)` para floats. Valores que precisam de precisão exata devem ir como string ou inteiro.
@@ -698,6 +718,9 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `ix_orders_package_id` | Índice da FK; o InnoDB o exige | #22 |
 | `uq_credit_ledger_reason_reference_id` | Um crédito por pedido, um débito e um estorno por captura: a violação no INSERT significa que o movimento já foi lançado; a busca por (`reason`, `reference_id`) é a checagem de idempotência | #73, #24 |
 | `ix_credit_ledger_user_id_id` | Extrato paginado: `SELECT … WHERE user_id = :uid [AND id < :cursor] ORDER BY id DESC LIMIT :n`; também serve à FK | #73, #24 |
+| `ix_audit_events_actor_id_id` | Histórico do próprio usuário (`GET /api/audit/me`, RF20): `WHERE actor_id = :uid [AND id < :cursor] ORDER BY id DESC LIMIT :n`, sem filesort | #34 |
+| `ix_audit_events_resource_type_resource_id` | Linha do tempo de um recurso: `GET /internal/events?resource_type=evidence&resource_id=:id` | #34, #28 |
+| `uq_audit_events_hash` | Cada elo da cadeia é único; um hash repetido denuncia cópia de evento | #34 |
 | `ix_audit_events_action_occurred_at` | `GET /internal/events?action=&from=&to=`: `WHERE action = :a AND occurred_at >= :from AND occurred_at < :to AND id > :after ORDER BY id LIMIT :n` (filesort só das linhas filtradas) | #5 |
 
 Índices que **não** existem, e por quê:
@@ -729,6 +752,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `evidences`, `evidence_files` | veriditi | storage | `storage_svc` | SELECT, INSERT (provas nunca mudam) | 2 |
 | `<serviço>_outbox` | veriditi | cada produtor | o do serviço | SELECT, INSERT, UPDATE (o relay marca `published_at`) | 2 |
 | `audit_events` | veriditi_logs | monitoring | `veriditi_logs_writer` | SELECT, INSERT (**append-only**, ADR-015) | 1 |
+| `audit_chain_head` | veriditi_logs | monitoring | `veriditi_logs_writer` | SELECT, UPDATE (uma linha, criada pela migration; sem INSERT nem DELETE) | 2 |
 | `operational_logs` | veriditi_logs | monitoring | `veriditi_logs_writer` (+ usuário de limpeza com DELETE) | SELECT, INSERT | 2 |
 
 Nenhuma tabela é lida por outro serviço na Sprint 1. O `orders.user_id` e o `credit_wallets.user_id` são referências lógicas a `users.id`.
@@ -849,6 +873,7 @@ Já na Sprint 2:
 | payment | `0002` | `0001` | #22 | `orders` + GRANT `SELECT, INSERT, UPDATE` |
 | payment | `0003` | `0002` | #73 | `credit_wallets` (`SELECT, INSERT, UPDATE`) e `credit_ledger` (`SELECT, INSERT`) |
 | storage / `alembic_version_storage` | `0001` | — | #27 | `evidences` e `evidence_files` + GRANT `SELECT, INSERT` ao `storage_svc` |
+| monitoring | `0002` | `0001` | #34 | `prev_hash` e `hash` em `audit_events` (com o encadeamento dos eventos existentes), `audit_chain_head` + GRANT `SELECT, UPDATE` e os índices `(actor_id, id)` e `(resource_type, resource_id)` |
 | auth | `0007` | `0006` | #18 | `user_mfa`, `mfa_recovery_codes` e `mfa_challenges` + GRANT `SELECT, INSERT, UPDATE` |
 | auth | `0006` | `0005` | #60 | `user_type`, `cpf_enc`, `cpf_hmac` e as colunas da OAB em `users`, com `uq_users_cpf_hmac`, `uq_users_oab_uf_oab_number` e `ck_users_oab_matches_type`; falha se `users` tiver linhas (dev: `make reset`) |
 
@@ -872,7 +897,10 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #7, #8, #9 | `DATETIME` / `CURRENT_TIMESTAMP` | `DATETIME(6)` + `CURRENT_TIMESTAMP(6)`, em UTC | Convenção do #41. O MySQL exige o mesmo fsp no tipo e no default |
 | #7 | `updated_at … ON UPDATE CURRENT_TIMESTAMP` | Mantido com fsp 6 no DDL do MySQL, mais `onupdate=utcnow` no model | O SQLite dos testes não tem `ON UPDATE` |
 | #5 | Índices `ix_actor_time` e `ix_action_time` | `ix_audit_events_actor_id_occurred_at`, `ix_audit_events_action_occurred_at` | `naming_convention` |
-| #5 | `audit_events` sem `prev_hash`/`hash`; o #41 os tem no DER | Entram na migration do #34 | O #5 adia o encadeamento para o #34 |
+| #5 | `audit_events` sem `prev_hash`/`hash`; o #41 os tem no DER | Entraram na migration `0002` do #34 | O #5 adiou o encadeamento para o #34 |
+| #34 | "Inserção serializada (lock de aplicação/`SELECT ... FOR UPDATE` no último evento)" | `FOR UPDATE` na linha única de `audit_chain_head`, que o writer pode atualizar | Travar o último evento deixa duas transações encadearem no mesmo hash; a cabeça também denuncia o fim cortado |
+| #34 | "Job diário" | `make audit-anchor` agendado no cron, como o backup | Sem scheduler no stack; o job sai com 1 quando a cadeia quebra |
+| #34 | `GET /api/evidences/{id}/audit` e a linha do tempo no `.zip` | Ficam na #28 | Quem é dono da prova é o storage; o monitoring já filtra por `resource_type`/`resource_id` |
 | #5 | `services/ingest_event.py` | `use_cases/ingest_event.py` e `use_cases/list_events.py`, atrás de `ports.AuditEventRepository` | Padrão do projeto: `ports.py` + `adapters/` + `use_cases/` + `dependencies.py` |
 | #5 | Filtrar `password`, `token`, `code` e `secret` do `metadata` | `redact` da lib (`is_sensitive_key`, superconjunto desses nomes): o valor vira `[redacted]` e a chave fica | A mesma regra dos logs; a chave preservada mostra o bug no produtor |
 | #5 | O endpoint "recebe um `AuditEvent`" | `AuditEventIn(AuditEvent)` com `event_id`, `occurred_at` e `request_id` obrigatórios (`request_id` aceita `null` explícito) | Os defaults do produtor gerariam um `event_id` novo a cada reenvio, usariam o relógio do monitoring e herdariam o `X-Request-ID` do próprio POST |
