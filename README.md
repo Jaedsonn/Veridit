@@ -182,6 +182,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `MONITORING_URL` | URL do monitoring no `make dev` | [Logs](#logs-e-x-request-id) |
 | `NOTIFICATION_URL` | URL do notification no `make dev` | [Logs](#logs-e-x-request-id) |
 | `PAYMENT_URL` | URL do payment para o gateway no `make dev` (no compose, `http://payment:8000`) | [API Gateway](#api-gateway) |
+| `STORAGE_URL` | URL do storage para o gateway no `make dev` (no compose, `http://storage:8000`) | [API Gateway](#api-gateway) |
 | `AUDIT_ADMIN_EMAILS` | E-mails que recebem a âncora diária da trilha (`make audit-anchor`), separados por vírgula | [Trilha de auditoria](#trilha-de-auditoria) |
 | `PAYMENT_PROVIDER` | Provedor PIX; na Sprint 1 só `sandbox` (ADR-025) | [ADR-025](docs/adr/0025-provedor-pix-sandbox-e-faturamento.md) |
 | `INTERNAL_API_TOKEN` | Token das chamadas internas (mínimo de 16 caracteres) | [Logs](#logs-e-x-request-id) |
@@ -613,7 +614,7 @@ e `?cursor=` com o `next_cursor` da página anterior, que vem `null` na última.
 ### Armazenamento das provas
 
 A captura (#29) entrega os arquivos de uma prova ao `storage` pela rede interna, com
-`X-Internal-Token`; não há rota no gateway. O corpo é `multipart/form-data`, lido em
+`X-Internal-Token`; essa gravação não tem rota no gateway. O corpo é `multipart/form-data`, lido em
 streaming, nesta ordem:
 
 1. `metadata`: JSON com `capture_id`, `user_id`, `url`, `started_at`, `finished_at`
@@ -647,6 +648,33 @@ As chaves no bucket seguem `{user_id}/{capture_id}/{tipo}.{ext}` e
 `{user_id}/{capture_id}/manifest.json`; o modelo está em
 [`docs/banco-de-dados.md`](docs/banco-de-dados.md) §5.10.
 
+**Consulta pelo dono** (#28, RF16), pelo gateway e com sessão. A prova de outra pessoa
+responde igual à inexistente (`404 evidence_not_found`):
+
+| Rota | O que devolve |
+| --- | --- |
+| `GET /api/evidences?cursor=&kind=&limit=` | Provas do usuário, mais recentes primeiro: título, URL, início, fim, tipos e hash da prova (REQ12) |
+| `GET /api/evidences/{id}` | Detalhe com o número de imagens e vídeos, o e-mail da pessoa responsável, os hashes e o fim da retenção (REQ13) |
+| `GET /api/evidences/{id}/download?file=screenshot\|video\|html\|manifest` | O arquivo, com `X-Content-SHA256` e `Content-Disposition` |
+| `GET /api/evidences/{id}/package` | `.zip` com os arquivos, o `manifest.json`, um `README.txt` de como conferir (`sha256sum`, `Get-FileHash`) e a `linha-do-tempo.json` |
+| `GET /api/evidences/{id}/audit` | Linha do tempo da prova, da trilha de auditoria (#34) |
+
+Todo arquivo é lido do bucket para um temporário enquanto o SHA-256 é recalculado. Só com
+o hash igual ao do banco algo é entregue; diferente, a resposta é
+`409 integrity_violation`, a auditoria registra `storage.evidence.integrity_violation`
+com `severity=critical`, e nenhum byte sai. A leitura usa o `version_id` gravado, então
+uma versão nova com a mesma chave não substitui a prova.
+
+**Verificação pública** (RF17): `POST /api/verify`, sem login e com limite de 30 por IP por
+minuto. Aceita JSON `{"sha256": "..."}` (o que a tela `/verificar` manda, com o hash
+calculado no navegador) ou o próprio arquivo em `application/octet-stream`, até 200 MB, só
+nessa rota. Responde `{"found": true, "registered_at": "...", "kind": "screenshot"}` ou
+`{"found": false}`, sem dono, conteúdo nem id da prova. O hash da prova (do `manifest.json`)
+também é encontrado, com `kind: "manifest"`.
+
+Auditoria: `storage.evidence.viewed`, `storage.evidence.downloaded` (`file` = tipo ou
+`package`) e `storage.verify.requested` (`found` e `method`).
+
 ### API Gateway
 
 Porta única da web para o backend (RF21, [ADR-018](docs/adr/0018-api-gateway-como-servico-fastapi.md)).
@@ -654,8 +682,8 @@ Para cada `/api/...`, em ordem: recusa caminho inseguro (`%`, `//`, barra final,
 `.`/`..`) com 404, casa a rota na tabela (404/405), aplica o rate limit, valida o
 JWT nas rotas protegidas e repassa ao upstream em streaming. `/docs` e
 `/openapi.json` não existem; o notification não tem rota, e do monitoring só o histórico
-do próprio usuário (`/api/audit/me`). O `/health/ready` não agrega o monitoring: com ele
-fora, só o histórico fica indisponível.
+do próprio usuário (`/api/audit/me`). O `/health/ready` não agrega o monitoring nem o
+storage: com um deles fora, só o histórico ou as provas ficam indisponíveis.
 
 **Rotas** (`services/gateway/src/gateway_service/routes.py`). O gateway tira o
 `/api`: `/api/me` chega ao auth como `/me`.
@@ -675,6 +703,8 @@ fora, só o histórico fica indisponível.
 | `/api/auth/logout` | POST | protegida | — |
 | `/api/me` | GET, PATCH | protegida | — |
 | `/api/audit/me` | GET | protegida | — (upstream monitoring, #34) |
+| `/api/evidences` (e `/{id}`, `/download`, `/package`, `/audit`) | GET | protegida | — (upstream storage, #28) |
+| `/api/verify` | POST | pública | 30 por IP por minuto; corpo até 200 MB só aqui |
 | `/api/me/password` | POST | protegida | — |
 | `/api/packages` | GET | pública | — (catálogo da D2, upstream payment) |
 | `/api/orders`, `/api/orders/{id}`, `/api/orders/{id}/simulate-payment` | POST, GET (prefixo) | protegida | 10 por IP por minuto; repassa o `Idempotency-Key` |
