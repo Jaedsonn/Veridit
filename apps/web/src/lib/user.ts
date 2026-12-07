@@ -21,6 +21,8 @@ export type Profile = {
   /** Só o meio do CPF (`***.982.247-**`): o número inteiro não sai do auth. */
   cpf_masked: string;
   oab: ProfileOab | null;
+  /** Sem MFA a área logada manda para /mfa/configurar (#20). */
+  mfa_enabled: boolean;
 };
 
 /**

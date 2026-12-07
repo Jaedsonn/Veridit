@@ -1,6 +1,10 @@
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+
 import type { NavGroup } from "@/components/layout/app-nav";
 import { AppShell } from "@/components/layout/app-shell";
 import { CoinsIcon, FileCheckIcon, HomeIcon, UserIcon } from "@/components/ui/icons";
+import { getCurrentUser } from "@/lib/user";
 
 const NAV_GROUPS: NavGroup[] = [
   {
@@ -19,7 +23,24 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+/**
+ * MFA obrigatório (RF04, #20): sessão sem o 2º fator configurado vai para /mfa/configurar.
+ * Só acontece com sessões abertas enquanto o auth estava com MFA_ENFORCED=false.
+ */
+async function MfaGuard() {
+  const user = await getCurrentUser();
+  if (!user.mfa_enabled) redirect("/mfa/configurar");
+  return null;
+}
+
 /** Área autenticada: sidebar clara no desktop, topbar com saldo e menu gaveta no celular. */
 export default function AppLayout({ children }: LayoutProps<"/">) {
-  return <AppShell groups={NAV_GROUPS}>{children}</AppShell>;
+  return (
+    <AppShell groups={NAV_GROUPS}>
+      <Suspense fallback={null}>
+        <MfaGuard />
+      </Suspense>
+      {children}
+    </AppShell>
+  );
 }
