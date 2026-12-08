@@ -26,6 +26,11 @@ Dada uma nova demada que surgiu onde o cliente necessitava de isolamento de info
 - (+) Possibilita o sub-particionamento dentro das tabelas
 - (-) Aumento da complexidade das operações no banco de dados
 
+## Limitações conhecidas
+
+- **Exigência 3 do cliente:** instituições públicas não devem ter os dados no mesmo banco de outras organizações. A partição por `tenant_id` separa os dados **dentro do mesmo banco** (`veriditi`), com isolamento lógico (filtro por `tenant_id` em toda consulta, RNF09) e físico só no nível da partição. Isso **não cumpre a letra** da exigência. Fica como limitação conhecida, a confirmar com o cliente (registrado em 2026-12-06, #98).
+- O esquema de partição (#101) pode agrupar tenants na mesma partição (ex.: `HASH`); ver `docs/banco-de-dados.md` §15.
+
 ## Alternativas consideradas
 
 Não implementar as mudanças propostas devido ao tempo, mas descartada para tentar implementar tudo.
