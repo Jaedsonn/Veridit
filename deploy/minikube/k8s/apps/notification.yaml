@@ -1,0 +1,79 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification
+  namespace: veriditi
+spec:
+  selector:
+    app: notification
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification
+  namespace: veriditi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification
+  template:
+    metadata:
+      labels:
+        app: notification
+    spec:
+      terminationGracePeriodSeconds: 65
+      containers:
+        - name: notification
+          image: veriditi-notification:__IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          # live: o processo está de pé (reinicia se falhar); ready: consegue atender
+          # (só recebe tráfego do Service quando passa)
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8000 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          env:
+            - { name: DB_HOST, value: "mysql" }
+            - { name: DB_PORT, value: "3306" }
+            - { name: DB_NAME, value: "veriditi" }
+            - { name: DB_USER, value: "notification_svc" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: NOTIFICATION_DB_PASSWORD } }
+            - name: INTERNAL_API_TOKEN
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: INTERNAL_API_TOKEN } }
+            - name: LOG_LEVEL
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: LOG_LEVEL } }
+            - { name: MONITORING_URL, value: "http://monitoring:8000" }
+            - { name: SMTP_HOST, value: "mailpit" }
+            - { name: SMTP_PORT, value: "1025" }
+            - name: SMTP_USER
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: SMTP_USER } }
+            - name: SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: SMTP_PASSWORD } }
+            - name: SMTP_FROM
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: SMTP_FROM } }
+            - name: SMTP_STARTTLS
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: SMTP_STARTTLS } }
+            - name: SMTP_USE_TLS
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: SMTP_USE_TLS } }
+            - name: SMTP_TIMEOUT_SECONDS
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: SMTP_TIMEOUT_SECONDS } }
+            - name: WEB_URL
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: WEB_URL } }
+            - name: TEMPLATE_PREVIEW
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: TEMPLATE_PREVIEW } }

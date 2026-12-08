@@ -1,0 +1,69 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: capture
+  namespace: veriditi
+spec:
+  selector:
+    app: capture
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: capture
+  namespace: veriditi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: capture
+  template:
+    metadata:
+      labels:
+        app: capture
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: capture
+          image: veriditi-capture:__IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          # live: o processo está de pé (reinicia se falhar); ready: consegue atender
+          # (só recebe tráfego do Service quando passa)
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8000 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          env:
+            - { name: DB_HOST, value: "mysql" }
+            - { name: DB_PORT, value: "3306" }
+            - { name: DB_NAME, value: "veriditi" }
+            - { name: DB_USER, value: "capture_svc" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_DB_PASSWORD } }
+            - name: INTERNAL_API_TOKEN
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: INTERNAL_API_TOKEN } }
+            - name: LOG_LEVEL
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: LOG_LEVEL } }
+            - { name: MONITORING_URL, value: "http://monitoring:8000" }
+            - { name: NOTIFICATION_URL, value: "http://notification:8000" }
+            - { name: PAYMENT_URL, value: "http://payment:8000" }
+            - { name: STORAGE_URL, value: "http://storage:8000" }
+            - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            - name: CAPTURE_PRICE_SCREENSHOT
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_PRICE_SCREENSHOT } }
+            - name: CAPTURE_PRICE_VIDEO
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_PRICE_VIDEO } }

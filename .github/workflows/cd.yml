@@ -1,0 +1,39 @@
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-minikube
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: [self-hosted, linux, veriditi-minikube]
+    environment:
+      name: minikube
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Deploy
+        run: bash deploy/minikube/deploy.sh "$(git rev-parse --short HEAD)"
+
+      - name: Estado do cluster em caso de falha
+        if: failure()
+        run: |
+          kubectl -n veriditi get pods -o wide
+          kubectl -n veriditi get events --sort-by=.lastTimestamp | tail -40

@@ -1,0 +1,58 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: capture-worker
+  namespace: veriditi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: capture-worker
+  template:
+    metadata:
+      labels:
+        app: capture-worker
+    spec:
+      containers:
+        - name: capture-worker
+          image: veriditi-capture-worker:__IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 2Gi }
+          volumeMounts:
+            # Equivale ao shm_size: 1gb do compose: o /dev/shm padrão (64 MB) derruba o Chromium
+            - name: dshm
+              mountPath: /dev/shm
+          env:
+            - { name: DB_HOST, value: "mysql" }
+            - { name: DB_PORT, value: "3306" }
+            - { name: DB_NAME, value: "veriditi" }
+            - { name: DB_USER, value: "capture_svc" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_DB_PASSWORD } }
+            - name: INTERNAL_API_TOKEN
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: INTERNAL_API_TOKEN } }
+            - name: LOG_LEVEL
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: LOG_LEVEL } }
+            - { name: MONITORING_URL, value: "http://monitoring:8000" }
+            - { name: NOTIFICATION_URL, value: "http://notification:8000" }
+            - { name: PAYMENT_URL, value: "http://payment:8000" }
+            - { name: STORAGE_URL, value: "http://storage:8000" }
+            - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            - name: CAPTURE_PRICE_SCREENSHOT
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_PRICE_SCREENSHOT } }
+            - name: CAPTURE_PRICE_VIDEO
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_PRICE_VIDEO } }
+            - name: CAPTURE_CONCURRENCY
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_CONCURRENCY } }
+            - name: CAPTURE_EGRESS_IP
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_EGRESS_IP } }
+            - name: MAX_VIDEO_MB
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: MAX_VIDEO_MB } }
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi

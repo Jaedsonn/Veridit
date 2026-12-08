@@ -1,0 +1,80 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  namespace: veriditi
+spec:
+  selector:
+    app: auth
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: veriditi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: auth
+  template:
+    metadata:
+      labels:
+        app: auth
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: auth
+          image: veriditi-auth:__IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          # live: o processo está de pé (reinicia se falhar); ready: consegue atender
+          # (só recebe tráfego do Service quando passa)
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8000 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          env:
+            - { name: DB_HOST, value: "mysql" }
+            - { name: DB_PORT, value: "3306" }
+            - { name: DB_NAME, value: "veriditi" }
+            - { name: DB_USER, value: "auth_svc" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: AUTH_DB_PASSWORD } }
+            - name: INTERNAL_API_TOKEN
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: INTERNAL_API_TOKEN } }
+            - name: LOG_LEVEL
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: LOG_LEVEL } }
+            - { name: MONITORING_URL, value: "http://monitoring:8000" }
+            - { name: NOTIFICATION_URL, value: "http://notification:8000" }
+            - name: JWT_PRIVATE_KEY
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: JWT_PRIVATE_KEY } }
+            - name: JWT_PUBLIC_KEY
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: JWT_PUBLIC_KEY } }
+            - name: VERIFICATION_PEPPER
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: VERIFICATION_PEPPER } }
+            - name: CPF_ENCRYPTION_KEY
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CPF_ENCRYPTION_KEY } }
+            - name: CPF_HMAC_KEY
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CPF_HMAC_KEY } }
+            - name: MFA_ENCRYPTION_KEY
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: MFA_ENCRYPTION_KEY } }
+            - name: MFA_ENFORCED
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: MFA_ENFORCED } }
+            - name: JWT_ISSUER
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: JWT_ISSUER } }
+            - name: JWT_AUDIENCE
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: JWT_AUDIENCE } }

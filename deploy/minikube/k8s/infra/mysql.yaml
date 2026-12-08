@@ -1,0 +1,95 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: veriditi
+spec:
+  selector:
+    app: mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: veriditi
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          args: ["--default-time-zone=+00:00"]
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: veriditi
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: MYSQL_ROOT_PASSWORD } }
+            - name: DB_MIGRATOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: DB_MIGRATOR_PASSWORD } }
+            - name: AUTH_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: AUTH_DB_PASSWORD } }
+            - name: NOTIFICATION_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: NOTIFICATION_DB_PASSWORD } }
+            - name: PAYMENT_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: PAYMENT_DB_PASSWORD } }
+            - name: STORAGE_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: STORAGE_DB_PASSWORD } }
+            - name: CAPTURE_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_DB_PASSWORD } }
+            - name: LOGS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: LOGS_DB_PASSWORD } }
+          # Mesmo critério do healthcheck do compose: pronto só quando os 7 usuários existem
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - >-
+                  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -N -e
+                  "SELECT COUNT(*) FROM mysql.user WHERE user IN
+                  ('migrator','auth_svc','notification_svc','payment_svc','storage_svc','capture_svc','veriditi_logs_writer')"
+                  | grep -qx 7
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["bash", "-c", "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin -h127.0.0.1 -uroot ping"]
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: mysql-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
