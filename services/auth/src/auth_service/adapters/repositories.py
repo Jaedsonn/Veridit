@@ -19,6 +19,7 @@ from auth_service.domain.entities import (
     VerificationCodeEntity,
 )
 from auth_service.domain.errors import (
+    AlreadyMemberError,
     AlreadyRegisteredError,
     CpfAlreadyRegisteredError,
     EmailAlreadyRegisteredError,
@@ -34,6 +35,7 @@ from auth_service.domain.errors import (
 from auth_service.domain.oab import Oab, OabRegistrationEntity
 from auth_service.models import (
     EmailVerificationCode,
+    MembershipRole,
     MfaChallenge,
     MfaChallengePurpose,
     MfaRecoveryCode,
@@ -45,9 +47,13 @@ from auth_service.models import (
     OabSituationPeriod,
     OabUf,
     OabVerificationStatus,
+    OrganizationMembership,
     PasswordResetToken,
+    PersonTenant,
     RefreshToken,
     RevokeReason,
+    Tenant,
+    TenantKind,
     User,
     UserMfa,
     UserStatus,
@@ -82,7 +88,12 @@ _SQLITE_UNIQUES: Final = {
     "oab_registrations.oab_uf, oab_registrations.verified_number, oab_registrations.oab_kind": (
         "uq_oab_registrations_oab_uf_verified_number_oab_kind"
     ),
+    "organization_memberships.organization_id, organization_memberships.user_id": (
+        "pk_organization_memberships"
+    ),
 }
+# No MySQL a PK aparece como `PRIMARY` (o InnoDB não guarda o nome `pk_*`)
+_MEMBERSHIP_PK: Final = frozenset({"PRIMARY", "pk_organization_memberships"})
 
 
 def _violated_unique(exc: IntegrityError) -> str | None:
@@ -134,6 +145,7 @@ def _to_refresh_entity(model: RefreshToken) -> RefreshTokenEntity:
     return RefreshTokenEntity(
         id=model.id,
         user_id=model.user_id,
+        tenant_id=model.tenant_id,
         token_hash=model.token_hash,
         family_id=model.family_id,
         expires_at=model.expires_at,
@@ -473,6 +485,7 @@ class SqlAlchemyRefreshTokenRepository:
         self,
         *,
         user_id: int,
+        tenant_id: int,
         token_hash: str,
         family_id: uuid.UUID,
         expires_at: datetime,
@@ -482,6 +495,7 @@ class SqlAlchemyRefreshTokenRepository:
     ) -> RefreshTokenEntity:
         record = RefreshToken(
             user_id=user_id,
+            tenant_id=tenant_id,
             token_hash=token_hash,
             family_id=family_id,
             expires_at=expires_at,
@@ -506,6 +520,7 @@ class SqlAlchemyRefreshTokenRepository:
         *,
         current_token_id: int,
         user_id: int,
+        tenant_id: int,
         new_token_hash: str,
         family_id: uuid.UUID,
         expires_at: datetime,
@@ -529,6 +544,7 @@ class SqlAlchemyRefreshTokenRepository:
 
         successor = RefreshToken(
             user_id=user_id,
+            tenant_id=tenant_id,
             token_hash=new_token_hash,
             family_id=family_id,
             expires_at=expires_at,
@@ -1041,3 +1057,74 @@ class SqlAlchemyOabRegistrationRepository:
         )
         await self._finish(commit=commit)
         return await self._load(registration_id)
+
+
+class SqlAlchemyOrganizationRepository:
+    """Implementação SQLAlchemy de `OrganizationRepository` (#103)"""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create_personal_tenant(
+        self, *, user_id: int, now: datetime, commit: bool = False
+    ) -> int:
+        # id explícito = users.id (r2): nunca o AUTO_INCREMENT, que é a faixa das organizações
+        self._session.add(
+            Tenant(id=user_id, kind=TenantKind.PERSON, created_at=now, updated_at=now)
+        )
+        await self._session.flush()
+        self._session.add(
+            PersonTenant(tenant_id=user_id, kind=TenantKind.PERSON, user_id=user_id, created_at=now)
+        )
+        await self._session.flush()
+        if commit:
+            await self._session.commit()
+        return user_id
+
+    async def ensure_personal_tenant(self, *, user_id: int, now: datetime) -> tuple[int, bool]:
+        existing = await self.personal_tenant_of(user_id)
+        if existing is not None:
+            return existing, False
+        try:
+            return await self.create_personal_tenant(user_id=user_id, now=now), True
+        except IntegrityError:
+            # Corrida com outro login: o tenant é determinístico (id = user_id), então já existe
+            await self._session.rollback()
+            created_by_other = await self.personal_tenant_of(user_id)
+            if created_by_other is None:
+                raise
+            return created_by_other, False
+
+    async def personal_tenant_of(self, user_id: int) -> int | None:
+        stmt = select(PersonTenant.tenant_id).where(PersonTenant.user_id == user_id)
+        return await self._session.scalar(stmt)
+
+    async def add_member(
+        self,
+        *,
+        organization_id: int,
+        user_id: int,
+        role: MembershipRole,
+        added_by_user_id: int | None,
+        now: datetime,
+        commit: bool = True,
+    ) -> None:
+        self._session.add(
+            OrganizationMembership(
+                organization_id=organization_id,
+                user_id=user_id,
+                role=role,
+                added_by_user_id=added_by_user_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            if _violated_unique(exc) in _MEMBERSHIP_PK:
+                raise AlreadyMemberError() from exc
+            raise
+        if commit:
+            await self._session.commit()

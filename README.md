@@ -273,6 +273,12 @@ Ao atualizar para a versão com CPF (#60), rode `make keys`, `make reset` e `mak
 a migration `0006` do auth recusa rodar com usuários sem CPF em `users`, e não há
 ambiente implantado com dados a preservar (#17).
 
+Migrations que mudam o cadastro (ex.: a `0010` do auth, tenants da #103): rode
+`docker compose stop auth` antes do `auth-migrate` e suba o auth novo depois. Um
+cadastro feito pelo código antigo durante a migration fica sem tenant pessoal; o
+login e o refresh reparam isso sozinhos (auditoria `auth.tenant.personal_repaired`),
+mas parar o auth evita a janela.
+
 `make down`, `make reset` e `make logs` funcionam mesmo com o `.env` antigo
 (o `.env.example` preenche só as senhas que faltam), para dar para derrubar o
 stack anterior.

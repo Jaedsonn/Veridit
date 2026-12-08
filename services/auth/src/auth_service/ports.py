@@ -19,6 +19,7 @@ from auth_service.domain.entities import (
 )
 from auth_service.domain.oab import Oab, OabRegistrationEntity
 from auth_service.models import (
+    MembershipRole,
     MfaChallengePurpose,
     OabPeriodSituation,
     OabPeriodSource,
@@ -228,6 +229,7 @@ class RefreshTokenRepository(Protocol):
         self,
         *,
         user_id: int,
+        tenant_id: int,
         token_hash: str,
         family_id: uuid.UUID,
         expires_at: datetime,
@@ -235,7 +237,7 @@ class RefreshTokenRepository(Protocol):
         user_agent: str | None,
         now: datetime,
     ) -> RefreshTokenEntity:
-        """Persiste um novo refresh token"""
+        """Persiste um novo refresh token, já no tenant da sessão (#103)"""
 
     async def get_by_hash(self, token_hash: str) -> RefreshTokenEntity | None:
         """Busca um refresh token pelo seu hash SHA-256"""
@@ -245,6 +247,7 @@ class RefreshTokenRepository(Protocol):
         *,
         current_token_id: int,
         user_id: int,
+        tenant_id: int,
         new_token_hash: str,
         family_id: uuid.UUID,
         expires_at: datetime,
@@ -436,3 +439,40 @@ class OabRegistrationRepository(Protocol):
         commit: bool = True,
     ) -> OabRegistrationEntity:
         """Fecha o período aberto e abre outro; sem mudança se a situação for a mesma"""
+
+
+@runtime_checkable
+class OrganizationRepository(Protocol):
+    """Porta dos tenants e vínculos (`tenants`, `person_tenants`, `organizations`,
+    `organization_memberships`, #103; ADR-026/027)
+
+    Nesta issue só o tenant pessoal e o vínculo; criar organização e consultar papel é da #104.
+    """
+
+    async def create_personal_tenant(
+        self, *, user_id: int, now: datetime, commit: bool = False
+    ) -> int:
+        """Cria o tenant `person` e o `person_tenants` com `id = user_id` (invariante com CHECK,
+        r2); devolve o `tenant_id`"""
+
+    async def ensure_personal_tenant(self, *, user_id: int, now: datetime) -> tuple[int, bool]:
+        """Tenant pessoal do usuário, criando-o se faltar (cadastro na janela do deploy, r2)
+
+        Devolve `(tenant_id, criado)`. Sem COMMIT: chamar antes de qualquer outra escrita da
+        transação, porque um 1062 (outra requisição criou antes) desfaz a transação e relê.
+        """
+
+    async def personal_tenant_of(self, user_id: int) -> int | None:
+        """`tenant_id` da conta pessoal do usuário, ou `None` se o invariante foi violado"""
+
+    async def add_member(
+        self,
+        *,
+        organization_id: int,
+        user_id: int,
+        role: MembershipRole,
+        added_by_user_id: int | None,
+        now: datetime,
+        commit: bool = True,
+    ) -> None:
+        """Cria o vínculo; o segundo do mesmo par vira `AlreadyMemberError` (PK)"""

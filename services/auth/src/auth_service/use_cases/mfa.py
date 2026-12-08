@@ -38,6 +38,7 @@ from auth_service.ports import (
     Clock,
     MfaChallengeRepository,
     MfaRepository,
+    OrganizationRepository,
     RefreshTokenRepository,
     SecretCipher,
     TokenIssuer,
@@ -45,6 +46,7 @@ from auth_service.ports import (
     UserRepository,
     VerificationCodeRepository,
 )
+from auth_service.use_cases.personal_tenant import personal_tenant
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 from veriditi_common.notifications import NotificationRequest, NotificationTemplate, Notifier
 
@@ -54,17 +56,25 @@ METHOD_RECOVERY: Final = "recovery_code"
 
 
 class SessionIssuer:
-    """Emite o par access/refresh e audita o login; o fim comum do login com e sem MFA"""
+    """Emite o par access/refresh e audita o login; o fim comum do login com e sem MFA
+
+    Desde a #103 a sessão nasce no tenant pessoal (reparado se faltar). Fica aqui, e não no
+    `AuthenticateUser`, porque só este ponto grava `refresh_tokens`: o login sem MFA, o
+    `VerifyMfa` e o primeiro TOTP pelo `mfa_token` passam por ele. Assim ninguém sem o 2º fator
+    provoca escrita em `tenants`.
+    """
 
     def __init__(
         self,
         refresh_tokens: RefreshTokenRepository,
         tokens: TokenIssuer,
         audit: AuditLogger,
+        orgs: OrganizationRepository,
     ) -> None:
         self._refresh_tokens = refresh_tokens
         self._tokens = tokens
         self._audit = audit
+        self._orgs = orgs
 
     async def issue(
         self,
@@ -74,6 +84,8 @@ class SessionIssuer:
         now: datetime,
         mfa_method: str | None = None,
     ) -> TokenPairResult:
+        # Sem troca de tenant ainda (#105): a sessão abre na conta pessoal
+        tenant_id = await personal_tenant(self._orgs, self._audit, user.id, now, ctx)
         family_id = uuid.uuid4()
         access_token = self._tokens.issue_access_token(
             user_id=user.id, email=user.email, now=now, session_id=family_id
@@ -81,6 +93,7 @@ class SessionIssuer:
         raw_refresh, refresh_hash = self._tokens.generate_refresh_token()
         await self._refresh_tokens.create(
             user_id=user.id,
+            tenant_id=tenant_id,
             token_hash=refresh_hash,
             family_id=family_id,
             expires_at=now + timedelta(days=self._tokens.refresh_ttl_days),

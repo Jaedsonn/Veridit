@@ -3,6 +3,7 @@
 Na #60 (RF22) a conta ganha tipo, CPF cifrado (ADR-024) e, para advogado, a inscrição na OAB.
 Na #64 a inscrição também vai para `oab_registrations` (`pending`, ADR-030), na mesma transação:
 escrita dupla até o contract das colunas `oab_*` de `users` (D-U7).
+Na #103 o cadastro também cria o tenant pessoal (`tenants` + `person_tenants`), na mesma transação.
 """
 
 import uuid
@@ -18,6 +19,7 @@ from auth_service.ports import (
     Clock,
     CpfProtector,
     OabRegistrationRepository,
+    OrganizationRepository,
     PasswordHasher,
     UserRepository,
     VerificationCodeRepository,
@@ -67,8 +69,10 @@ class RegisterUser:
         clock: Clock,
         cpf_protector: CpfProtector,
         oab_registrations: OabRegistrationRepository,
+        orgs: OrganizationRepository,
     ) -> None:
         self._users = users
+        self._orgs = orgs
         self._oab_registrations = oab_registrations
         self._codes = codes
         self._hasher = hasher
@@ -89,8 +93,8 @@ class RegisterUser:
         now = self._clock.now()
         password_hash = self._hasher.hash(cmd.password)
 
-        # Usuário, inscrição na OAB e código de verificação na mesma transação: o COMMIT é o do
-        # código (create_and_invalidate_previous)
+        # Usuário, tenant pessoal, inscrição na OAB e código de verificação na mesma transação: o
+        # COMMIT é o do código (create_and_invalidate_previous)
         user = await self._users.create(
             email=normalized_email,
             name=normalized_name,
@@ -102,6 +106,8 @@ class RegisterUser:
             now=now,
             commit=False,
         )
+        # Todo tenant nasce com o subtipo (§5.14); o banco não garante, o caso de uso sim
+        await self._orgs.create_personal_tenant(user_id=user.id, now=now, commit=False)
         if cmd.oab is not None:
             # Número de outra conta não barra o cadastro: vira reivindicação pendente (D-U6)
             await self._oab_registrations.create(

@@ -82,6 +82,8 @@ class RefreshTokenEntity:
 
     id: int
     user_id: int
+    # Tenant da sessão (#103); NULL só em token anterior à migration 0010, até o contract (#105)
+    tenant_id: int | None
     token_hash: str
     family_id: uuid.UUID
     expires_at: datetime

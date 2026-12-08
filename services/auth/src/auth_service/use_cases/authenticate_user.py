@@ -1,4 +1,11 @@
-"""Casos de uso [S1-09]: Login, rotação de refresh token com detecção de reuso e logout (RF03)"""
+"""Casos de uso [S1-09]: Login, rotação de refresh token com detecção de reuso e logout (RF03)
+
+Desde a #103 a sessão pertence a um tenant: quem grava o tenant pessoal no refresh token é o
+`SessionIssuer` (`use_cases/mfa.py`), fim comum do login com e sem MFA, e a rotação o preserva.
+Usuário sem tenant pessoal (cadastro na janela do deploy) é reparado na emissão da sessão e no
+refresh, com auditoria `auth.tenant.personal_repaired`. As claims `tid`/`trole` no JWT e a troca
+de tenant são da #105.
+"""
 
 import uuid
 from dataclasses import dataclass
@@ -20,12 +27,14 @@ from auth_service.domain.errors import (
 from auth_service.models import RevokeReason, UserStatus
 from auth_service.ports import (
     Clock,
+    OrganizationRepository,
     PasswordHasher,
     RefreshTokenRepository,
     TokenIssuer,
     UserRepository,
 )
 from auth_service.use_cases.mfa import MfaGate, SessionIssuer
+from auth_service.use_cases.personal_tenant import personal_tenant
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 
 
@@ -169,9 +178,11 @@ class RefreshSession:
         tokens: TokenIssuer,
         audit: AuditLogger,
         clock: Clock,
+        orgs: OrganizationRepository,
     ) -> None:
         self._users = users
         self._refresh_tokens = refresh_tokens
+        self._orgs = orgs
         self._tokens = tokens
         self._audit = audit
         self._clock = clock
@@ -236,6 +247,13 @@ class RefreshSession:
         if user is None or user.status != UserStatus.ACTIVE:
             raise InvalidRefreshTokenError()
 
+        # O sucessor fica no tenant da sessão. Token sem tenant só existe se foi emitido entre a
+        # 0010 e o deploy deste código: vai para a conta pessoal, nunca para uma organização (a
+        # #105 remove este fallback junto com o NOT NULL)
+        tenant_id = stored.tenant_id
+        if tenant_id is None:
+            tenant_id = await personal_tenant(self._orgs, self._audit, user.id, now, ctx)
+
         new_raw_refresh, new_refresh_hash = self._tokens.generate_refresh_token()
         expires_at = now + timedelta(days=self._tokens.refresh_ttl_days)
 
@@ -243,6 +261,7 @@ class RefreshSession:
         rotated = await self._refresh_tokens.rotate_token(
             current_token_id=stored.id,
             user_id=user.id,
+            tenant_id=tenant_id,
             new_token_hash=new_refresh_hash,
             family_id=stored.family_id,
             expires_at=expires_at,

@@ -73,7 +73,7 @@ flowchart TD
 
 As setas tracejadas com ponta vazada são "implementa"; as tracejadas simples são "depende de". Todos os casos de uso também recebem `Clock` e `AuditLogger` (omitidos das setas para o diagrama ficar legível). `RegisterUser` e `VerifyEmail` recebem ainda o `Notifier`, e `AuditLogger` e `Notifier` vêm de `veriditi_common`. Faltam do diagrama `ResendVerificationCode`, `RefreshSession` e `LogoutUser`, que seguem o mesmo padrão.
 
-As classes marcadas `<<Sprint 2>>` vêm da demanda de organizações ([ADR-026](adr/0026-bancos-de-dados-com-organizacoes.md), #100): os casos de uso de organização e de membros dependem de uma porta nova, `OrganizationRepository`, `RegisterUser` cria o tenant pessoal do usuário, o login abre a sessão nele e `SwitchTenant` (RF24) troca o contexto ativo da sessão (`refresh_tokens.tenant_id`). O `TokenIssuer` passa a pôr o contexto do tenant no access token (`tid` e `trole`, #105), que o gateway repassa aos serviços como `X-Tenant-Id` e `X-Tenant-Role`. A porta nova não cria camada: as quatro camadas da seção 2 continuam as mesmas.
+As classes marcadas `<<Sprint 2>>` vêm da demanda de organizações ([ADR-026](adr/0026-bancos-de-dados-com-organizacoes.md), #100): os casos de uso de organização e de membros dependem de uma porta nova, `OrganizationRepository`, `RegisterUser` cria o tenant pessoal do usuário, o login abre a sessão nele e `SwitchTenant` (RF24) troca o contexto ativo da sessão (`refresh_tokens.tenant_id`). O `TokenIssuer` passa a pôr o contexto do tenant no access token (`tid` e `trole`, #105), que o gateway repassa aos serviços como `X-Tenant-Id` e `X-Tenant-Role`. A porta nova não cria camada: as quatro camadas da seção 2 continuam as mesmas. Desde a #103 existem `create_personal_tenant`, `personal_tenant_of` e `add_member` (`ports.py`, `SqlAlchemyOrganizationRepository`), usados por `RegisterUser`, `AuthenticateUser` e `RefreshSession`; `get_membership` e a criação de organização chegam na #104.
 
 ```mermaid
 classDiagram
@@ -119,9 +119,10 @@ classDiagram
     }
     class OrganizationRepository {
         <<Protocol>>
+        +create_personal_tenant(user_id)
+        +personal_tenant_of(user_id)
         +add_member(org_id, user_id, role)
         +get_membership(org_id, user_id)
-        +personal_tenant_of(user_id)
     }
     class Clock {
         <<Protocol>>

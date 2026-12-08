@@ -17,6 +17,7 @@ from auth_service.adapters.repositories import (
     SqlAlchemyMfaChallengeRepository,
     SqlAlchemyMfaRepository,
     SqlAlchemyOabRegistrationRepository,
+    SqlAlchemyOrganizationRepository,
     SqlAlchemyPasswordResetTokenRepository,
     SqlAlchemyRefreshTokenRepository,
     SqlAlchemyUserRepository,
@@ -35,6 +36,7 @@ from auth_service.ports import (
     MfaChallengeRepository,
     MfaRepository,
     OabRegistrationRepository,
+    OrganizationRepository,
     PasswordHasher,
     PasswordResetTokenRepository,
     RefreshTokenRepository,
@@ -199,10 +201,15 @@ def get_oab_registration_repository(session: SessionDep) -> OabRegistrationRepos
     return SqlAlchemyOabRegistrationRepository(session)
 
 
+def get_organization_repository(session: SessionDep) -> OrganizationRepository:
+    return SqlAlchemyOrganizationRepository(session)
+
+
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
 MfaRepoDep = Annotated[MfaRepository, Depends(get_mfa_repository)]
 ChallengeRepoDep = Annotated[MfaChallengeRepository, Depends(get_mfa_challenge_repository)]
 OabRepoDep = Annotated[OabRegistrationRepository, Depends(get_oab_registration_repository)]
+OrgRepoDep = Annotated[OrganizationRepository, Depends(get_organization_repository)]
 CodeRepoDep = Annotated[VerificationCodeRepository, Depends(get_verification_code_repository)]
 RefreshRepoDep = Annotated[RefreshTokenRepository, Depends(get_refresh_token_repository)]
 ResetRepoDep = Annotated[PasswordResetTokenRepository, Depends(get_password_reset_token_repository)]
@@ -219,6 +226,7 @@ def get_register_user_use_case(
     clock: ClockDep,
     cpf_protector: CpfProtectorDep,
     oab_registrations: OabRepoDep,
+    orgs: OrgRepoDep,
 ) -> RegisterUser:
     return RegisterUser(
         users=users,
@@ -231,6 +239,7 @@ def get_register_user_use_case(
         clock=clock,
         cpf_protector=cpf_protector,
         oab_registrations=oab_registrations,
+        orgs=orgs,
     )
 
 
@@ -274,9 +283,9 @@ def get_resend_code_use_case(
 
 
 def get_session_issuer(
-    refresh_tokens: RefreshRepoDep, tokens: TokenIssuerDep, audit: AuditLoggerDep
+    refresh_tokens: RefreshRepoDep, tokens: TokenIssuerDep, audit: AuditLoggerDep, orgs: OrgRepoDep
 ) -> SessionIssuer:
-    return SessionIssuer(refresh_tokens=refresh_tokens, tokens=tokens, audit=audit)
+    return SessionIssuer(refresh_tokens=refresh_tokens, tokens=tokens, audit=audit, orgs=orgs)
 
 
 def get_mfa_gate(
@@ -395,6 +404,7 @@ def get_refresh_session_use_case(
     tokens: TokenIssuerDep,
     audit: AuditLoggerDep,
     clock: ClockDep,
+    orgs: OrgRepoDep,
 ) -> RefreshSession:
     return RefreshSession(
         users=users,
@@ -402,6 +412,7 @@ def get_refresh_session_use_case(
         tokens=tokens,
         audit=audit,
         clock=clock,
+        orgs=orgs,
     )
 
 

@@ -1,4 +1,4 @@
-"""Modelos ORM do serviço `auth` (`users`, códigos, refresh e tokens de redefinição de senha)"""
+"""Modelos ORM do serviço `auth`: usuários, sessões, OAB e tenants (§5 de docs/banco-de-dados.md)"""
 
 import enum
 import uuid
@@ -10,6 +10,7 @@ from sqlalchemy import (
     Computed,
     Date,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     SmallInteger,
     String,
@@ -227,6 +228,26 @@ class EmailVerificationCode(Base):
     )
 
 
+# Faixas disjuntas de `tenants.id` (#103 r2): o tenant pessoal tem `id = users.id` por invariante
+# (CHECK), abaixo do piso; organizações usam o AUTO_INCREMENT a partir do piso. 10^15 fica abaixo
+# de 2^53, então o id continua exato em JSON/JS
+ORG_TENANT_ID_FLOOR = 1_000_000_000_000_000
+
+
+class TenantKind(enum.StrEnum):
+    """Subtipo do tenant (§5.14): pessoa física (conta pessoal) ou organização (PJ)"""
+
+    PERSON = "person"
+    LEGAL_ENTITY = "legal_entity"
+
+
+class MembershipRole(enum.StrEnum):
+    """Papel numa organização (ADR-026, D-U1); vira `veriditi_common.tenancy.Role` na #102"""
+
+    ADMIN = "admin"
+    MEMBER = "member"
+
+
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
     __table_args__ = (
@@ -235,6 +256,8 @@ class RefreshToken(Base):
             name="revocation_consistent",
         ),
         Index(None, "user_id", "revoked_at"),
+        # Atende a FK e "remover membro revoga as sessões dele no tenant" (#104/#105)
+        Index(None, "tenant_id", "user_id"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
@@ -242,6 +265,10 @@ class RefreshToken(Base):
         BigInteger(),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
+    )
+    # Tenant da sessão (#103): NULL só até o contract da #105
+    tenant_id: Mapped[int | None] = mapped_column(
+        BigInteger(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=True
     )
     token_hash: Mapped[str] = mapped_column(HashHex(), unique=True, nullable=False)
     family_id: Mapped[uuid.UUID] = mapped_column(UUIDStr(), nullable=False)
@@ -473,4 +500,122 @@ class OabSituationPeriod(Base):
     open_of_registration_id: Mapped[int | None] = mapped_column(
         BigInteger(),
         Computed("CASE WHEN valid_to IS NULL THEN oab_registration_id END", persisted=True),
+    )
+
+
+class Tenant(Base):
+    """Supertipo do dono dos dados (§5.14): todo tenant tem exatamente um subtipo"""
+
+    __tablename__ = "tenants"
+    # Alvo das FKs compostas (id, kind) dos subtipos: o subtipo não aponta para o outro kind
+    __table_args__ = (UniqueConstraint("id", "kind"),)
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    kind: Mapped[TenantKind] = mapped_column(str_enum(TenantKind, "kind"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow(), nullable=False
+    )
+
+
+class PersonTenant(Base):
+    """Conta pessoal: o dono é `admin` implícito, sem linha em `organization_memberships`"""
+
+    __tablename__ = "person_tenants"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "kind"], ["tenants.id", "tenants.kind"], ondelete="RESTRICT"
+        ),
+        CheckConstraint("kind = 'person'", name="kind_is_person"),
+        # Só no MySQL, como na migration: o SQLite dos testes usa o sentinela do conftest
+        CheckConstraint("tenant_id = user_id", name="tenant_id_is_user_id").ddl_if(dialect="mysql"),
+        CheckConstraint(f"tenant_id < {ORG_TENANT_ID_FLOOR}", name="personal_range").ddl_if(
+            dialect="mysql"
+        ),
+    )
+
+    tenant_id: Mapped[int] = mapped_column(BigInteger(), primary_key=True, autoincrement=False)
+    kind: Mapped[TenantKind] = mapped_column(
+        str_enum(TenantKind, "kind"),
+        default=TenantKind.PERSON,
+        server_default=TenantKind.PERSON.value,
+        nullable=False,
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), unique=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+
+
+class Organization(Base):
+    """Organização (PJ) com CNPJ; os vínculos ficam em `organization_memberships` (#104)"""
+
+    __tablename__ = "organizations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "kind"], ["tenants.id", "tenants.kind"], ondelete="RESTRICT"
+        ),
+        CheckConstraint("kind = 'legal_entity'", name="kind_is_legal_entity"),
+        # CNPJ alfanumérico (IN RFB 2.229/2024); o SQLite não tem REGEXP_LIKE. O dígito
+        # verificador é do domínio
+        CheckConstraint(
+            "REGEXP_LIKE(cnpj, '^[0-9A-Z]{12}[0-9]{2}$', 'c')", name="cnpj_format"
+        ).ddl_if(dialect="mysql"),
+        CheckConstraint(f"tenant_id >= {ORG_TENANT_ID_FLOOR}", name="org_range").ddl_if(
+            dialect="mysql"
+        ),
+    )
+
+    tenant_id: Mapped[int] = mapped_column(BigInteger(), primary_key=True, autoincrement=False)
+    kind: Mapped[TenantKind] = mapped_column(
+        str_enum(TenantKind, "kind"),
+        default=TenantKind.LEGAL_ENTITY,
+        server_default=TenantKind.LEGAL_ENTITY.value,
+        nullable=False,
+    )
+    cnpj: Mapped[str] = mapped_column(ascii_string(14, fixed=True), unique=True, nullable=False)
+    legal_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    trade_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_by_user_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow(), nullable=False
+    )
+
+
+class OrganizationMembership(Base):
+    """Vínculo pessoa × organização; um por par (PK). Remover o membro é DELETE (§7)"""
+
+    __tablename__ = "organization_memberships"
+    __table_args__ = (Index(None, "user_id"),)
+
+    organization_id: Mapped[int] = mapped_column(
+        BigInteger(),
+        ForeignKey("organizations.tenant_id", ondelete="RESTRICT"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger(),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    role: Mapped[MembershipRole] = mapped_column(str_enum(MembershipRole, "role"), nullable=False)
+    added_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow(), nullable=False
     )

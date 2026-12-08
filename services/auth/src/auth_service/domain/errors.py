@@ -288,3 +288,13 @@ class InvalidOabReviewError(DomainError):
 
     def __init__(self, message: str) -> None:
         super().__init__(code="invalid_oab_review", message=message)
+
+
+class AlreadyMemberError(DomainError):
+    """A pessoa já tem vínculo com a organização (PK de `organization_memberships`, #103)
+
+    Pronto para o `409 already_member` da API de membros (#104).
+    """
+
+    def __init__(self) -> None:
+        super().__init__(code="already_member", message="Esta pessoa já é membro da organização.")

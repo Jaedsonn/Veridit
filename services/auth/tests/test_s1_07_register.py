@@ -17,6 +17,7 @@ from auth_service.adapters.cpf_protector import AesGcmCpfProtector
 from auth_service.adapters.password_hasher import Argon2PasswordHasher
 from auth_service.adapters.repositories import (
     SqlAlchemyOabRegistrationRepository,
+    SqlAlchemyOrganizationRepository,
     SqlAlchemyUserRepository,
     SqlAlchemyVerificationCodeRepository,
 )
@@ -34,6 +35,9 @@ from auth_service.models import (
     OabSituationPeriod,
     OabUf,
     OabVerificationStatus,
+    PersonTenant,
+    Tenant,
+    TenantKind,
     User,
     UserStatus,
     UserType,
@@ -84,6 +88,7 @@ def _use_case(
         clock=FakeClock(),
         cpf_protector=cpf_protector,
         oab_registrations=SqlAlchemyOabRegistrationRepository(session),
+        orgs=SqlAlchemyOrganizationRepository(session),
     )
 
 
@@ -382,6 +387,10 @@ async def test_failure_before_commit_leaves_neither_user_nor_registration(
     async with db.session_factory() as session:
         assert await session.scalar(select(func.count()).select_from(User)) == 0
         assert await session.scalar(select(func.count()).select_from(OabRegistration)) == 0
+        # Nem o tenant pessoal (#103): cadastro, tenant e código saem juntos
+        personal = select(func.count()).where(Tenant.kind == TenantKind.PERSON)
+        assert await session.scalar(personal) == 0
+        assert await session.scalar(select(func.count()).select_from(PersonTenant)) == 0
 
 
 @pytest.mark.parametrize(
