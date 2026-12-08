@@ -13,8 +13,8 @@ from alembic.config import Config
 from sqlalchemy import URL
 
 from auth_service.adapters.repositories import SqlAlchemyOrganizationRepository
-from auth_service.models import ORG_TENANT_ID_FLOOR
 from veriditi_common.db import Database
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR
 
 pytestmark = pytest.mark.mysql
 

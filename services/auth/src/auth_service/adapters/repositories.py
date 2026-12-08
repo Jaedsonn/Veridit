@@ -35,7 +35,6 @@ from auth_service.domain.errors import (
 from auth_service.domain.oab import Oab, OabRegistrationEntity
 from auth_service.models import (
     EmailVerificationCode,
-    MembershipRole,
     MfaChallenge,
     MfaChallengePurpose,
     MfaRecoveryCode,
@@ -60,6 +59,7 @@ from auth_service.models import (
     UserType,
     VerificationPurpose,
 )
+from veriditi_common.tenancy import Role
 
 # Único lugar que traduz UNIQUE violado em erro de domínio por campo (a #61 muda só aqui)
 _DUPLICATE_ERRORS: Final[dict[str, Callable[[str], AlreadyRegisteredError]]] = {
@@ -1104,7 +1104,7 @@ class SqlAlchemyOrganizationRepository:
         *,
         organization_id: int,
         user_id: int,
-        role: MembershipRole,
+        role: Role,
         added_by_user_id: int | None,
         now: datetime,
         commit: bool = True,

@@ -19,7 +19,6 @@ from auth_service.domain.entities import (
 )
 from auth_service.domain.oab import Oab, OabRegistrationEntity
 from auth_service.models import (
-    MembershipRole,
     MfaChallengePurpose,
     OabPeriodSituation,
     OabPeriodSource,
@@ -30,6 +29,7 @@ from auth_service.models import (
     UserType,
     VerificationPurpose,
 )
+from veriditi_common.tenancy import Role
 
 
 @runtime_checkable
@@ -470,7 +470,7 @@ class OrganizationRepository(Protocol):
         *,
         organization_id: int,
         user_id: int,
-        role: MembershipRole,
+        role: Role,
         added_by_user_id: int | None,
         now: datetime,
         commit: bool = True,

@@ -31,6 +31,7 @@ from veriditi_common.db_types import (
     str_enum,
     utcnow,
 )
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR, Role
 
 
 class Base(DeclarativeBase):
@@ -228,24 +229,11 @@ class EmailVerificationCode(Base):
     )
 
 
-# Faixas disjuntas de `tenants.id` (#103 r2): o tenant pessoal tem `id = users.id` por invariante
-# (CHECK), abaixo do piso; organizações usam o AUTO_INCREMENT a partir do piso. 10^15 fica abaixo
-# de 2^53, então o id continua exato em JSON/JS
-ORG_TENANT_ID_FLOOR = 1_000_000_000_000_000
-
-
 class TenantKind(enum.StrEnum):
     """Subtipo do tenant (§5.14): pessoa física (conta pessoal) ou organização (PJ)"""
 
     PERSON = "person"
     LEGAL_ENTITY = "legal_entity"
-
-
-class MembershipRole(enum.StrEnum):
-    """Papel numa organização (ADR-026, D-U1); vira `veriditi_common.tenancy.Role` na #102"""
-
-    ADMIN = "admin"
-    MEMBER = "member"
 
 
 class RefreshToken(Base):
@@ -609,7 +597,7 @@ class OrganizationMembership(Base):
         primary_key=True,
         autoincrement=False,
     )
-    role: Mapped[MembershipRole] = mapped_column(str_enum(MembershipRole, "role"), nullable=False)
+    role: Mapped[Role] = mapped_column(str_enum(Role, "role"), nullable=False)
     added_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )

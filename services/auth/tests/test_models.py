@@ -8,7 +8,6 @@ from sqlalchemy.exc import IntegrityError
 from auth_service.models import (
     Base,
     EmailVerificationCode,
-    MembershipRole,
     OabKind,
     OabRegistration,
     OabUf,
@@ -24,6 +23,7 @@ from auth_service.models import (
 )
 from veriditi_common.db import Database
 from veriditi_common.db_types import utcnow
+from veriditi_common.tenancy import Role
 
 OAB = ("12345", OabUf.BA, OabKind.PRINCIPAL)
 
@@ -186,7 +186,7 @@ def test_tenant_tables_follow_the_ddl_of_section_5_11() -> None:
         "ix_organization_memberships_user_id",
     } <= names(OrganizationMembership)
     # Só admin e member (D-U1); sem viewer
-    assert [role.value for role in MembershipRole] == ["admin", "member"]
+    assert [role.value for role in Role] == ["admin", "member"]
 
 
 def test_cnpj_check_is_created_only_on_mysql() -> None:

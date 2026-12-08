@@ -22,11 +22,12 @@ from auth_service.adapters.password_hasher import Argon2PasswordHasher
 from auth_service.adapters.token_issuer import PyJwtTokenIssuer
 from auth_service.config import Settings
 from auth_service.main import create_app
-from auth_service.models import ORG_TENANT_ID_FLOOR, Base, Tenant, TenantKind
+from auth_service.models import Base, Tenant, TenantKind
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.logging import configure_logging
 from veriditi_common.notifications import InMemoryNotifier
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR
 
 # O --import-mode=importlib não põe a pasta dos testes no sys.path; o auth_test_data precisa
 sys.path.insert(0, str(Path(__file__).parent))

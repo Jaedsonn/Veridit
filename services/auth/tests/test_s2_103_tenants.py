@@ -25,8 +25,6 @@ from auth_service.config import Settings
 from auth_service.domain.errors import AlreadyMemberError
 from auth_service.main import create_app
 from auth_service.models import (
-    ORG_TENANT_ID_FLOOR,
-    MembershipRole,
     Organization,
     OrganizationMembership,
     PersonTenant,
@@ -37,6 +35,7 @@ from auth_service.models import (
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.notifications import InMemoryNotifier
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR, Role
 
 from .conftest import RenderedLogs
 
@@ -232,14 +231,14 @@ async def test_second_membership_of_the_same_pair_is_already_member(
         await orgs.add_member(
             organization_id=org,
             user_id=admin,
-            role=MembershipRole.ADMIN,
+            role=Role.ADMIN,
             added_by_user_id=None,
             now=NOW,
         )
         await orgs.add_member(
             organization_id=org,
             user_id=member,
-            role=MembershipRole.MEMBER,
+            role=Role.MEMBER,
             added_by_user_id=admin,
             now=NOW,
         )
@@ -247,7 +246,7 @@ async def test_second_membership_of_the_same_pair_is_already_member(
             await orgs.add_member(
                 organization_id=org,
                 user_id=member,
-                role=MembershipRole.ADMIN,
+                role=Role.ADMIN,
                 added_by_user_id=admin,
                 now=NOW,
             )
@@ -258,7 +257,7 @@ async def test_second_membership_of_the_same_pair_is_already_member(
                 OrganizationMembership.user_id
             )
         )
-        assert rows.all() == [(admin, MembershipRole.ADMIN), (member, MembershipRole.MEMBER)]
+        assert rows.all() == [(admin, Role.ADMIN), (member, Role.MEMBER)]
 
 
 async def test_subtype_cannot_point_to_a_tenant_of_the_other_kind(

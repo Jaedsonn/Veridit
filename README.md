@@ -862,6 +862,42 @@ a troca de senha encerrar as outras sessões e manter a atual. `X-User-Email` va
 Starlette lê em latin-1, então quem precisar do e-mail Unicode faz
 `value.encode("latin-1").decode()`.
 
+**Contexto do tenant (#102).** Os serviços leem o usuário e o tenant com `CurrentUserDep` ou
+`require_permission` de [`veriditi_common.security`](libs/python/common/src/veriditi_common/security.py),
+sempre **depois** do token interno. Os headers `X-Tenant-*` estão em `INTERNAL_HEADERS`: o gateway
+os apaga do cliente e da resposta. Até a #106 o gateway ainda não os injeta.
+
+| Header | Origem | Formato | Ausente | Inválido |
+|---|---|---|---|---|
+| `X-Internal-Token` | segredo do gateway | string | 401 | 401 |
+| `X-User-Id` | claim `sub` | BIGINT > 0, abaixo de 10^15 | 401 | 401 |
+| `X-Tenant-Id` | claim `tid` (#105/#106) | BIGINT > 0; < 10^15 pessoal (= `X-User-Id`), >= 10^15 organização | os dois ausentes → contexto pessoal (`tenant_id = user_id`, `admin`) | 401 |
+| `X-Tenant-Role` | claim `trole` | `admin` \| `member` (case-sensitive) | idem | 401 |
+
+Só um dos dois headers, papel desconhecido, tenant pessoal de outro usuário ou tenant pessoal com
+`member` dão 401. O log `tenant_context_rejected` leva só o motivo. A regra é
+`build_tenant_context`, em [`tenancy.py`](libs/python/common/src/veriditi_common/tenancy.py), que o
+gateway vai reutilizar na #106. Pelo mapeamento acima, esse 401 chega à web como
+`502 upstream_auth_failed`, porque header inconsistente é erro de configuração da pilha.
+
+A matriz papel → permissão fica num lugar só (ADR-026), `ROLE_PERMISSIONS` em `tenancy.py`:
+
+| Permissão | `admin` | `member` |
+|---|:-:|:-:|
+| `members:manage` | sim | não |
+| `credits:purchase` | sim | não |
+| `credits:view` | sim | sim |
+| `evidence:create` | sim | sim |
+| `evidence:view` | sim | sim |
+
+**O serviço checa permissão, nunca o papel:**
+`Depends(require_permission(Permission.EVIDENCE_CREATE))` dá 401 antes (token, usuário ou tenant
+inválidos) e 403 `forbidden` depois. Um nome de permissão errado falha na importação. Num tenant de
+organização a lib não consulta banco: confia na claim que o auth emitiu conferindo o vínculo (#105).
+Um id de organização inexistente deve virar 404/403 no serviço. **Risco conhecido:** o token interno
+é um só para todos os serviços, então quem o tem forja qualquer usuário, tenant ou papel. A
+alternativa é mTLS ou um token por serviço, fora do escopo da #102.
+
 **IP real.** O `X-Forwarded-For` só vale quando a conexão vem de um proxy em
 `TRUSTED_PROXIES` (CIDRs separados por vírgula), lido da direita para a
 esquerda. Vazio (padrão do `make dev`): o XFF é ignorado. No compose, o padrão

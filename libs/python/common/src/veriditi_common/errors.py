@@ -57,6 +57,11 @@ class UnauthorizedError(AppError):
         super().__init__(401, "unauthorized", message)
 
 
+class ForbiddenError(AppError):
+    def __init__(self, message: str = "Acesso negado.") -> None:
+        super().__init__(403, "forbidden", message)
+
+
 def http_error_body(status_code: int) -> dict[str, Any]:
     return error_body(*_HTTP_ERRORS.get(status_code, _DEFAULT_HTTP_ERROR))
 

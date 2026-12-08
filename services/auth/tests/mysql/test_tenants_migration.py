@@ -12,7 +12,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 
-from auth_service.models import ORG_TENANT_ID_FLOOR
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR
 
 pytestmark = pytest.mark.mysql
 
