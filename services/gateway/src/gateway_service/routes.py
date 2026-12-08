@@ -80,6 +80,14 @@ ROUTES: Final[tuple[Route, ...]] = (
     Route("/api/auth/logout", "auth", "/auth/logout", public=False),
     Route("/api/me", "auth", "/me", public=False, methods=frozenset({"GET", "PATCH"})),
     Route("/api/me/password", "auth", "/me/password", public=False),
+    # Inscrições na OAB do próprio advogado (#64): lista e acrescenta (pendente até o operador)
+    Route(
+        "/api/me/oab-registrations",
+        "auth",
+        "/me/oab-registrations",
+        public=False,
+        methods=frozenset({"GET", "POST"}),
+    ),
     # Sessão aberta sem MFA (MFA_ENFORCED=false): a web obriga a configurar (#20)
     Route(
         "/api/me/mfa/totp/setup",

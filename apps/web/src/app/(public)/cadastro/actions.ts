@@ -16,13 +16,15 @@ const API_FIELDS: Record<string, string> = {
   oab: "oabNumber",
   "oab.number": "oabNumber",
   "oab.uf": "oabUf",
-  "oab.kind": "oabKind",
+  "oab.kind": "oabNumber",
 };
 
-/** O 409 vem com um `code` por campo (#60); o de e-mail mantém o alerta com links. */
+/**
+ * O 409 vem com um `code` por campo (#60); o de e-mail mantém o alerta com links. A OAB de
+ * outra conta não dá 409: vira reivindicação pendente para o operador (#64, D-U6).
+ */
 const CONFLICT_FIELDS: Record<string, string> = {
   cpf_already_registered: "cpf",
-  oab_already_registered: "oabNumber",
 };
 
 export async function registerAction(_prev: FormState, form: FormData): Promise<FormState> {
@@ -32,7 +34,7 @@ export async function registerAction(_prev: FormState, form: FormData): Promise<
     return { status: "error", fieldErrors: fieldErrorsOf(parsed.error), values: publicValues(values) };
   }
 
-  const { name, email, password, userType, cpf, oabNumber, oabUf, oabKind } = parsed.data;
+  const { name, email, password, userType, cpf, oabNumber, oabUf } = parsed.data;
   const res = await gatewayFetch("/api/auth/register", {
     method: "POST",
     auth: false,
@@ -42,7 +44,8 @@ export async function registerAction(_prev: FormState, form: FormData): Promise<
       password,
       user_type: userType,
       cpf,
-      ...(userType === "lawyer" ? { oab: { number: oabNumber, uf: oabUf, kind: oabKind } } : {}),
+      // No cadastro a categoria é sempre a principal (#64, D-U8a)
+      ...(userType === "lawyer" ? { oab: { number: oabNumber, uf: oabUf, kind: "principal" } } : {}),
     },
   });
 

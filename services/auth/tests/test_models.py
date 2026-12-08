@@ -6,17 +6,24 @@ from auth_test_data import user_columns
 from sqlalchemy.exc import IntegrityError
 
 from auth_service.models import (
+    Base,
     EmailVerificationCode,
     OabKind,
+    OabRegistration,
     OabUf,
+    Organization,
+    OrganizationMembership,
     PasswordResetToken,
+    PersonTenant,
     RefreshToken,
     RevokeReason,
+    Tenant,
     User,
     UserType,
 )
 from veriditi_common.db import Database
 from veriditi_common.db_types import utcnow
+from veriditi_common.tenancy import Role
 
 OAB = ("12345", OabUf.BA, OabKind.PRINCIPAL)
 
@@ -53,10 +60,17 @@ def test_constraints_follow_naming_convention() -> None:
         "pk_users",
         "uq_users_email",
         "uq_users_cpf_hmac",
-        "uq_users_oab_uf_oab_number",
         "ck_users_active_requires_verified",
         "ck_users_oab_matches_type",
     } <= user_names
+    # Saiu na 0009 (#64, D-U6)
+    assert "uq_users_oab_uf_oab_number" not in user_names
+    assert {
+        "uq_oab_registrations_oab_uf_verified_number_oab_kind",
+        "uq_oab_registrations_claim_user_id_oab_uf_oab_number_oab_kind",
+        "uq_oab_registrations_active_of_user_id_oab_uf",
+        "uq_oab_registrations_principal_of_user_id",
+    } <= {c.name for c in OabRegistration.__table__.constraints}
     assert {
         "pk_email_verification_codes",
         "fk_email_verification_codes_user_id_users",
@@ -68,6 +82,11 @@ def test_constraints_follow_naming_convention() -> None:
         "fk_refresh_tokens_user_id_users",
         "ck_refresh_tokens_revocation_consistent",
     } <= refresh_names
+    # Tenant da sessão (#103): FK e índice (tenant_id, user_id) para revogar por tenant
+    assert "fk_refresh_tokens_tenant_id_tenants" in refresh_names
+    assert "ix_refresh_tokens_tenant_id_user_id" in {
+        ix.name for ix in RefreshToken.__table__.indexes
+    }
     assert {
         "pk_password_reset_tokens",
         "uq_password_reset_tokens_token_hash",
@@ -107,18 +126,13 @@ async def test_duplicate_cpf_hmac_is_rejected(db: Database) -> None:
             await session.commit()
 
 
-async def test_same_oab_number_in_other_uf_is_allowed(db: Database) -> None:
+async def test_same_oab_in_two_accounts_is_accepted_in_users(db: Database) -> None:
+    # Desde a 0009 (#64): a disputa vira reivindicação em oab_registrations, não 1062 em users
     lawyer = UserType.LAWYER
     async with db.session_factory() as session:
         session.add(User(**user_columns("a@example.com", user_type=lawyer, oab=OAB)))
-        session.add(
-            User(**user_columns("b@example.com", user_type=lawyer, oab=("12345", OabUf.SP, OAB[2])))
-        )
-        await session.commit()
-
         session.add(User(**user_columns("c@example.com", user_type=lawyer, oab=OAB)))
-        with pytest.raises(IntegrityError, match="users.oab_uf, users.oab_number"):
-            await session.commit()
+        await session.commit()
 
 
 async def test_many_common_users_have_null_oab(db: Database) -> None:
@@ -141,3 +155,44 @@ async def test_check_requires_oab_iff_lawyer(db: Database, user_type: UserType, 
         session.add(User(**user_columns("x@example.com", user_type=user_type, oab=oab)))
         with pytest.raises(IntegrityError, match="ck_users_oab_matches_type"):
             await session.commit()
+
+
+def test_tenant_tables_follow_the_ddl_of_section_5_11() -> None:
+    def names(model: type[Base]) -> set[str | None]:
+        table = model.__table__
+        return {c.name for c in table.constraints} | {ix.name for ix in table.indexes}
+
+    assert {"pk_tenants", "uq_tenants_id_kind"} <= names(Tenant)
+    assert {
+        "pk_person_tenants",
+        "uq_person_tenants_user_id",
+        "fk_person_tenants_tenant_id_kind_tenants",
+        "fk_person_tenants_user_id_users",
+        "ck_person_tenants_kind_is_person",
+    } <= names(PersonTenant)
+    assert {
+        "pk_organizations",
+        "uq_organizations_cnpj",
+        "fk_organizations_tenant_id_kind_tenants",
+        "fk_organizations_created_by_user_id_users",
+        "ck_organizations_kind_is_legal_entity",
+        "ck_organizations_cnpj_format",
+    } <= names(Organization)
+    assert {
+        "pk_organization_memberships",
+        "fk_organization_memberships_organization_id_organizations",
+        "fk_organization_memberships_user_id_users",
+        "fk_organization_memberships_added_by_user_id_users",
+        "ix_organization_memberships_user_id",
+    } <= names(OrganizationMembership)
+    # Só admin e member (D-U1); sem viewer
+    assert [role.value for role in Role] == ["admin", "member"]
+
+
+def test_cnpj_check_is_created_only_on_mysql() -> None:
+    from sqlalchemy.dialects import mysql, sqlite
+    from sqlalchemy.schema import CreateTable
+
+    table = Organization.__table__
+    assert "REGEXP_LIKE" in str(CreateTable(table).compile(dialect=mysql.dialect()))
+    assert "REGEXP_LIKE" not in str(CreateTable(table).compile(dialect=sqlite.dialect()))

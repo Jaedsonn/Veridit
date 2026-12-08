@@ -1,14 +1,7 @@
 import { z } from "zod";
 
 import { cpfDigits } from "@/lib/validation/cpf";
-import {
-  OAB_KIND_MESSAGE,
-  OAB_NUMBER_MESSAGE,
-  OAB_UF_MESSAGE,
-  isOabKind,
-  isOabNumber,
-  isOabUf,
-} from "@/lib/validation/oab";
+import { OAB_NUMBER_MESSAGE, OAB_UF_MESSAGE, isOabNumber, isOabUf } from "@/lib/validation/oab";
 
 /**
  * Schemas compartilhados entre o formulário (cliente) e a Server Action (servidor).
@@ -64,8 +57,9 @@ function isLawyer(payload: z.core.ParsePayload) {
 }
 
 /**
- * Discriminado pelo `userType`: advogado precisa dos três campos da OAB. Os campos
- * ficam planos no formulário e a Server Action monta o `oab` aninhado da API.
+ * Discriminado pelo `userType`: advogado precisa do número e da UF da OAB; a categoria do
+ * cadastro é sempre principal (#64, D-U8a). Os campos ficam planos no formulário e a
+ * Server Action monta o `oab` aninhado da API.
  */
 export const registerSchema = z
   .object({
@@ -82,7 +76,6 @@ export const registerSchema = z
       .transform((v) => cpfDigits(v) ?? ""),
     oabNumber: z.string().optional(),
     oabUf: z.string().optional(),
-    oabKind: z.string().optional(),
     terms: z.literal("on", "Você precisa aceitar os termos de uso."),
   })
   .refine((d) => d.password === d.confirmPassword, {
@@ -95,12 +88,13 @@ export const registerSchema = z
     message: OAB_NUMBER_MESSAGE,
     when: isLawyer,
   })
-  .refine((d) => isOabUf(d.oabUf), { path: ["oabUf"], message: OAB_UF_MESSAGE, when: isLawyer })
-  .refine((d) => isOabKind(d.oabKind), {
-    path: ["oabKind"],
-    message: OAB_KIND_MESSAGE,
-    when: isLawyer,
-  });
+  .refine((d) => isOabUf(d.oabUf), { path: ["oabUf"], message: OAB_UF_MESSAGE, when: isLawyer });
+
+/** Inscrição suplementar do perfil (#64, D-U8b); a categoria a Server Action fixa. */
+export const oabRegistrationSchema = z.object({
+  oabNumber: z.string("Informe o número da OAB.").refine(isOabNumber, OAB_NUMBER_MESSAGE),
+  oabUf: z.string("Escolha a UF da seccional.").refine(isOabUf, OAB_UF_MESSAGE),
+});
 
 export const verifyEmailSchema = z.object({
   email: emailSchema,

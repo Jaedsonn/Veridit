@@ -2,6 +2,7 @@
 
 > **Fontes:** documento "Estruturação do Veridit" (Trabalho II de MATA62), transcrito nas [ADRs 001–013](adr/README.md), que dá a numeração RF01–RF21; e o **Documento de Requisitos** v01.00 (REQ01–REQ15, Apêndice A e decisões D1/D2), mapeado para os RFs na [seção 9](#9-rastreabilidade-com-o-documento-de-requisitos).
 > **Planejamento:** épico #40; milestones *Sprint 1 – 30% dos requisitos* e *Sprint 2 – 70% restantes*.
+> **Nova demanda (2026-12-01):** organizações, papéis e isolamento por tenant (épico #114; [ADR-026](adr/0026-bancos-de-dados-com-organizacoes.md), [ADR-027](adr/0027-adicao-organizacoes-banco-de-dados.md), [ADR-028](adr/0028-justificativa-ausencia-do-novo-requisito-4.md)). Gera RF23–RF26 e RNF09.
 > **Status conferido em:** 2026-11-19, contra o código da `main` (`918a4e8`) e o stack rodando com `make up`. Atualize as colunas de status no fim da sprint (ver [seção 8](#8-como-manter-este-documento)).
 
 Este documento é a fonte da verdade do escopo. Use os IDs (`RF01`, `RNF03`…) nos títulos de issues e PRs para manter a rastreabilidade.
@@ -22,16 +23,18 @@ Entregar a **fundação** sobre a qual todo o resto se apoia: identidade (Autent
 
 | Sprint | RFs | Quantidade | % |
 |---|---|---|---|
-| **1** | RF01, RF02, RF03, RF05, RF06, RF07, RF08 (sandbox), RF10 (parcial), RF11 (parcial), RF18, RF21, RF22 | **12 de 23** | **52,2%** |
-| 2 | RF04, RF08 (provedor real e Mercado Pago), RF09, RF10 (restante), RF11 (restante), RF12–RF17, RF19, RF20, RF27 | 11 de 23 | 47,8% |
+| **1** | RF01, RF02, RF03, RF05, RF06, RF07, RF08 (sandbox), RF10 (parcial), RF11 (parcial), RF18, RF21, RF22 | **12 de 27** | **44,4%** |
+| 2 | RF04, RF08 (provedor real e Mercado Pago), RF09, RF10 (restante), RF11 (restante), RF12–RF17, RF19, RF20, RF23–RF26, RF27 | 15 de 27 | 55,6% |
 
 O RF11 é contado na Sprint 1 porque os dois e-mails exigidos pelos RFs da sprint (verificação e boas-vindas) são entregues nela. Os demais templates ficam para a Sprint 2 (#33). A meta da disciplina é de pelo menos 30%.
 
-A contagem considera os RFs já descritos aqui (RF01–RF22 e RF27). Os números RF23–RF26 ficam reservados para a demanda de organizações, que entra neste documento pela #98; o RF27 (relatório do registro, REQ14) foi criado na #70.
+A contagem considera RF01–RF27. RF23–RF26 vêm da demanda de organizações (#98, 2026-12-01); o RF27 (REQ14) foi criado na #70.
 
 Em 2026-11-18 a Sprint 1 foi ampliada: o RF05 (recuperação de senha, #19) e o RF22 (tipos de conta, #60, criado nessa data) entraram nela. Em 2026-11-19 entrou o **REQ05 (comprar créditos)**: RF07 inteiro, RF08 com o provedor PIX sandbox ([ADR-025](adr/0025-provedor-pix-sandbox-e-faturamento.md)) e a parte do RF10 que a compra precisa (saldo, extrato e crédito na confirmação). O provedor real (#23) e o débito da captura (#24) seguem na Sprint 2. Os milestones mantêm o nome original.
 
-Pela numeração do Documento de Requisitos, a Sprint 1 entrega **REQ01 a REQ05: 5 de 15 (33,3%)**. A diferença para os 54,5% vem da granularidade: o Documento de Requisitos agrupa pagamento e captura em REQs grandes, enquanto a "Estruturação do Veridit" separa identidade, gateway, notificação e auditoria em RFs próprios. O mapeamento completo está na [seção 9](#9-rastreabilidade-com-o-documento-de-requisitos).
+Em 2026-12-01 a nova demanda do cliente (organizações) acrescentou RF23–RF26 e RNF09 à Sprint 2. A Sprint 1 continua com os mesmos 12 RFs, agora 44,4% de 27, acima da meta de 30%. Antes da demanda eram 12 de 23 (52,2%).
+
+Pela numeração do Documento de Requisitos, a Sprint 1 entrega **REQ01 a REQ05: 5 de 15 (33,3%)**. A diferença para os 44,4% vem da granularidade: o Documento de Requisitos agrupa pagamento e captura em REQs grandes, enquanto a "Estruturação do Veridit" separa identidade, gateway, notificação e auditoria em RFs próprios. O mapeamento completo está na [seção 9](#9-rastreabilidade-com-o-documento-de-requisitos).
 
 ### Legenda de status
 
@@ -72,10 +75,14 @@ Os itens que só se conferem no navegador foram conferidos na #69: cadastro com 
 | RF19 | Limpeza/retenção de logs operacionais | Monitoramento | [012](adr/0012-geracao-de-logs-estruturados.md) | 4.2.6 | 2 | planejado | #35 |
 | RF20 | Consulta da trilha de auditoria | Monitoramento | [001](adr/0001-auditabilidade-registros-de-auditoria.md) | 4.2.6 | 2 | em andamento (cadeia de hash, `verify-chain`, âncora diária e `GET /api/audit/me` prontos pela #34; faltam a tela de histórico, #36, e a linha do tempo da prova, #28) | #34, #36 |
 | RF21 | API Gateway único com autenticação centralizada | Gateway | [005](adr/0005-arquitetura-baseada-em-servicos.md), [018](adr/0018-api-gateway-como-servico-fastapi.md) | 4 (item 7), 4.1 | 1 | implementado | #11 |
-| RF22 | Tipos de conta: pessoa e advogado, com CPF e inscrição na OAB | Autenticação | [024](adr/0024-cifragem-do-cpf.md) | — | 1 | implementado | #60 |
+| RF22 | Tipos de conta: pessoa e advogado, com CPF e inscrição na OAB | Autenticação | [024](adr/0024-cifragem-do-cpf.md), [030](adr/0030-verificacao-da-oab.md) | — | 1 | implementado | #60, #64 |
+| RF23 | Organizações e membros: criar organização, adicionar e remover membros e trocar o papel (`admin` ou `member`) | Autenticação + Web | [026](adr/0026-bancos-de-dados-com-organizacoes.md) | — | 2 | planejado | #100, #102, #103, #104, #112 |
+| RF24 | Contexto ativo: o usuário alterna entre a conta pessoal e as organizações de que participa | Autenticação + Gateway + Web | [026](adr/0026-bancos-de-dados-com-organizacoes.md) | — | 2 | planejado | #105, #106, #111 |
+| RF25 | Créditos compartilhados: a carteira pertence ao tenant (conta pessoal ou organização); só `admin` compra, todos os membros consultam | Pagamento | [026](adr/0026-bancos-de-dados-com-organizacoes.md) | — | 2 | planejado | #102, #107, #108, #111 |
+| RF26 | Evidências compartilhadas: os membros (`admin` e `member`) registram e consultam as provas da organização | Captura + Armazenamento | [026](adr/0026-bancos-de-dados-com-organizacoes.md) | — | 2 | planejado | #102, #109 |
 | RF27 | Relatório do registro (REQ14), em PDF e no `.zip` do REQ15 | Armazenamento | [011](adr/0011-integridade-das-provas-por-hash.md), [024](adr/0024-cifragem-do-cpf.md) | — | 2 | planejado | #117, #32 |
 
-A coluna **Doc.** indica a seção do documento "Estruturação do Veridit" que descreve o módulo. O RF22 não está no documento: veio do dono do produto, que precisa distinguir advogados das demais pessoas. O RF27 também não: vem do REQ14 do Documento de Requisitos, decidido na #70.
+A coluna **Doc.** indica a seção do documento "Estruturação do Veridit" que descreve o módulo. O RF22 não está no documento: veio do dono do produto, que precisa distinguir advogados das demais pessoas. RF23–RF26 também não estão no documento: vêm da nova demanda do cliente (2026-12-01, épico #114). O RF27 também não: vem do REQ14 do Documento de Requisitos, decidido na #70. **Papéis:** só `admin` e `member`, como na ADR-026 (administrador e usuário comum). A demanda citava um terceiro papel, só de consulta (`viewer`), que **não** entra nesta versão (decisão de 2026-12-06); as issues que o citam (#98, #102, #108, #109, #112, #113) seguem esta tabela.
 
 ## 3. Detalhamento dos RFs da Sprint 1
 
@@ -145,11 +152,11 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 - **Descrição:** a pessoa logada vê os próprios dados, edita o nome e troca a senha.
 - **Regras de negócio:**
   - Só `name` é editável. `email`, `status`, `user_type`, `cpf` ou `oab` enviados no corpo são ignorados (sem *mass assignment*).
-  - Desde o RF22, o perfil mostra o tipo de conta, o CPF mascarado e a OAB informada no cadastro.
+  - Desde o RF22, o perfil mostra o tipo de conta, o CPF mascarado e as inscrições na OAB, com o estado da conferência no CNA (#64).
   - A troca de senha exige a senha atual, aplica a mesma política do RF01 e encerra as outras sessões.
   - Eventos de auditoria: `auth.profile.updated` (só os nomes dos campos) e `auth.password.changed`.
 - **Critério de verificação:**
-  1. `GET /api/me` → `200` com `id`, `name`, `email`, `status`, `email_verified_at`, `created_at`, `user_type`, `cpf_masked` e `oab` (RF22).
+  1. `GET /api/me` → `200` com `id`, `name`, `email`, `status`, `email_verified_at`, `created_at`, `user_type`, `cpf_masked`, `oab` e `oab_registrations` (RF22, #64).
   2. `PATCH /api/me` com `{"name": "X", "email": "outro@x"}` → o nome muda e o e-mail não.
   3. Senha atual errada → `400`.
   4. Depois de trocar a senha, um refresh token de outra sessão deixa de funcionar.
@@ -158,23 +165,27 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 
 ### RF22 – Tipos de conta: pessoa e advogado
 
-- **Descrição:** no cadastro, a pessoa escolhe o tipo de conta, pessoa (`common`) ou advogado (`lawyer`). Toda conta informa o CPF; a de advogado informa também a inscrição na OAB (número, UF da seccional e tipo).
+- **Descrição:** no cadastro, a pessoa escolhe o tipo de conta, pessoa (`common`) ou advogado (`lawyer`). Toda conta informa o CPF; a de advogado informa também a inscrição principal na OAB (número e UF da seccional).
 - **Regras de negócio:**
   - CPF com ou sem máscara, validado pelos dígitos verificadores; 11 dígitos repetidos são recusados. Um CPF por conta.
   - O CPF fica cifrado (AES-256-GCM) com um índice HMAC-SHA256 para a unicidade ([ADR-024](adr/0024-cifragem-do-cpf.md)). Nunca aparece em claro no banco, nos logs, na auditoria, nas respostas nem nas mensagens de erro. Só o `/me` decifra, e devolve mascarado (`***.982.247-**`).
-  - OAB: número de 1 a 6 dígitos (zeros à esquerda não contam), uma das 27 UFs e tipo principal, suplementar ou transitória. Uma conta por UF e número. Conta comum não informa OAB.
-  - A OAB é conferida só pelo formato. Sem consulta ao CNA (#64), a interface não diz que a inscrição foi verificada.
-  - Tipo, CPF e OAB não mudam pelo perfil.
-  - O evento `auth.user.registered` leva só o `user_type`.
+  - OAB: número de 1 a 6 dígitos (zeros à esquerda não contam) e uma das 27 UFs. No cadastro a categoria é sempre **principal** (`kind` omitido vale `principal`; outro valor → `422`). Conta comum não informa OAB.
+  - As inscrições ficam em `oab_registrations` (#64). Número que outra conta já informou **não** dá `409`: entra como reivindicação pendente, e o operador decide qual conta é a dona. Só uma inscrição **verificada** por UF, número e categoria.
+  - Toda inscrição nova fica `pending`. Um operador da plataforma confere na consulta pública do CNA e registra `verified` ou `rejected` pela CLI do auth, com a situação na OAB (ativa, suspensa, licenciada, cancelada, transferida) ([ADR-030](adr/0030-verificacao-da-oab.md)). A interface diz "Verificada no CNA" só com `verified` e situação ativa.
+  - No perfil, o advogado informa inscrições **suplementares** (`POST /api/me/oab-registrations`), sempre em outra UF que não a da principal. Uma segunda principal → `409 principal_exists`: a mudança de seccional é transferência, feita pelo operador. `transitoria` e `estagiario` → `422 "Categoria de inscrição não aceita."`.
+  - Tipo e CPF não mudam pelo perfil; a principal muda só pela transferência do operador.
+  - O evento `auth.user.registered` leva só o `user_type`; `auth.oab.registration_added` leva só UF e categoria; `auth.oab.verified`, `auth.oab.rejected` e `auth.oab.transferred` levam o operador e a referência da evidência.
 - **Critério de verificação:**
-  1. `POST /api/auth/register` com `user_type: "common"` e CPF válido → `201` com `user_type`; advogado com `oab: {number, uf, kind}` → `201`.
-  2. CPF já cadastrado, com ou sem máscara → `409 cpf_already_registered`; mesma UF e número de OAB → `409 oab_already_registered`.
+  1. `POST /api/auth/register` com `user_type: "common"` e CPF válido → `201` com `user_type`; advogado com `oab: {number, uf}` → `201`, com a inscrição `pending`.
+  2. CPF já cadastrado, com ou sem máscara → `409 cpf_already_registered`; mesma UF e número de OAB de outra conta → `201`, com a inscrição `pending` (reivindicação, #64).
   3. CPF inválido → `422` "CPF inválido."; conta comum com `oab` → `422` "Só advogados informam OAB."; advogado sem `oab` → `422` "Informe a inscrição na OAB.".
-  4. `GET /api/me` mostra `user_type`, `cpf_masked` e `oab`; `PATCH /api/me` com `cpf` ou `user_type` não muda nada.
+  4. `GET /api/me` mostra `user_type`, `cpf_masked`, `oab` (com `status` e `situation`) e `oab_registrations`; nenhuma resposta tem `verified` antes da revisão do operador; `PATCH /api/me` com `cpf` ou `user_type` não muda nada.
   5. Em `users`, `cpf_enc` é binário sem o CPF em claro e `cpf_hmac` tem 64 caracteres hex; o CPF não aparece nos logs nem em `audit_events`.
-  6. Na web, `/cadastro` pede o tipo, aplica a máscara do CPF e mostra a OAB só para advogado; `/perfil` mostra o CPF mascarado.
-- **Pendências (Sprint 2):** o `409` por campo permite descobrir se um CPF está cadastrado (#61); rotação das chaves (#62), com o backup delas no deploy (#17); consulta ao CNA e várias inscrições (#64).
-- **Issues:** #60.
+  6. Na web, `/cadastro` pede o tipo, aplica a máscara do CPF e mostra a OAB (número e UF) só para advogado; `/perfil` mostra o CPF mascarado, as inscrições com o selo da conferência e o formulário da suplementar.
+  7. `POST /api/me/oab-registrations` com suplementar em outra UF → `201 pending`; na UF da principal → `422`; principal com outra em vigor → `409 principal_exists`; a mesma inscrição de novo → `409 oab_already_claimed`.
+  8. `python -m auth_service.cli oab-review ... --decision verified` sem `--inscribed-at` → erro; com a data → `verified`, um período novo se a situação mudar, e o evento de auditoria com o operador.
+- **Pendências (Sprint 2):** o `409` por campo permite descobrir se um CPF está cadastrado (#61); rotação das chaves (#62), com o backup delas no deploy (#17); contract de `users.oab_*` (D-U7, depois da #103); painel de operador autenticado e reconferência periódica no CNA ([ADR-030](adr/0030-verificacao-da-oab.md)).
+- **Issues:** #60, #64.
 
 ### RF07, RF08 e RF10 (parcial) – Compra de créditos (REQ05)
 
@@ -262,10 +273,14 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 | RF13 | Captura `screenshot` gera PNG de página inteira com manifesto (URL final, data UTC, certificado TLS) | #30 |
 | RF14 | Captura `video` gera WebM com URL e relógio UTC visíveis, entre 10 e 60 s | #31 |
 | RF15 | O SHA-256 gravado é igual ao `sha256sum` do arquivo; apagar o objeto antes da retenção falha (Object Lock) | #26, #27 |
-| RF16 | `GET /api/evidences` lista só as provas do usuário logado (teste de IDOR); o download entrega o arquivo e o manifesto | #28, #32 |
+| RF16 | `GET /api/evidences` lista só as provas do **tenant ativo** (teste de IDOR, #109); o download entrega o arquivo e o manifesto | #28, #32, #109 |
 | RF17 | A verificação pública aceita um arquivo ou hash e informa se corresponde a uma prova registrada | #28, #32 |
 | RF19 | O job de limpeza remove `operational_logs` mais antigos que a retenção, sem tocar em `audit_events` | #35 |
 | RF20 | `GET /api/audit/me` lista os eventos do usuário; `verify-chain` aponta o primeiro evento adulterado | #34, #36 |
+| RF23 | `POST /api/organizations` → `201` e o criador é `admin`; `POST /api/organizations/{id}/members` com e-mail de usuário verificado → `201`, repetido → `409 already_member`, inexistente ou pendente → `404 user_not_found`; `member` alterando membros → `403`; papel fora de `admin`/`member` → `422`; remover ou rebaixar o último `admin` → `409 last_admin` (também com duas remoções concorrentes, no MySQL); não membro em `GET /api/organizations/{id}/members` → `404` | #103, #104, #112 |
+| RF24 | O login abre no tenant pessoal com papel `admin` (claims `tid` e `trole`); `POST /api/auth/context` sem vínculo → `403 not_a_member`, com vínculo devolve token com o `tid` da organização; depois de o membro ser removido, o próximo refresh volta ao tenant pessoal; `GET /api/me` traz `active_tenant` e as organizações com papel | #105, #106, #111 |
+| RF25 | No contexto da organização, `POST /api/orders` por `member` → `403`; o pedido pago por `admin` credita a carteira da organização, não a pessoal; todos os membros veem o mesmo saldo; pedido de outro tenant → `404` | #107, #108, #111 |
+| RF26 | Prova criada por um `member` aparece em `GET /api/evidences` para os demais membros, que também podem capturar; prova de outro tenant → `404` em lista, detalhe e download; não membro → `404` | #109 |
 | RF27 | `GET /api/evidences/{id}/report` devolve o PDF com todos os campos do REQ14, o CPF mascarado e o SHA-256 de cada arquivo; outro usuário → `404`; o `.zip` do REQ15 inclui o relatório | #117, #32 |
 
 ## 5. Requisitos não funcionais
@@ -280,6 +295,7 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 | RNF06 | Web responsiva (≥ 360 px); sistema sobe com um comando (Docker) | Portabilidade | [006](adr/0006-aplicacao-web.md) | 1 | implementado | #3, #12 |
 | RNF07 | Fluxos com mensagens claras em PT-BR, acessibilidade básica | Usabilidade | [017](adr/0017-aplicacao-web-nextjs-com-bff.md) | 1 | implementado | #12, #13, #14 |
 | RNF08 | p95 < 300 ms nas rotas síncronas (exceto captura) | Desempenho | — | 2 | planejado | #38 |
+| RNF09 | Isolamento por tenant: nenhum dado de um tenant é lido ou alterado no contexto de outro | Segurança | [026](adr/0026-bancos-de-dados-com-organizacoes.md), [027](adr/0027-adicao-organizacoes-banco-de-dados.md) | 2 | planejado | #100, #101, #102, #106, #110, #113 |
 
 ### Critério de verificação dos RNFs
 
@@ -293,6 +309,7 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 | RNF06 | Telas utilizáveis a 360 px; `make up` em máquina limpa deixa todos os containers `healthy` e o fluxo do RF01 funcionando | `make reset` + `make up` em 2026-11-19 deixou todos os containers `healthy`, com o gateway no compose, e o fluxo do RF01 funcionando. Quem já tinha `.env` precisa de `make keys` para as chaves do CPF (o `make install` já faz isso). Telas utilizáveis a 360 px, conferidas na #69 |
 | RNF07 | Todas as mensagens de erro em PT-BR; todos os fluxos percorríveis só com teclado; erros ligados ao campo por `aria-describedby` | Mensagens em PT-BR conferidas pela API (`409`, `422`, `400`, `403`); `FormField` liga o erro ao campo por `aria-describedby`. Fluxos percorridos só com teclado depois do RF22, conferidos na #69 |
 | RNF08 | Teste de carga: p95 < 300 ms em `/api/auth/login` e `/api/me` | Sprint 2 (#38) |
+| RNF09 | Toda rota de recurso do gateway tem teste de IDOR (recurso de outro tenant → `404`), e a suíte da #113 falha quando entra rota sem esse teste; `X-Tenant-Id`/`X-Tenant-Role` enviados pelo cliente nunca chegam ao upstream (#106); E2E com duas organizações sem acesso cruzado a créditos, pedidos e provas (#113). Limitação conhecida: o isolamento é lógico, por `tenant_id` e partição no mesmo banco (ADR-027) | Sprint 2 (#113) |
 
 ### Restrições técnicas e padrões
 
@@ -329,10 +346,14 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 - Templates de e-mail além de verificação e boas-vindas (RF11 restante).
 - Limpeza de logs e consulta da trilha de auditoria (RF19, RF20).
 - Outbox, Redis Streams, retentativas, DLQ e backups (#37); testes E2E e de carga (#38).
+- Organizações, papéis (`admin`, `member`), contexto ativo, créditos e provas por tenant e isolamento (RF23–RF26, RNF09, épico #114).
 
 ### Fora do escopo do projeto nesta versão
 
-Nenhum RF fora da lista RF01–RF22. Uma funcionalidade nova entra primeiro aqui e numa issue, com sprint definida.
+Nenhum RF fora da lista RF01–RF27. Uma funcionalidade nova entra primeiro aqui e numa issue, com sprint definida.
+
+- **Exigência 4 da nova demanda (instalação na infraestrutura da instituição):** fora do escopo desta versão, pela [ADR-028](adr/0028-justificativa-ausencia-do-novo-requisito-4.md). O sistema continua com uma instalação só.
+- **Papel só de consulta (`viewer`):** fora desta versão (ver a nota da seção 2).
 
 ## 7. Rastreabilidade (Sprint 1)
 
@@ -346,7 +367,7 @@ Nenhum RF fora da lista RF01–RF22. Uma funcionalidade nova entra primeiro aqui
 | RF18 | #4, #5, #41 (PRs #49, #53, #55) | `lib/gateway.ts` (repassa IP e User-Agent) | `libs/python/common` (`audit.py`), `services/monitoring`, `docker/mysql/init/` | `veriditi_logs.audit_events` (5.5) |
 | RF05 | #19, #20 (só a recuperação; PR #65 e commit `918a4e8`) | `app/(public)/esqueci-senha/`, `app/(public)/redefinir-senha/`, link em `app/(public)/entrar/login-form.tsx`, headers em `next.config.ts` | `services/auth` (`use_cases/password_reset.py`), `services/notification` (`password_reset`, `password_changed`), `services/gateway` (rotas e limites) | `password_reset_tokens` (5.6), `refresh_tokens.revoke_reason` (5.3) |
 | RF21 | #11, #3 (PRs #44, #47, #52, #57) | `lib/config.ts`, `lib/gateway.ts`, `app/api/health/route.ts`; mock em `apps/web/mock/gateway.mjs` | `services/gateway` | — |
-| RF22 | #60 (PRs #66, #68) | `app/(public)/cadastro/`, `app/(app)/perfil/`, `lib/validation/cpf.ts`, `lib/validation/oab.ts` | `services/auth` (`domain/cpf.py`, `domain/oab.py`, `adapters/cpf_protector.py`) | `users` (5.1: `user_type`, `cpf_enc`, `cpf_hmac`, `oab_*`) |
+| RF22 | #60 (PRs #66, #68), #64 | `app/(public)/cadastro/`, `app/(app)/perfil/`, `lib/validation/cpf.ts`, `lib/validation/oab.ts` | `services/auth` (`domain/cpf.py`, `domain/oab.py`, `adapters/cpf_protector.py`, `use_cases/oab_registrations.py`, `cli.py`) | `users` (5.1: `user_type`, `cpf_enc`, `cpf_hmac`, `oab_*`), `oab_registrations` e `oab_situation_periods` (5.10) |
 | RF07, RF08, RF10 | #21, #22, #73, #25 | `app/(app)/creditos/` (pacotes, `comprar/[pacote]`, `pedidos/[id]`, `extrato`), `lib/credits.ts`, `lib/validation/billing.ts`, `lib/money.ts`, card do `app/(app)/painel/` | `services/payment` (`use_cases/orders.py`, `adapters/sandbox_provider.py`), `services/gateway` (rotas e limite de pedidos) | `credit_packages`, `orders`, `credit_wallets`, `credit_ledger` (5.7–5.9) |
 
 As seções de banco referem-se a [`banco-de-dados.md`](banco-de-dados.md). O serviço Python de identidade e autenticação encontra-se em `services/auth`, estruturado com princípios SOLID documentados em [`solid.md`](solid.md) e transparência de IA em [`uso-de-ia.md`](uso-de-ia.md).
@@ -364,7 +385,7 @@ O Documento de Requisitos (v01.00, REQ01–REQ15) não divide o trabalho em spri
 
 | REQ | Requisito (prioridade) | RF | Sprint | Situação | Observação |
 |---|---|---|---|---|---|
-| REQ01 | Cadastrar usuário (alta), com os campos do Apêndice A e a decisão D1 | RF01, RF22 | 1 | implementado | D1: advogado e usuário comum na primeira versão, com nome, e-mail, senha e CPF, mais a OAB para advogado. Empresas ficam fora desta versão, como a D1 prevê |
+| REQ01 | Cadastrar usuário (alta), com os campos do Apêndice A e a decisão D1 | RF01, RF22 | 1 | implementado | D1: advogado e usuário comum na primeira versão, com nome, e-mail, senha e CPF, mais a OAB para advogado. A parte da D1 que deixava empresas fora desta versão foi **revogada em 2026-12-01** pela nova demanda (RF23–RF26, ADR-026) |
 | REQ02 | Recuperar senha (média) | RF05 | 1 | implementado | Antecipado da Sprint 2 em 2026-11-18 |
 | REQ03 | Logar no sistema (alta) | RF03 (+ RF02, RF21) | 1 | implementado | O login exige o e-mail verificado (RF02, ADR-007), regra que vem da "Estruturação do Veridit" |
 | REQ04 | Sair do sistema (alta) | RF03 | 1 | implementado | `POST /api/auth/logout` e "Sair" no menu |
@@ -382,4 +403,15 @@ O Documento de Requisitos (v01.00, REQ01–REQ15) não divide o trabalho em spri
 | REQ15 | Gerar arquivo zip do registro (alta) | RF16, RF27 | 2 | planejado | `GET /api/evidences/{id}/package` (#28), com o relatório do RF27 dentro do `.zip` |
 | Segurança | Acesso só por usuários cadastrados | RNF01, RF21 | 1 | implementado | O gateway exige JWT nas rotas protegidas e o `proxy.ts` protege `/painel`, `/perfil` e `/creditos` |
 
-RFs sem REQ correspondente, vindos da "Estruturação do Veridit": RF02 (verificação de e-mail), RF04 (MFA), RF06 (perfil), RF10 (saldo e extrato), RF15 e RF17 (integridade por hash), RF18 a RF20 (auditoria) e RF21 (gateway).
+### Nova demanda do cliente (2026-12-01)
+
+A demanda não tem número de REQ no Documento de Requisitos. Ela **revoga a decisão D1** na parte em que deixava empresas fora da primeira versão (revogação registrada em 2026-12-01, data das ADRs 026–028).
+
+| Exigência do cliente | RF / RNF | Sprint | Situação | Decisão |
+|---|---|---|---|---|
+| 1. Organizações com vários usuários e papéis | RF23, RF24 | 2 | planejado; papéis `admin` e `member` (sem o papel só de consulta) | [ADR-026](adr/0026-bancos-de-dados-com-organizacoes.md) |
+| 2. Créditos e evidências compartilhados | RF25, RF26 | 2 | planejado | [ADR-026](adr/0026-bancos-de-dados-com-organizacoes.md) |
+| 3. Dados isolados por organização, custo próximo do atual | RNF09 | 2 | planejado, **atendimento parcial**: partição no mesmo banco, limitação conhecida a confirmar com o cliente | [ADR-027](adr/0027-adicao-organizacoes-banco-de-dados.md#limitações-conhecidas) |
+| 4. Instalação na infraestrutura da instituição | — | — | fora do escopo | [ADR-028](adr/0028-justificativa-ausencia-do-novo-requisito-4.md) |
+
+RFs sem REQ correspondente, vindos da "Estruturação do Veridit": RF02 (verificação de e-mail), RF04 (MFA), RF06 (perfil), RF10 (saldo e extrato), RF15 e RF17 (integridade por hash), RF18 a RF20 (auditoria) e RF21 (gateway). Vindos da nova demanda do cliente (2026-12-01): RF23–RF26.

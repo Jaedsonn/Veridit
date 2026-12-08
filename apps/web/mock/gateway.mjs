@@ -27,6 +27,7 @@ const DEMO_EVIDENCES = new Map([
   ],
 ]);
 let nextId = 1;
+let nextRegistrationId = 1;
 
 // MFA (#18): desafios do mfa_token, TOTP (RFC 6238) e códigos de recuperação
 const MFA_ENFORCED = process.env.MOCK_MFA_ENFORCED !== "0";
@@ -129,8 +130,21 @@ const publicUser = (u) => ({
   created_at: u.createdAt,
   user_type: u.userType,
   cpf_masked: `***.${u.cpf.slice(3, 6)}.${u.cpf.slice(6, 9)}-**`,
-  oab: u.oab,
+  oab: u.oabRegistrations.find((r) => r.kind === "principal" && r.status !== "rejected") ?? null,
+  oab_registrations: u.oabRegistrations,
   mfa_enabled: Boolean(u.mfa?.enabled),
+});
+
+// Inscrição nova sempre pending (#64); a conferência é do operador, pela CLI do auth
+const newRegistration = (number, uf, kind) => ({
+  id: nextRegistrationId++,
+  number,
+  uf,
+  kind,
+  status: "pending",
+  situation: "active",
+  inscribed_at: null,
+  verified_at: null,
 });
 
 // Versão curta do value object Cpf do auth; os vetores completos estão em cpf-vectors.json
@@ -144,7 +158,8 @@ const cpfDigits = (raw) => {
 };
 
 const OAB_UFS = "AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" ");
-const OAB_KINDS = ["principal", "suplementar", "transitoria"];
+// Na entrada só principal (cadastro) e suplementar (perfil), como o auth (#64, D-U8a)
+const OAB_KINDS = ["principal", "suplementar"];
 
 const newCode = (email) => {
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
@@ -197,15 +212,14 @@ const routes = {
       if (!/^\d{1,6}$/.test(number) || Number(number) === 0)
         return invalid(res, "oab.number", "Informe o número da OAB com até 6 dígitos.");
       if (!OAB_UFS.includes(uf)) return invalid(res, "oab.uf", "Escolha a UF da seccional.");
-      if (!OAB_KINDS.includes(kind)) return invalid(res, "oab.kind", "Escolha o tipo de inscrição.");
-      oab = { number: String(Number(number)), uf, kind };
+      if (kind && kind !== "principal") return invalid(res, "oab.kind", "No cadastro, informe a inscrição principal.");
+      oab = { number: String(Number(number)), uf, kind: "principal" };
     }
     const all = [...users.values()];
     if (users.has(email)) return fail(res, 409, "email_already_registered", "E-mail já cadastrado.", { field: "email" });
     if (all.some((u) => u.cpf === cpf))
       return fail(res, 409, "cpf_already_registered", "Este CPF já está cadastrado.", { field: "cpf" });
-    if (oab && all.some((u) => u.oab?.uf === oab.uf && u.oab?.number === oab.number))
-      return fail(res, 409, "oab_already_registered", "Esta inscrição na OAB já está cadastrada.", { field: "oab" });
+    // OAB de outra conta não dá 409: vira reivindicação pendente (D-U6)
     const user = {
       id: nextId++,
       name,
@@ -216,7 +230,7 @@ const routes = {
       createdAt: new Date().toISOString(),
       userType: b.user_type,
       cpf,
-      oab,
+      oabRegistrations: oab ? [newRegistration(oab.number, oab.uf, oab.kind)] : [],
     };
     users.set(email, user);
     newCode(email);
@@ -424,6 +438,39 @@ const routes = {
       user.name = name;
     }
     send(res, 200, publicUser(user));
+  },
+
+  "GET /api/me/oab-registrations": (req, res) => {
+    const user = authUser(req);
+    if (!user) return fail(res, 401, "unauthorized", "Não autenticado.");
+    send(res, 200, user.oabRegistrations);
+  },
+
+  "POST /api/me/oab-registrations": async (req, res, b) => {
+    const user = authUser(req);
+    if (!user) return fail(res, 401, "unauthorized", "Não autenticado.");
+    if (user.userType !== "lawyer") return invalid(res, "number", "Só advogados informam OAB.");
+    const number = String(b.number ?? "").trim();
+    const uf = String(b.uf ?? "").trim().toUpperCase();
+    const kind = String(b.kind ?? "").trim().toLowerCase();
+    if (!/^\d{1,6}$/.test(number) || Number(number) === 0)
+      return invalid(res, "number", "Informe o número da OAB com até 6 dígitos.");
+    if (!OAB_UFS.includes(uf)) return invalid(res, "uf", "Escolha a UF da seccional.");
+    if (!OAB_KINDS.includes(kind)) return invalid(res, "kind", "Categoria de inscrição não aceita.");
+    const live = user.oabRegistrations.filter((r) => r.status !== "rejected");
+    const principal = live.find((r) => r.kind === "principal");
+    if (kind === "principal" && principal)
+      return fail(res, 409, "principal_exists", "Para mudar de seccional, peça a transferência.");
+    if (kind === "suplementar" && !principal) return invalid(res, "kind", "Informe antes a inscrição principal.");
+    if (kind === "suplementar" && principal.uf === uf) return invalid(res, "uf", "A suplementar é em outra seccional.");
+    const normalized = String(Number(number));
+    if (live.some((r) => r.uf === uf && r.number === normalized && r.kind === kind))
+      return fail(res, 409, "oab_already_claimed", "Você já informou esta inscrição.");
+    if (live.some((r) => r.uf === uf))
+      return fail(res, 409, "oab_registration_conflict", "Você já tem uma inscrição ativa nesta seccional.");
+    const reg = newRegistration(normalized, uf, kind);
+    user.oabRegistrations.push(reg);
+    send(res, 201, reg);
   },
 
   "POST /api/me/password": async (req, res, b) => {

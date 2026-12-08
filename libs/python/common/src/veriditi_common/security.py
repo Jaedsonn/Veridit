@@ -3,22 +3,41 @@
 import hmac
 import re
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, Final
+from typing import Annotated, Final, TypeGuard
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from pydantic import SecretStr
 
-from veriditi_common.errors import UnauthorizedError
+from veriditi_common.errors import ForbiddenError, UnauthorizedError
 from veriditi_common.logging import get_logger
+from veriditi_common.tenancy import (
+    InvalidTenantContext,
+    Permission,
+    Role,
+    TenantContext,
+    build_tenant_context,
+    has_permission,
+)
 
 INTERNAL_TOKEN_HEADER: Final = "X-Internal-Token"
 USER_ID_HEADER: Final = "X-User-Id"
 USER_EMAIL_HEADER: Final = "X-User-Email"
 SESSION_ID_HEADER: Final = "X-Session-Id"
+TENANT_ID_HEADER: Final = "X-Tenant-Id"
+TENANT_ROLE_HEADER: Final = "X-Tenant-Role"
 # O gateway (#11) remove estes headers do cliente e injeta os próprios
 INTERNAL_HEADERS: Final[frozenset[str]] = frozenset(
-    h.lower() for h in (INTERNAL_TOKEN_HEADER, USER_ID_HEADER, USER_EMAIL_HEADER, SESSION_ID_HEADER)
+    h.lower()
+    for h in (
+        INTERNAL_TOKEN_HEADER,
+        USER_ID_HEADER,
+        USER_EMAIL_HEADER,
+        SESSION_ID_HEADER,
+        TENANT_ID_HEADER,
+        TENANT_ROLE_HEADER,
+    )
 )
 
 _USER_ID: Final = re.compile(r"[1-9][0-9]{0,18}")
@@ -33,6 +52,12 @@ class CurrentUser:
     id: int
     email: str
     session_id: str | None
+    tenant_id: int
+    role: Role
+
+    @property
+    def tenant(self) -> TenantContext:
+        return TenantContext(tenant_id=self.tenant_id, role=self.role)
 
 
 def install_internal_auth(app: FastAPI, token: SecretStr) -> None:
@@ -63,9 +88,11 @@ async def get_current_user(
     user_id: Annotated[str | None, Header(alias=USER_ID_HEADER)] = None,
     email: Annotated[str | None, Header(alias=USER_EMAIL_HEADER)] = None,
     session_id: Annotated[str | None, Header(alias=SESSION_ID_HEADER)] = None,
+    tenant_id: Annotated[str | None, Header(alias=TENANT_ID_HEADER)] = None,
+    tenant_role: Annotated[str | None, Header(alias=TENANT_ROLE_HEADER)] = None,
 ) -> CurrentUser:
-    """Só confia nos headers de usuário quando o token prova que vieram do gateway"""
-    if user_id is None or not _USER_ID.fullmatch(user_id) or int(user_id) > _MAX_BIGINT:
+    """Só confia nos headers de usuário e de tenant quando o token prova que vieram do gateway"""
+    if not _is_bigint_id(user_id):
         raise UnauthorizedError()
     if not email or len(email) > _MAX_EMAIL_LENGTH:
         raise UnauthorizedError()
@@ -75,7 +102,47 @@ async def get_current_user(
             sid = str(uuid.UUID(session_id))
         except ValueError:
             raise UnauthorizedError() from None
-    return CurrentUser(id=int(user_id), email=email, session_id=sid)
+    tenant = _tenant_context(int(user_id), tenant_id, tenant_role)
+    return CurrentUser(
+        id=int(user_id), email=email, session_id=sid, tenant_id=tenant.tenant_id, role=tenant.role
+    )
+
+
+def _is_bigint_id(value: str | None) -> TypeGuard[str]:
+    return value is not None and bool(_USER_ID.fullmatch(value)) and int(value) <= _MAX_BIGINT
+
+
+def _tenant_context(user_id: int, tenant_id: str | None, role: str | None) -> TenantContext:
+    """Os dois ausentes = o gateway não injetou (token sem `tid`): contexto pessoal"""
+    if not tenant_id and not role:
+        try:
+            return build_tenant_context(user_id, user_id, Role.ADMIN)
+        except InvalidTenantContext as exc:
+            log.warning("tenant_context_rejected", reason=str(exc))
+            raise UnauthorizedError() from None
+    if not tenant_id or not role:
+        log.warning("tenant_context_rejected", reason="partial_headers")
+        raise UnauthorizedError()
+    if not _is_bigint_id(tenant_id):
+        log.warning("tenant_context_rejected", reason="malformed_tenant_id")
+        raise UnauthorizedError()
+    try:
+        return build_tenant_context(user_id, int(tenant_id), role)
+    except InvalidTenantContext as exc:
+        log.warning("tenant_context_rejected", reason=str(exc))
+        raise UnauthorizedError() from None
+
+
+def require_permission(permission: Permission | str) -> Callable[..., Awaitable[CurrentUser]]:
+    """Dependência: token interno → usuário/tenant (401) → permissão (403). Nunca checa papel"""
+    required = Permission(permission)  # nome errado falha na importação, não na requisição
+
+    async def dependency(user: Annotated[CurrentUser, Depends(get_current_user)]) -> CurrentUser:
+        if not has_permission(user.role, required):
+            raise ForbiddenError()
+        return user
+
+    return dependency
 
 
 InternalTokenDep = Annotated[None, Depends(require_internal_token)]

@@ -22,11 +22,12 @@ from auth_service.adapters.password_hasher import Argon2PasswordHasher
 from auth_service.adapters.token_issuer import PyJwtTokenIssuer
 from auth_service.config import Settings
 from auth_service.main import create_app
-from auth_service.models import Base
+from auth_service.models import Base, Tenant, TenantKind
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.logging import configure_logging
 from veriditi_common.notifications import InMemoryNotifier
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR
 
 # O --import-mode=importlib não põe a pasta dos testes no sys.path; o auth_test_data precisa
 sys.path.insert(0, str(Path(__file__).parent))
@@ -135,11 +136,20 @@ def cpf_protector(settings: Settings) -> AesGcmCpfProtector:
     return AesGcmCpfProtector(encryption_key=encryption_key, hmac_key=hmac_key)
 
 
+async def add_org_tenant_sentinel(database: Database) -> None:
+    """O SQLite não tem os CHECKs de faixa nem o `AUTO_INCREMENT = 10^15` da 0010 (r2): um tenant
+    sentinela logo abaixo do piso faz o próximo rowid (organização, #104) cair na faixa certa"""
+    async with database.session_factory() as session:
+        session.add(Tenant(id=ORG_TENANT_ID_FLOOR - 1, kind=TenantKind.LEGAL_ENTITY))
+        await session.commit()
+
+
 @pytest.fixture
 async def db() -> AsyncIterator[Database]:
     database = Database("sqlite+aiosqlite:///:memory:")
     async with database.engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await add_org_tenant_sentinel(database)
     yield database
     await database.dispose()
 

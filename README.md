@@ -37,13 +37,22 @@ flowchart LR
     RED --> WK["capture-worker"]
     WK --> STO
     CAP --> PAY
+    TENANT["Contexto do tenant: X-Tenant-Id, X-Tenant-Role"]:::s2 -.-> GW
+    ORGS["Organizações, membros e papéis (ADR-026)"]:::s2 -.-> AUTH
+    PART["Partição por tenant_id (ADR-027, #101)"]:::s2 -.-> DB1
 
     classDef s2 stroke-dasharray: 5 5,fill:none
 ```
 
-Linhas tracejadas são a Sprint 2, ainda não implementadas. As chamadas entre serviços são HTTP
-internas com `X-Internal-Token`, sem passar pelo gateway
-([ADR-016](docs/adr/0016-comunicacao-interna-http-fire-and-forget.md)); `auth` e `notification` usam o banco
+Linhas tracejadas são a Sprint 2, ainda não implementadas. Na Sprint 2, o dono dos dados passa a ser o **tenant**: uma
+organização ou a conta pessoal do usuário
+([ADR-026](docs/adr/0026-bancos-de-dados-com-organizacoes.md)). O gateway valida o JWT e repassará
+aos serviços quem é o usuário (`X-User-Id`), em qual tenant ele está agindo (`X-Tenant-Id`) e com
+qual papel (`X-Tenant-Role`: `admin` ou `member`); o serviço confere o papel antes de agir.
+No MySQL, as tabelas de cliente serão particionadas por `tenant_id`, e a consulta de um tenant lê só a
+partição dele ([ADR-027](docs/adr/0027-adicao-organizacoes-banco-de-dados.md)). As chamadas entre
+serviços são HTTP internas com `X-Internal-Token` (e, na Sprint 2, o mesmo contexto do tenant), sem passar
+pelo gateway ([ADR-016](docs/adr/0016-comunicacao-interna-http-fire-and-forget.md)); `auth` e `notification` usam o banco
 `veriditi` (cada um com seu usuário e suas tabelas), assim como o `payment` e o `storage`, e só o `monitoring`
 escreve em `veriditi_logs`. O `storage` não tem rota no gateway: só a captura o chama.
 
@@ -264,6 +273,12 @@ Ao atualizar para a versão com CPF (#60), rode `make keys`, `make reset` e `mak
 a migration `0006` do auth recusa rodar com usuários sem CPF em `users`, e não há
 ambiente implantado com dados a preservar (#17).
 
+Migrations que mudam o cadastro (ex.: a `0010` do auth, tenants da #103): rode
+`docker compose stop auth` antes do `auth-migrate` e suba o auth novo depois. Um
+cadastro feito pelo código antigo durante a migration fica sem tenant pessoal; o
+login e o refresh reparam isso sozinhos (auditoria `auth.tenant.personal_repaired`),
+mas parar o auth evita a janela.
+
 `make down`, `make reset` e `make logs` funcionam mesmo com o `.env` antigo
 (o `.env.example` preenche só as senhas que faltam), para dar para derrubar o
 stack anterior.
@@ -314,6 +329,32 @@ crontab da máquina:
 ```
 
 Use no destino um bucket também com Object Lock, para o backup ter a mesma garantia.
+
+### Conferência da OAB (operador)
+
+As inscrições na OAB entram `pending`. O operador confere cada uma na consulta
+pública do CNA e registra o resultado pela CLI do auth
+([ADR-030](docs/adr/0030-verificacao-da-oab.md)); não há rota HTTP para isso.
+A CLI usa o usuário de runtime do auth e grava a auditoria no monitoring.
+
+```bash
+# verified exige a data da inscrição; --situation omitida não muda a situação
+docker compose exec auth python -m auth_service.cli oab-review \
+  --registration-id 12 --decision verified --inscribed-at 2019-03-01 \
+  --situation active --operator maria \
+  --evidence-kind cna_public_lookup --evidence "consulta CNA 2026-12-06 10:42"
+
+# transferência da principal para outra seccional (a origem fica transferred)
+docker compose exec auth python -m auth_service.cli oab-transfer \
+  --registration-id 12 --to-uf SP --number 123456 --inscribed-at 2019-03-01 \
+  --operator maria --evidence-kind document --evidence "protocolo 987"
+```
+
+Em dev, sem Docker: `cd services/auth && uv run python -m auth_service.cli --help`.
+Saída `0` é sucesso, `1` erro de regra (inscrição não encontrada, já verificada em
+outra conta) e `2` argumento inválido. `--evidence` é uma referência (protocolo,
+data da consulta, nome do arquivo), nunca uma cópia dos dados do CNA: até 80
+caracteres sem acento, vírgula ou `@`, e sem CPF nem números de 9 ou mais dígitos.
 
 ### Desenvolvimento com hot reload
 
@@ -820,6 +861,42 @@ só vai quando a claim existe; o `get_current_user` do auth o lê, por exemplo p
 a troca de senha encerrar as outras sessões e manter a atual. `X-User-Email` vai em UTF-8: um upstream
 Starlette lê em latin-1, então quem precisar do e-mail Unicode faz
 `value.encode("latin-1").decode()`.
+
+**Contexto do tenant (#102).** Os serviços leem o usuário e o tenant com `CurrentUserDep` ou
+`require_permission` de [`veriditi_common.security`](libs/python/common/src/veriditi_common/security.py),
+sempre **depois** do token interno. Os headers `X-Tenant-*` estão em `INTERNAL_HEADERS`: o gateway
+os apaga do cliente e da resposta. Até a #106 o gateway ainda não os injeta.
+
+| Header | Origem | Formato | Ausente | Inválido |
+|---|---|---|---|---|
+| `X-Internal-Token` | segredo do gateway | string | 401 | 401 |
+| `X-User-Id` | claim `sub` | BIGINT > 0, abaixo de 10^15 | 401 | 401 |
+| `X-Tenant-Id` | claim `tid` (#105/#106) | BIGINT > 0; < 10^15 pessoal (= `X-User-Id`), >= 10^15 organização | os dois ausentes → contexto pessoal (`tenant_id = user_id`, `admin`) | 401 |
+| `X-Tenant-Role` | claim `trole` | `admin` \| `member` (case-sensitive) | idem | 401 |
+
+Só um dos dois headers, papel desconhecido, tenant pessoal de outro usuário ou tenant pessoal com
+`member` dão 401. O log `tenant_context_rejected` leva só o motivo. A regra é
+`build_tenant_context`, em [`tenancy.py`](libs/python/common/src/veriditi_common/tenancy.py), que o
+gateway vai reutilizar na #106. Pelo mapeamento acima, esse 401 chega à web como
+`502 upstream_auth_failed`, porque header inconsistente é erro de configuração da pilha.
+
+A matriz papel → permissão fica num lugar só (ADR-026), `ROLE_PERMISSIONS` em `tenancy.py`:
+
+| Permissão | `admin` | `member` |
+|---|:-:|:-:|
+| `members:manage` | sim | não |
+| `credits:purchase` | sim | não |
+| `credits:view` | sim | sim |
+| `evidence:create` | sim | sim |
+| `evidence:view` | sim | sim |
+
+**O serviço checa permissão, nunca o papel:**
+`Depends(require_permission(Permission.EVIDENCE_CREATE))` dá 401 antes (token, usuário ou tenant
+inválidos) e 403 `forbidden` depois. Um nome de permissão errado falha na importação. Num tenant de
+organização a lib não consulta banco: confia na claim que o auth emitiu conferindo o vínculo (#105).
+Um id de organização inexistente deve virar 404/403 no serviço. **Risco conhecido:** o token interno
+é um só para todos os serviços, então quem o tem forja qualquer usuário, tenant ou papel. A
+alternativa é mTLS ou um token por serviço, fora do escopo da #102.
 
 **IP real.** O `X-Forwarded-For` só vale quando a conexão vem de um proxy em
 `TRUSTED_PROXIES` (CIDRs separados por vírgula), lido da direita para a

@@ -14,13 +14,14 @@ from auth_service.domain.errors import (
     UserNotFoundError,
     WeakPasswordError,
 )
-from auth_service.domain.oab import Oab
+from auth_service.domain.oab import OabRegistrationEntity, principal_of
 from auth_service.domain.password_policy import PasswordPolicy
 from auth_service.models import RevokeReason, UserStatus, UserType
 from auth_service.ports import (
     Clock,
     CpfProtector,
     MfaRepository,
+    OabRegistrationRepository,
     PasswordHasher,
     RefreshTokenRepository,
     TokenIssuer,
@@ -43,7 +44,11 @@ def _parse_uuid(value: str | None) -> uuid.UUID | None:
 
 @dataclass(frozen=True, slots=True)
 class ProfileView:
-    """Perfil para o próprio usuário: o CPF sai só mascarado e a OAB como foi informada (#60)"""
+    """Perfil para o próprio usuário: o CPF sai só mascarado (#60)
+
+    A OAB vem de `oab_registrations` (#64), com o status da conferência e a situação; as
+    colunas `oab_*` de `users` são só a escrita dupla até o contract.
+    """
 
     id: int
     name: str
@@ -53,7 +58,8 @@ class ProfileView:
     created_at: datetime
     user_type: UserType
     cpf_masked: str
-    oab: Oab | None
+    oab: OabRegistrationEntity | None
+    oab_registrations: tuple[OabRegistrationEntity, ...]
     # A web manda quem ainda não configurou para /mfa/configurar (#20)
     mfa_enabled: bool
 
@@ -68,7 +74,10 @@ def _reveal_cpf(user: UserEntity, cpf_protector: CpfProtector) -> str:
 
 
 async def _to_view(
-    user: UserEntity, cpf_protector: CpfProtector, mfa: MfaRepository
+    user: UserEntity,
+    cpf_protector: CpfProtector,
+    mfa: MfaRepository,
+    registrations: list[OabRegistrationEntity],
 ) -> ProfileView:
     mfa_state = await mfa.get(user.id)
     return ProfileView(
@@ -80,7 +89,8 @@ async def _to_view(
         created_at=user.created_at,
         user_type=user.user_type,
         cpf_masked=_reveal_cpf(user, cpf_protector),
-        oab=user.oab,
+        oab=principal_of(registrations),
+        oab_registrations=tuple(registrations),
         mfa_enabled=mfa_state is not None and mfa_state.enabled,
     )
 
@@ -107,17 +117,23 @@ class GetProfile:
     """
 
     def __init__(
-        self, users: UserRepository, cpf_protector: CpfProtector, mfa: MfaRepository
+        self,
+        users: UserRepository,
+        cpf_protector: CpfProtector,
+        mfa: MfaRepository,
+        oab_registrations: OabRegistrationRepository,
     ) -> None:
         self._users = users
         self._cpf_protector = cpf_protector
         self._mfa = mfa
+        self._oab_registrations = oab_registrations
 
     async def execute(self, user_id: int) -> ProfileView:
         user = await self._users.get_by_id(user_id)
         if user is None:
             raise UserNotFoundError()
-        return await _to_view(user, self._cpf_protector, self._mfa)
+        registrations = await self._oab_registrations.list_for_user(user.id)
+        return await _to_view(user, self._cpf_protector, self._mfa, registrations)
 
 
 class UpdateProfile:
@@ -133,12 +149,14 @@ class UpdateProfile:
         clock: Clock,
         cpf_protector: CpfProtector,
         mfa: MfaRepository,
+        oab_registrations: OabRegistrationRepository,
     ) -> None:
         self._users = users
         self._audit = audit
         self._clock = clock
         self._cpf_protector = cpf_protector
         self._mfa = mfa
+        self._oab_registrations = oab_registrations
 
     async def execute(self, cmd: UpdateProfileCommand, ctx: RequestContext) -> ProfileView:
         user = await self._users.get_by_id(cmd.user_id)
@@ -168,7 +186,8 @@ class UpdateProfile:
             )
         )
 
-        return await _to_view(user, self._cpf_protector, self._mfa)
+        registrations = await self._oab_registrations.list_for_user(user.id)
+        return await _to_view(user, self._cpf_protector, self._mfa, registrations)
 
 
 class ChangePassword:

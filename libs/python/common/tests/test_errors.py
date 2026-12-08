@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from veriditi_common.errors import (
     INTERNAL_ERROR_CODE,
     AppError,
+    ForbiddenError,
     UnauthorizedError,
     install_error_handlers,
     internal_error_response,
@@ -52,6 +53,10 @@ def _app() -> FastAPI:
     @app.get("/unauthorized")
     async def unauthorized() -> None:
         raise UnauthorizedError()
+
+    @app.get("/forbidden-error")
+    async def forbidden_error() -> None:
+        raise ForbiddenError()
 
     @app.get("/forbidden")
     async def forbidden() -> None:
@@ -116,6 +121,15 @@ async def test_unauthorized_error() -> None:
 
     assert resp.status_code == 401
     assert resp.json() == {"detail": {"code": "unauthorized", "message": "Não autenticado."}}
+
+
+async def test_forbidden_error_matches_standard_403() -> None:
+    resp = await _call("GET", "/forbidden-error")
+    standard = await _call("GET", "/forbidden")
+
+    assert resp.status_code == 403
+    assert resp.json() == {"detail": {"code": "forbidden", "message": "Acesso negado."}}
+    assert resp.json() == standard.json()
 
 
 async def test_unknown_route_is_standard_not_found() -> None:

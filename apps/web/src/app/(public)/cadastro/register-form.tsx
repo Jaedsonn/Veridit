@@ -17,7 +17,7 @@ import { TextLink } from "@/components/ui/text-link";
 import { initialFormState } from "@/lib/form-state";
 import { registerSchema, type UserType } from "@/lib/validation/auth";
 import { cpfDigits, cpfLiveError, formatCpfInput } from "@/lib/validation/cpf";
-import { OAB_KINDS, OAB_UFS } from "@/lib/validation/oab";
+import { OAB_UFS } from "@/lib/validation/oab";
 
 import { registerAction } from "./actions";
 
@@ -57,7 +57,6 @@ export function RegisterForm() {
   // CPF do último envio: o erro do envio (inclusive "já cadastrado") some quando o CPF muda
   const [submittedCpf, setSubmittedCpf] = useState<string | null>(null);
   const [oabUf, setOabUf] = useState(v.oabUf ?? "");
-  const [oabKind, setOabKind] = useState(v.oabKind ?? "principal");
 
   const cpfError = cpfLiveError(cpf, cpfBlurred) ?? (cpf === submittedCpf ? errors.cpf : undefined);
   const cpfOk = !cpfError && cpfDigits(cpf) !== null;
@@ -161,17 +160,10 @@ export function RegisterForm() {
                 </Select>
               </FormField>
             </div>
-            <FormField id="oabKind" label="Tipo de inscrição:" error={errors.oabKind} required>
-              <Select name="oabKind" value={oabKind} onChange={(e) => setOabKind(e.target.value)}>
-                {OAB_KINDS.map((kind) => (
-                  <option key={kind.value} value={kind.value}>
-                    {kind.label}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
             <p className="text-body-sm">
-              Por enquanto conferimos só o formato; a inscrição fica registrada como informada por você.
+              Informe a inscrição <strong>principal</strong>, da seccional do seu domicílio profissional.
+              Conferimos a inscrição no Cadastro Nacional dos Advogados depois do cadastro; até lá, ela
+              aparece como aguardando conferência. As suplementares você informa no perfil.
             </p>
           </fieldset>
         )}

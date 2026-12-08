@@ -5,7 +5,7 @@ desacoplando regras de negócio de SQLAlchemy, Argon2, PyJWT e relógio do siste
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol, runtime_checkable
 
 from auth_service.domain.cpf import Cpf
@@ -17,13 +17,19 @@ from auth_service.domain.entities import (
     UserMfaEntity,
     VerificationCodeEntity,
 )
-from auth_service.domain.oab import Oab
+from auth_service.domain.oab import Oab, OabRegistrationEntity
 from auth_service.models import (
     MfaChallengePurpose,
+    OabPeriodSituation,
+    OabPeriodSource,
+    OabRegistrationKind,
+    OabUf,
+    OabVerificationStatus,
     RevokeReason,
     UserType,
     VerificationPurpose,
 )
+from veriditi_common.tenancy import Role
 
 
 @runtime_checkable
@@ -149,6 +155,11 @@ class UserRepository(Protocol):
     ) -> UserEntity:
         """Atualiza o hash de senha do usuário"""
 
+    async def update_oab(
+        self, user_id: int, *, oab: Oab, now: datetime, commit: bool = True
+    ) -> UserEntity:
+        """Escrita dupla da principal em `users.oab_*` até o contract (#64, D-U7)"""
+
 
 @runtime_checkable
 class VerificationCodeRepository(Protocol):
@@ -218,6 +229,7 @@ class RefreshTokenRepository(Protocol):
         self,
         *,
         user_id: int,
+        tenant_id: int,
         token_hash: str,
         family_id: uuid.UUID,
         expires_at: datetime,
@@ -225,7 +237,7 @@ class RefreshTokenRepository(Protocol):
         user_agent: str | None,
         now: datetime,
     ) -> RefreshTokenEntity:
-        """Persiste um novo refresh token"""
+        """Persiste um novo refresh token, já no tenant da sessão (#103)"""
 
     async def get_by_hash(self, token_hash: str) -> RefreshTokenEntity | None:
         """Busca um refresh token pelo seu hash SHA-256"""
@@ -235,6 +247,7 @@ class RefreshTokenRepository(Protocol):
         *,
         current_token_id: int,
         user_id: int,
+        tenant_id: int,
         new_token_hash: str,
         family_id: uuid.UUID,
         expires_at: datetime,
@@ -372,3 +385,94 @@ class MfaChallengeRepository(Protocol):
 
     async def consume(self, challenge_id: uuid.UUID, *, now: datetime) -> bool:
         """Uso único: marca `consumed_at` se ainda aberto; `True` se consumiu"""
+
+
+@runtime_checkable
+class OabRegistrationRepository(Protocol):
+    """Porta das inscrições na OAB (`oab_registrations` + `oab_situation_periods`, #64)
+
+    Nunca apaga: a inscrição encerrada vira histórico e o período só ganha `valid_to`.
+    Duplicidade vira `OabRegistrationConflictError`, sem revelar a outra conta.
+    """
+
+    async def create(
+        self,
+        *,
+        user_id: int,
+        uf: OabUf,
+        number: str,
+        kind: OabRegistrationKind,
+        now: datetime,
+        status: OabVerificationStatus = OabVerificationStatus.PENDING,
+        inscribed_at: date | None = None,
+        source: OabPeriodSource = OabPeriodSource.MANUAL,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        """Insere a inscrição e o período `active` aberto, na mesma transação"""
+
+    async def list_for_user(self, user_id: int) -> list[OabRegistrationEntity]:
+        """Inscrições da pessoa, da mais antiga para a mais nova"""
+
+    async def get(
+        self, registration_id: int, *, for_update: bool = False
+    ) -> OabRegistrationEntity | None:
+        """Busca por id (com `SELECT ... FOR UPDATE` quando a revisão vai mudar a inscrição)"""
+
+    async def set_review(
+        self,
+        registration_id: int,
+        *,
+        status: OabVerificationStatus,
+        inscribed_at: date | None,
+        now: datetime,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        """Grava o resultado da conferência do operador (`verified_at` = quando conferiu)"""
+
+    async def change_situation(
+        self,
+        registration_id: int,
+        *,
+        situation: OabPeriodSituation,
+        source: OabPeriodSource,
+        now: datetime,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        """Fecha o período aberto e abre outro; sem mudança se a situação for a mesma"""
+
+
+@runtime_checkable
+class OrganizationRepository(Protocol):
+    """Porta dos tenants e vínculos (`tenants`, `person_tenants`, `organizations`,
+    `organization_memberships`, #103; ADR-026/027)
+
+    Nesta issue só o tenant pessoal e o vínculo; criar organização e consultar papel é da #104.
+    """
+
+    async def create_personal_tenant(
+        self, *, user_id: int, now: datetime, commit: bool = False
+    ) -> int:
+        """Cria o tenant `person` e o `person_tenants` com `id = user_id` (invariante com CHECK,
+        r2); devolve o `tenant_id`"""
+
+    async def ensure_personal_tenant(self, *, user_id: int, now: datetime) -> tuple[int, bool]:
+        """Tenant pessoal do usuário, criando-o se faltar (cadastro na janela do deploy, r2)
+
+        Devolve `(tenant_id, criado)`. Sem COMMIT: chamar antes de qualquer outra escrita da
+        transação, porque um 1062 (outra requisição criou antes) desfaz a transação e relê.
+        """
+
+    async def personal_tenant_of(self, user_id: int) -> int | None:
+        """`tenant_id` da conta pessoal do usuário, ou `None` se o invariante foi violado"""
+
+    async def add_member(
+        self,
+        *,
+        organization_id: int,
+        user_id: int,
+        role: Role,
+        added_by_user_id: int | None,
+        now: datetime,
+        commit: bool = True,
+    ) -> None:
+        """Cria o vínculo; o segundo do mesmo par vira `AlreadyMemberError` (PK)"""

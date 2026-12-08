@@ -35,6 +35,7 @@ from auth_service.domain.errors import (
     MfaAlreadyEnabledError,
     MfaLockedError,
     MfaSetupNotStartedError,
+    OabRegistrationConflictError,
     RefreshTokenReuseDetectedError,
     UserNotFoundError,
     VerificationCodeExpiredError,
@@ -71,6 +72,16 @@ def _register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={"detail": {"code": exc.code, "message": exc.message, "field": exc.field}},
+        )
+
+    # 409 das inscrições na OAB (#64): só o código, nunca a outra conta
+    @app.exception_handler(OabRegistrationConflictError)
+    async def handle_oab_conflict(
+        _request: Request, exc: OabRegistrationConflictError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": {"code": exc.code, "message": exc.message}},
         )
 
     @app.exception_handler(InvalidFieldError)

@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -23,11 +23,20 @@ from auth_service.domain.errors import InvalidFieldError
 from auth_service.domain.oab import (
     OAB_NOT_ALLOWED_MESSAGE,
     OAB_REQUIRED_MESSAGE,
-    parse_oab_kind,
     parse_oab_number,
     parse_oab_uf,
+    parse_registration_kind,
+    parse_signup_kind,
 )
-from auth_service.models import OabKind, OabUf, UserStatus, UserType
+from auth_service.models import (
+    OabKind,
+    OabPeriodSituation,
+    OabRegistrationKind,
+    OabUf,
+    OabVerificationStatus,
+    UserStatus,
+    UserType,
+)
 
 _EMAIL_ADAPTER = TypeAdapter(EmailStr)
 _DIGITS_6_RE = re.compile(r"^\d{6}$")
@@ -61,7 +70,10 @@ def _parse_user_type(raw: object) -> UserType:
 
 
 class OabRequest(BaseModel):
-    """Inscrição na OAB aninhada no cadastro; cada parte com o seu `loc` no 422 (#60)"""
+    """Inscrição na OAB aninhada no cadastro; cada parte com o seu `loc` no 422 (#60)
+
+    A categoria é sempre `principal` (#64, D-U8a): pode ser omitida; outra dá 422.
+    """
 
     model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
 
@@ -82,7 +94,32 @@ class OabRequest(BaseModel):
     @field_validator("kind", mode="plain")
     @classmethod
     def _validate_kind(cls, value: object) -> OabKind:
-        return _domain_rule(parse_oab_kind, value)
+        return _domain_rule(parse_signup_kind, value)
+
+
+class OabRegistrationCreate(BaseModel):
+    """Contrato de entrada de `POST /me/oab-registrations` (#64, D-U8b)"""
+
+    model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
+
+    number: str = Field(default="", validate_default=True)
+    uf: OabUf = Field(default=None, validate_default=True)
+    kind: OabRegistrationKind = Field(default=None, validate_default=True)
+
+    @field_validator("number", mode="plain")
+    @classmethod
+    def _validate_number(cls, value: object) -> str:
+        return _domain_rule(parse_oab_number, value)
+
+    @field_validator("uf", mode="plain")
+    @classmethod
+    def _validate_uf(cls, value: object) -> OabUf:
+        return _domain_rule(parse_oab_uf, value)
+
+    @field_validator("kind", mode="plain")
+    @classmethod
+    def _validate_kind(cls, value: object) -> OabRegistrationKind:
+        return _domain_rule(parse_registration_kind, value)
 
 
 class RegisterRequest(BaseModel):
@@ -336,13 +373,27 @@ class ResetPasswordRequest(BaseModel):
 
 
 class OabRead(BaseModel):
-    """Inscrição como foi informada no cadastro; sem consulta ao CNA ainda (#64)"""
+    """A inscrição principal, com a conferência do operador (`status`) e a situação na OAB
+
+    `verified` só existe com `verified_at` e `inscribed_at` (CHECK do banco). A web mostra
+    "Verificada no CNA" só com `verified` + `active` (#64, §2A do plano).
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     number: str
     uf: OabUf
-    kind: OabKind
+    kind: OabRegistrationKind
+    status: OabVerificationStatus
+    situation: OabPeriodSituation
+
+
+class OabRegistrationRead(OabRead):
+    """Uma inscrição da pessoa em `GET /me`, `GET /me/oab-registrations` e no `201` do POST"""
+
+    id: int
+    inscribed_at: date | None
+    verified_at: datetime | None
 
 
 class ProfileRead(BaseModel):
@@ -360,6 +411,7 @@ class ProfileRead(BaseModel):
     cpf_masked: str
     oab: OabRead | None
     mfa_enabled: bool
+    oab_registrations: list[OabRegistrationRead]
 
 
 class ProfileUpdate(BaseModel):
