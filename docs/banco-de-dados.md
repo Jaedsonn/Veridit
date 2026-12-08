@@ -19,15 +19,19 @@ Todas as tabelas usam `ENGINE=InnoDB` e `utf8mb4` / `utf8mb4_0900_ai_ci`. Os nom
 ## 2. Modelo conceitual
 
 - Um **Usuário** se cadastra, verifica o e-mail, configura MFA e abre **Sessões**.
-- Um Usuário faz **Pedidos** de **Pacotes de créditos**; um pedido pago gera **Lançamentos** na **Carteira** de créditos.
-- Um Usuário solicita **Capturas**; cada captura consome créditos (lançamento de débito) e, quando concluída, gera uma **Prova**.
+- Um Usuário advogado tem uma ou mais **Inscrições na OAB**, no máximo uma ativa por seccional e uma principal ativa.
+- Todo dado de cliente pertence a um **Tenant** (ADR-026): uma **Organização** com vários membros e papéis (`admin`, `member`, `viewer`) ou a **conta pessoal** do usuário. O tenant é pessoa física (identificada pelo CPF do usuário) ou pessoa jurídica (identificada pelo CNPJ). A sessão guarda o tenant ativo.
+- Um Usuário faz **Pedidos** de **Pacotes de créditos**; um pedido pago gera **Lançamentos** na **Carteira** de créditos do tenant ativo (só `admin` compra).
+- Um Usuário solicita **Capturas** no tenant ativo; cada captura consome créditos da carteira do tenant (lançamento de débito) e, quando concluída, gera uma **Prova**.
 - Uma Prova tem um ou mais **Arquivos** (imagem, vídeo, HTML, manifest), cada um com seu **hash SHA-256**, guardados no Object Storage.
 - Toda ação gera um **Evento de auditoria**, encadeado por hash no Log Storage.
 - Toda notificação enviada fica registrada por **chave de idempotência**, para não ser enviada duas vezes.
 
 ## 3. Modelo lógico do Banco Central (`veriditi`)
 
-Linha contínua indica FK dentro do mesmo serviço. Linha tracejada indica **referência lógica** entre serviços, sem FK (seção 7). As tabelas da Sprint 1 aparecem com todas as colunas; as da Sprint 2, com as colunas que definem o modelo.
+Linha contínua indica FK dentro do mesmo serviço. Linha tracejada indica **referência lógica**, sem FK: entre serviços (seção 7) ou dentro do serviço quando um dos lados é tabela particionada, porque o InnoDB não aceita FK em tabela particionada (#101). As tabelas da Sprint 1 aparecem com todas as colunas; as da Sprint 2 e as da demanda de organizações (ADR-026, ADR-027), com as colunas que definem o modelo.
+
+**Dono × autor** (#100): `tenant_id` diz **de quem** é o dado: um `TENANTS`, que é pessoa física (`PERSON_TENANTS`, a conta pessoal) ou pessoa jurídica (`ORGANIZATIONS`, com CNPJ); `user_id`, `actor_user_id` e `created_by_user_id` dizem **quem agiu**. Nas tabelas particionadas por `tenant_id` (ADR-027), a PK e toda chave única começam por ele, e a integridade com a tabela de origem fica no código.
 
 ```mermaid
 erDiagram
@@ -37,13 +41,27 @@ erDiagram
   USERS ||--o{ MFA_RECOVERY_CODES : "possui"
   USERS ||--o{ MFA_CHALLENGES : "desafia"
   USERS ||--o{ PASSWORD_RESET_TOKENS : "solicita"
-  USERS ||..o| CREDIT_WALLETS : "ref logica"
-  USERS ||..o{ ORDERS : "ref logica"
-  USERS ||..o{ CAPTURES : "ref logica"
-  CREDIT_PACKAGES ||--o{ ORDERS : "e comprado em"
-  CREDIT_WALLETS ||--o{ CREDIT_LEDGER : "registra"
+  USERS ||--o{ OAB_REGISTRATIONS : "inscrito em"
+  OAB_REGISTRATIONS ||--|{ OAB_SITUATION_PERIODS : "historico da situacao"
+  OAB_REGISTRATIONS ||..o{ CAPTURES : "snapshot do autor (ref logica)"
+  USERS ||--o| PERSON_TENANTS : "conta pessoal"
+  USERS ||--o{ ORGANIZATIONS : "cria"
+  USERS ||--o{ ORGANIZATION_MEMBERSHIPS : "participa"
+  TENANTS ||--o| PERSON_TENANTS : "subtipo PF"
+  TENANTS ||--o| ORGANIZATIONS : "subtipo PJ"
+  ORGANIZATIONS ||--|{ ORGANIZATION_MEMBERSHIPS : "tem membros"
+  TENANTS |o--o{ REFRESH_TOKENS : "contexto ativo"
+  TENANTS ||..o| CREDIT_WALLETS : "tenant (ref logica)"
+  TENANTS ||..o{ ORDERS : "tenant (ref logica)"
+  TENANTS ||..o{ CAPTURES : "tenant (ref logica)"
+  TENANTS ||..o{ EVIDENCES : "tenant (ref logica)"
+  USERS ||..o{ ORDERS : "compra (ref logica)"
+  USERS ||..o{ CAPTURES : "solicita (ref logica)"
+  CREDIT_PACKAGES ||..o{ ORDERS : "e comprado em"
+  CREDIT_WALLETS ||..o{ CREDIT_LEDGER : "registra"
+  CAPTURE_PRICES ||..o{ CAPTURES : "define custo"
   CAPTURES ||..o| EVIDENCES : "gera"
-  EVIDENCES ||--|{ EVIDENCE_FILES : "contem"
+  EVIDENCES ||..|{ EVIDENCE_FILES : "contem"
 
   USERS {
     bigint id PK
@@ -54,10 +72,61 @@ erDiagram
     enum user_type "common | lawyer"
     varbinary cpf_enc "AES-256-GCM (ADR-024)"
     char cpf_hmac UK "HMAC-SHA256 hex"
-    varchar oab_number "so lawyer"
-    enum oab_uf "27 UFs, so lawyer"
-    enum oab_kind "principal | suplementar | transitoria"
     datetime email_verified_at
+    datetime created_at
+    datetime updated_at
+  }
+  OAB_REGISTRATIONS {
+    bigint id PK
+    bigint user_id FK
+    enum oab_uf "UK com oab_number e oab_kind"
+    varchar oab_number
+    enum oab_kind "principal | suplementar | transitoria | estagiario, imutavel"
+    date inscribed_at "data da inscricao na OAB (CNA), nao a da nossa linha"
+    enum situation "cache do periodo aberto: active | inactive"
+    datetime ended_at "null se e so se active"
+    enum status "pending | verified | rejected (checagem no CNA)"
+    datetime verified_at
+    bigint active_of_user_id "gerada, UK com oab_uf"
+    bigint principal_of_user_id UK "gerada, so a principal ativa"
+    datetime created_at
+    datetime updated_at
+  }
+  OAB_SITUATION_PERIODS {
+    bigint id PK
+    bigint oab_registration_id FK
+    enum situation "active | suspended | licensed | cancelled"
+    datetime valid_from
+    datetime valid_to "null no periodo aberto"
+    datetime recorded_at "quando conferimos no CNA"
+    varchar source "cna | manual"
+  }
+  TENANTS {
+    bigint id PK "e o tenant_id do sistema todo"
+    enum kind "person | legal_entity (discriminador)"
+    datetime created_at
+    datetime updated_at
+  }
+  PERSON_TENANTS {
+    bigint tenant_id PK, FK "FK (tenant_id, kind)"
+    enum kind "sempre person"
+    bigint user_id FK, UK "CPF fica em users"
+  }
+  ORGANIZATIONS {
+    bigint tenant_id PK, FK "FK (tenant_id, kind)"
+    enum kind "sempre legal_entity"
+    char cnpj UK "14, alfanumerico"
+    varchar legal_name "razao social"
+    varchar trade_name "nome fantasia"
+    bigint created_by_user_id FK
+    datetime created_at
+    datetime updated_at
+  }
+  ORGANIZATION_MEMBERSHIPS {
+    bigint organization_id PK, FK "organizations.tenant_id"
+    bigint user_id PK, FK
+    enum role "admin | member | viewer"
+    bigint added_by_user_id FK
     datetime created_at
     datetime updated_at
   }
@@ -74,6 +143,7 @@ erDiagram
   REFRESH_TOKENS {
     bigint id PK
     bigint user_id FK
+    bigint tenant_id FK "contexto ativo da sessao"
     char token_hash UK "SHA-256 hex"
     char family_id "UUID"
     datetime expires_at
@@ -124,29 +194,38 @@ erDiagram
     bool active
   }
   ORDERS {
+    bigint tenant_id PK "particiona (ADR-027)"
     char id PK "UUID"
-    bigint user_id "ref logica"
-    int package_id FK
+    bigint user_id "comprador, so admin"
+    int package_id "ref logica"
     int credits "snapshot"
     int amount_cents "snapshot"
     enum status
-    varchar provider_payment_id UK
+    varchar provider_payment_id UK "com tenant_id"
   }
   CREDIT_WALLETS {
-    bigint user_id PK "ref logica"
+    bigint tenant_id PK "ref logica"
     int balance "CHECK >= 0"
   }
   CREDIT_LEDGER {
+    bigint tenant_id PK "particiona (ADR-027)"
     bigint id PK
-    bigint user_id FK
+    bigint actor_user_id "quem agiu"
     int delta
-    enum reason
+    enum reason "UK com tenant_id e reference_id"
     varchar reference_id
     int balance_after
   }
   CAPTURES {
+    bigint tenant_id PK "particiona (ADR-027)"
     char id PK "UUID"
-    bigint user_id "ref logica"
+    bigint created_by_user_id "ref logica"
+    bigint author_oab_registration_id "ref logica, snapshot, null se common"
+    char author_oab_uf "snapshot"
+    varchar author_oab_number "snapshot"
+    enum author_oab_kind "snapshot"
+    enum author_oab_situation "snapshot na hora do pedido"
+    enum author_oab_status "snapshot: verified | pending"
     enum type
     varchar title
     varchar url
@@ -155,15 +234,16 @@ erDiagram
     char evidence_id "ref logica"
   }
   EVIDENCES {
+    bigint tenant_id PK "particiona (ADR-027)"
     char id PK "UUID"
-    char capture_id UK "ref logica"
-    bigint user_id "ref logica"
+    char capture_id UK "com tenant_id"
+    bigint created_by_user_id "ref logica"
     char manifest_sha256
     datetime retention_until
   }
   EVIDENCE_FILES {
     bigint id PK
-    char evidence_id FK
+    char evidence_id "ref logica"
     enum kind "screenshot | video | html | manifest"
     varchar object_key UK
     varchar version_id
@@ -173,7 +253,28 @@ erDiagram
   }
 ```
 
-`NOTIFICATIONS_SENT` não se relaciona com `USERS`: ela guarda só o necessário para deduplicar, sem dado pessoal.
+`OAB_REGISTRATIONS` (#64) tira a OAB de `users`: um usuário, várias inscrições.
+
+- **Identidade da inscrição:** a OAB numera cada categoria em série própria dentro da seccional, então a chave é `UNIQUE (oab_uf, oab_number, oab_kind)`, e `oab_kind` não muda por `UPDATE` (mudar de tipo é encerrar a inscrição e criar outra).
+- **Dois estados independentes:** `situation` é a situação na OAB (a inscrição vale hoje?) e `status` é a nossa checagem no CNA. O CHECK amarra `situation = 'active'` a `ended_at IS NULL`, e as inscrições encerradas ficam como histórico (ex.: a de estagiário de quem virou advogado na mesma UF).
+- **Histórico e snapshot (a pergunta "o autor estava regular quando capturou?"):**
+  - `OAB_SITUATION_PERIODS` **não tem DELETE**: cada mudança de situação fecha o período aberto (`valid_to`) e abre outro (`valid_from`). Suspender e reativar não apaga nada, e `oab_registrations.situation` passa a ser só o cache do período aberto. Períodos de uma inscrição não se sobrepõem (garantido pelo caso de uso, com lock na inscrição).
+  - `inscribed_at` é a data da inscrição na OAB. `created_at` continua sendo a da nossa linha.
+  - `CAPTURES` copia, no momento do pedido, a inscrição usada pelo autor (`author_oab_*`), sem FK porque é outro serviço (§7). O capture recebe esses dados do auth, e o snapshot entra no manifest da prova, protegido pelo `manifest_sha256`. A prova não depende de a OAB mudar depois.
+  - Consulta de verificação: `SELECT 1 FROM oab_situation_periods WHERE oab_registration_id = :id AND situation = 'active' AND valid_from <= :captured_at AND (valid_to IS NULL OR valid_to > :captured_at)`.
+- **Regras condicionais por coluna gerada:** o MySQL não tem índice único parcial. `active_of_user_id` vale `user_id` só na inscrição ativa e não rejeitada, e `UNIQUE (active_of_user_id, oab_uf)` permite **uma ativa por seccional**. `principal_of_user_id` faz o mesmo para **uma principal ativa por advogado**. As demais linhas geram `NULL`, que não colide em `UNIQUE`. Como o `UNIQUE (user_id, …)` saiu, a FK de `user_id` tem índice próprio.
+- **No caso de uso:** "todo `lawyer` tem ao menos uma inscrição" (antes um CHECK em `users`). A inscrição é da pessoa, não do tenant: sem `tenant_id`.
+
+`TENANTS` é o supertipo do dono dos dados (ADR-026), com dois subtipos exclusivos:
+
+- **`PERSON_TENANTS` (PF):** a conta pessoal. Aponta para `users`, sem copiar o CPF, que continua cifrado num só lugar (ADR-024).
+- **`ORGANIZATIONS` (PJ):** escritório ou instituição, com CNPJ (`CHAR(14)` ascii, por causa do CNPJ alfanumérico), razão social e membros com papel em `ORGANIZATION_MEMBERSHIPS`.
+- **Exclusividade no banco:** cada subtipo tem `kind` fixo por CHECK e FK composta `(tenant_id, kind) → tenants (id, kind)`, que aponta para `UNIQUE (id, kind)`. Um tenant `person` não ganha linha em `ORGANIZATIONS`, e o `RESTRICT` da FK impede trocar o `kind` de um tenant que já tem subtipo.
+- **No caso de uso:** "todo tenant tem exatamente um subtipo" (cadastro cria `tenants` + `person_tenants`; criar organização cria `tenants` + `organizations` + o primeiro `admin`, na mesma transação) e "toda organização mantém ao menos um `admin`".
+
+Os outros serviços só conhecem `tenant_id` (referência lógica a `tenants.id`), que é também a chave de partição (ADR-027). O DDL da OAB está na §5.13 (migration `0008`, #64). O dos tenants entra com o #100.
+
+`NOTIFICATIONS_SENT` não se relaciona com `USERS`: ela guarda só o necessário para deduplicar, sem dado pessoal. `EVIDENCE_FILES` herda o tenant da prova; se a análise do #101 decidir particioná-la também, ela ganha `tenant_id` na PK, como `EVIDENCES`. O particionamento entra na seção 5 com o #101.
 
 ## 4. Modelo lógico do Log Storage (`veriditi_logs`)
 
@@ -188,6 +289,7 @@ erDiagram
     varchar service
     varchar action
     enum outcome "success | failure"
+    bigint tenant_id "ref logica a tenants.id (PF ou PJ), null em evento sem tenant"
     bigint actor_id "ref logica a users.id"
     varchar actor_ip
     char request_id
@@ -206,6 +308,8 @@ erDiagram
     json context
   }
 ```
+
+`audit_events.tenant_id` diz em qual tenant a ação aconteceu e `actor_id`, quem agiu. Fica nulo nos eventos sem tenant (cadastro, login antes de escolher o contexto). Como as duas colunas são referências lógicas a outro banco, não há FK (ADR-015).
 
 ## 5. Modelo físico da Sprint 1 (DDL final)
 
@@ -743,6 +847,72 @@ CREATE TABLE captures (
 - `credits_charged` grava o preço cobrado (configurável: `CAPTURE_PRICE_SCREENSHOT` e `CAPTURE_PRICE_VIDEO`, 1 e 3 por padrão), para o estorno devolver o valor da época.
 - O e-mail do aviso (`capture_receipt`, `capture_failed`) vai só no job da fila, não na tabela.
 
+### 5.13 `veriditi.oab_registrations` e `veriditi.oab_situation_periods` (dono: auth, #64)
+
+Migration `0008` do auth. É um **expand**: cria as tabelas e copia a OAB de `users` (cada advogado vira uma inscrição `pending` com um período `active` desde o cadastro, `source = 'manual'`, `inscribed_at` nulo). As colunas `users.oab_*`, o CHECK e o UNIQUE da §5.1 continuam até o código ler de `oab_registrations`; o *contract* que as remove é uma migration à parte.
+
+```sql
+CREATE TABLE oab_registrations (
+  id                   BIGINT      NOT NULL AUTO_INCREMENT,
+  user_id              BIGINT      NOT NULL,
+  oab_uf               ENUM('AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA',
+                            'PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO') NOT NULL,
+  oab_number           VARCHAR(6) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  oab_kind             ENUM('principal','suplementar','transitoria','estagiario') NOT NULL,
+  inscribed_at         DATE        NULL,
+  situation            ENUM('active','inactive') NOT NULL DEFAULT 'active',
+  ended_at             DATETIME(6) NULL,
+  status               ENUM('pending','verified','rejected') NOT NULL DEFAULT 'pending',
+  verified_at          DATETIME(6) NULL,
+  active_of_user_id    BIGINT AS (CASE WHEN situation = 'active' AND status <> 'rejected'
+                                       THEN user_id END) STORED,
+  principal_of_user_id BIGINT AS (CASE WHEN oab_kind = 'principal' AND situation = 'active'
+                                       AND status <> 'rejected' THEN user_id END) STORED,
+  created_at           DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at           DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_oab_registrations PRIMARY KEY (id),
+  CONSTRAINT uq_oab_registrations_oab_uf_oab_number_oab_kind UNIQUE (oab_uf, oab_number, oab_kind),
+  CONSTRAINT uq_oab_registrations_active_of_user_id_oab_uf UNIQUE (active_of_user_id, oab_uf),
+  CONSTRAINT uq_oab_registrations_principal_of_user_id UNIQUE (principal_of_user_id),
+  CONSTRAINT fk_oab_registrations_user_id_users FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT ck_oab_registrations_ended_matches_situation CHECK ((situation = 'active') = (ended_at IS NULL)),
+  CONSTRAINT ck_oab_registrations_verified_requires_dates CHECK (
+    status <> 'verified' OR (verified_at IS NOT NULL AND inscribed_at IS NOT NULL)),
+  INDEX ix_oab_registrations_user_id (user_id)
+);
+
+CREATE TABLE oab_situation_periods (
+  id                      BIGINT      NOT NULL AUTO_INCREMENT,
+  oab_registration_id     BIGINT      NOT NULL,
+  situation               ENUM('active','suspended','licensed','cancelled') NOT NULL,
+  valid_from              DATETIME(6) NOT NULL,
+  valid_to                DATETIME(6) NULL,
+  recorded_at             DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  source                  ENUM('cna','manual') NOT NULL,
+  open_of_registration_id BIGINT AS (CASE WHEN valid_to IS NULL THEN oab_registration_id END) STORED,
+  CONSTRAINT pk_oab_situation_periods PRIMARY KEY (id),
+  CONSTRAINT uq_oab_situation_periods_open_of_registration_id UNIQUE (open_of_registration_id),
+  CONSTRAINT fk_oab_situation_periods_oab_registration_id_oab_registrations
+    FOREIGN KEY (oab_registration_id) REFERENCES oab_registrations (id),
+  CONSTRAINT ck_oab_situation_periods_valid_range CHECK (valid_to IS NULL OR valid_to > valid_from),
+  INDEX ix_oab_situation_periods_oab_registration_id_valid_from (oab_registration_id, valid_from)
+);
+```
+
+- **Sem índice único parcial no MySQL:** cada regra condicional é uma coluna gerada que vale `NULL` fora da regra, e `NULL` não colide no `UNIQUE`. As três regras: uma inscrição ativa por seccional, uma principal ativa por advogado e **um período aberto por inscrição**.
+- **O que o banco não barra:** dois períodos *fechados* que se sobrepõem. O MySQL não tem `EXCLUDE`, então o caso de uso trava a inscrição (`SELECT … FOR UPDATE`) antes de fechar e abrir períodos.
+- **`verified` exige `verified_at` e `inscribed_at`:** uma inscrição só conta como verificada com a data da OAB.
+- **Consulta "estava ativa em :data?"** usa `ix_oab_situation_periods_oab_registration_id_valid_from`:
+
+```sql
+SELECT 1 FROM oab_situation_periods
+WHERE oab_registration_id = :id AND situation = 'active'
+  AND valid_from <= :t AND (valid_to IS NULL OR valid_to > :t);
+```
+
+- **Ainda em aberto** (§15): a identidade `(uf, número, categoria)` vale também para `pending` e `rejected`.
+- Testes: `services/auth/tests/mysql/test_oab_migration.py` (backfill, as três regras, os CHECKs, a consulta por data, `DELETE` negado e o downgrade).
+
 ## 6. Índices e as consultas que eles atendem
 
 Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não aparecem na tabela. O InnoDB exige índice na coluna de FK, e os índices compostos abaixo já começam por ela.
@@ -793,6 +963,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `users` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: usuário vira `blocked`) | 1 |
 | `email_verification_codes`, `refresh_tokens` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE, DELETE (expurgo de expirados) | 1 |
 | `password_reset_tokens` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE, DELETE (expurgo de expirados) | 2 |
+| `oab_registrations`, `oab_situation_periods` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: inscrição encerrada vira histórico; o período só ganha `valid_to`) | 2 |
 | `user_mfa`, `mfa_recovery_codes`, `mfa_challenges` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**) | 2 |
 | `notifications_sent` | veriditi | notification | `notification_svc` | SELECT, INSERT, UPDATE | 1 |
 | `credit_packages` | veriditi | payment | `payment_svc` | SELECT (o catálogo muda por migration) | 1 (REQ05) |
@@ -1018,6 +1189,18 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 - **`pending` órfão em `notifications_sent`**: uma queda entre a reserva e o fim do envio bloqueia a chave para sempre, sem retomada (§5.4). Mitigado pelo `stop_grace_period`, pelo reenvio do código no auth e pela consulta de detecção; o outbox com payload do #37 resolve.
 - **Entrega duplicada de e-mail**: se o MTA aceitou o `DATA` e a conexão caiu antes do `250`, o retry reenvia. O Message-ID igual em todas as tentativas deixa o MTA ou o cliente deduplicar. "No máximo uma vez por chave" vale para POSTs repetidos; o SMTP fica em "pelo menos uma vez" dentro das 3 tentativas.
 - **Auditoria na Sprint 1** usa HTTP *fire-and-forget* (ADR-016). Um evento pode se perder se o monitoring estiver fora; a mitigação é o outbox (#37).
+- **Revisão do domínio jurídico e dos tenants** (DDL do diagrama testado num MySQL 8.4 descartável). O banco **não** garante, e ficam no código ou pedem decisão:
+  - **OAB reivindicada por terceiro:** `UNIQUE (oab_uf, oab_number, oab_kind)` vale também para `pending` e `rejected`. Quem digita o número de outro advogado, ou teve a reivindicação rejeitada, bloqueia o titular verdadeiro (1062). A unicidade deveria valer só para `verified`, com uma coluna gerada.
+  - **Suspensão e reativação:** `situation` só tem `active` e `inactive`. Reativar a mesma inscrição não pode ser um novo INSERT (1062), então vira `UPDATE` e **apaga o período inativo**. Resolvido no diagrama por `OAB_SITUATION_PERIODS` (com `suspended` e `licensed`); falta o DDL (#64).
+  - **Prova × OAB no momento da captura:** `oab_registrations.created_at` é a data da nossa linha, não a da inscrição na OAB, e não há `inscribed_at`. A pergunta "o autor tinha inscrição ativa quando capturou?" não se responde. Resolvido no diagrama por `inscribed_at`, `OAB_SITUATION_PERIODS` e o snapshot `author_oab_*` em `CAPTURES`; falta o DDL (#64).
+  - **Advogado sem OAB:** o CHECK de `users` saiu, e nada impede `common` com inscrição, `suplementar` sem `principal`, ou `lawyer` sem inscrição ativa (hoje só no código).
+  - **Organização sem admin:** o último `admin` pode ser removido (DELETE ou troca de papel), e dois admins se rebaixando ao mesmo tempo passam. Exige `SELECT … FOR UPDATE` nas linhas de `organization_memberships` do tenant.
+  - **Sessão fora do tenant:** `refresh_tokens.tenant_id` só tem FK para `tenants`; um usuário pode ter token de um tenant em que não é membro, e remover um membro não derruba as sessões dele no tenant. Um `tenant_members` único (PF como dono, PJ como membros) permitiria FK composta `(user_id, tenant_id)`.
+  - **Tenant sem subtipo:** `tenants` sem linha em `person_tenants` ou `organizations` é aceito (a criação em uma transação fica no código). Sem CHECK de formato e sem dígito verificador, `cnpj = 'abc'` entra. Sem `status` na organização e sem verificação do CNPJ (a OAB tem `status`, a organização não).
+  - **Partição:** `HASH(tenant_id)` agrupa tenants (8 partições, `tenant_id` 1 e 9 dividem a mesma), então a "partição exclusiva por organização" da ADR-027 não ocorre. `provider_payment_id` só é único **dentro do tenant**: o mesmo id em dois tenants entra, e o webhook do PIX (que não traz o tenant) varre o índice das 8 partições (`type: index`). Precisa de índice próprio em `provider_payment_id`, ou do `tenant_id` no `external_reference` enviado ao provedor. O mesmo vale para "minhas provas" por `created_by_user_id` sem tenant e para achar o tenant de uma prova pelo hash público.
+  - **Papéis e autoria:** `viewer` captura e quem não é membro aparece como `created_by_user_id` sem erro (o papel só existe no código). O ADR-026 fala em dois papéis (administrador e usuário comum); o diagrama e o README têm três (`admin`, `member`, `viewer`). O `RF24` citado em `solid.md` não existe em `requisitos.md`.
+  - **Faturamento da PJ:** `orders` só guarda `billing_cpf_masked` (14 caracteres, máscara de CPF). A compra de uma organização precisa do CNPJ e da razão social no documento fiscal.
+  - **Sem cliente e processo:** não há entidade para o cliente do advogado nem para o número do processo (CNJ), e toda prova do tenant fica visível a todos os membros, mesmo com o sigilo profissional entre clientes de um escritório. Decisão de produto: vale uma `matters` por tenant, com visibilidade por prova?
 - **Revisão do modelo**: o #41 pede revisão de pelo menos 1 pessoa de backend e 1 da equipe arquiteta. O desvio "banco central compartilhado" está na ADR-020.
 
 ## Como verificar

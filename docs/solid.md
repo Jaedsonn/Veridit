@@ -73,6 +73,8 @@ flowchart TD
 
 As setas tracejadas com ponta vazada são "implementa"; as tracejadas simples são "depende de". Todos os casos de uso também recebem `Clock` e `AuditLogger` (omitidos das setas para o diagrama ficar legível). `RegisterUser` e `VerifyEmail` recebem ainda o `Notifier`, e `AuditLogger` e `Notifier` vêm de `veriditi_common`. Faltam do diagrama `ResendVerificationCode`, `RefreshSession` e `LogoutUser`, que seguem o mesmo padrão.
 
+As classes marcadas `<<Sprint 2>>` vêm da demanda de organizações ([ADR-026](adr/0026-bancos-de-dados-com-organizacoes.md), #100): os casos de uso de organização e de membros dependem de uma porta nova, `OrganizationRepository`, `RegisterUser` cria o tenant pessoal do usuário, o login abre a sessão nele e `SwitchTenant` (RF24) troca o contexto ativo da sessão (`refresh_tokens.tenant_id`). O `TokenIssuer` passa a pôr o contexto do tenant no access token (`tid` e `role`), que o gateway repassa aos serviços como `X-Tenant-Id` e `X-Tenant-Role`. A porta nova não cria camada: as quatro camadas da seção 2 continuam as mesmas.
+
 ```mermaid
 classDiagram
     direction LR
@@ -83,12 +85,28 @@ classDiagram
     class GetProfile
     class UpdateProfile
     class ChangePassword
+    class CreateOrganization {
+        <<Sprint 2>>
+    }
+    class AddMember {
+        <<Sprint 2>>
+    }
+    class RemoveMember {
+        <<Sprint 2>>
+    }
+    class ChangeMemberRole {
+        <<Sprint 2>>
+    }
+    class SwitchTenant {
+        <<Sprint 2>>
+    }
 
     class PasswordHasher {
         <<Protocol>>
     }
     class TokenIssuer {
         <<Protocol>>
+        +issue_access_token(user_id, email, tenant_id, role)
     }
     class UserRepository {
         <<Protocol>>
@@ -98,6 +116,12 @@ classDiagram
     }
     class RefreshTokenRepository {
         <<Protocol>>
+    }
+    class OrganizationRepository {
+        <<Protocol>>
+        +add_member(org_id, user_id, role)
+        +get_membership(org_id, user_id)
+        +personal_tenant_of(user_id)
     }
     class Clock {
         <<Protocol>>
@@ -114,6 +138,7 @@ classDiagram
     class SqlAlchemyUserRepository
     class SqlAlchemyVerificationCodeRepository
     class SqlAlchemyRefreshTokenRepository
+    class SqlAlchemyOrganizationRepository
     class SystemClock
     class FakeClock
     class HttpNotifier
@@ -136,12 +161,23 @@ classDiagram
     ChangePassword ..> RefreshTokenRepository
     ChangePassword ..> PasswordHasher
     ChangePassword ..> TokenIssuer
+    RegisterUser ..> OrganizationRepository
+    AuthenticateUser ..> OrganizationRepository
+    CreateOrganization ..> OrganizationRepository
+    AddMember ..> OrganizationRepository
+    AddMember ..> UserRepository
+    RemoveMember ..> OrganizationRepository
+    ChangeMemberRole ..> OrganizationRepository
+    SwitchTenant ..> OrganizationRepository
+    SwitchTenant ..> RefreshTokenRepository
+    SwitchTenant ..> TokenIssuer
 
     Argon2PasswordHasher ..|> PasswordHasher
     PyJwtTokenIssuer ..|> TokenIssuer
     SqlAlchemyUserRepository ..|> UserRepository
     SqlAlchemyVerificationCodeRepository ..|> VerificationCodeRepository
     SqlAlchemyRefreshTokenRepository ..|> RefreshTokenRepository
+    SqlAlchemyOrganizationRepository ..|> OrganizationRepository
     SystemClock ..|> Clock
     FakeClock ..|> Clock
     HttpNotifier ..|> Notifier
@@ -177,7 +213,7 @@ classDiagram
 | Onde foi aplicado | Ponto de extensão | Por que foi utilizado |
 | :--- | :--- | :--- |
 | [`LoginResult`](../services/auth/src/auth_service/domain/entities.py#L183) (`AuthenticatedResult \| MfaRequiredResult \| MfaSetupRequiredResult`) | Tipo união discriminado retornado por `AuthenticateUser.execute()`. | Na Sprint 1 (#9), o login concluía emitindo `AuthenticatedResult`. Com o MFA (#18), o mesmo `AuthenticateUser.execute()` passou a devolver `MfaRequiredResult` ou `MfaSetupRequiredResult`, decididos pelo `MfaGate`, sem mudar a assinatura do caso de uso. **Sem isso:** trocar o retorno do login para o fluxo de MFA mudaria a assinatura de `AuthenticateUser` e obrigaria a reeditar todos os consumidores. |
-| [`VerificationPurpose`](../services/auth/src/auth_service/models.py#L90) (`EMAIL_VERIFICATION`, `MFA`) | Coluna `purpose` parametrizada nos métodos de `VerificationCodeRepository`. | Permite reutilizar a mesma estrutura e repositório de códigos de 6 dígitos tanto para confirmação de e-mail (#8) quanto para o segundo fator por e-mail (#18), sem alterar as queries existentes. **Sem isso:** o segundo fator pediria outra tabela e outro repositório, duplicando as queries de código. |
+| [`VerificationPurpose`](../services/auth/src/auth_service/models.py#L128) (`EMAIL_VERIFICATION`, `MFA`) | Coluna `purpose` parametrizada nos métodos de `VerificationCodeRepository`. | Permite reutilizar a mesma estrutura e repositório de códigos de 6 dígitos tanto para confirmação de e-mail (#8) quanto para o segundo fator por e-mail (#18), sem alterar as queries existentes. **Sem isso:** o segundo fator pediria outra tabela e outro repositório, duplicando as queries de código. |
 | [`SecondFactor`](../services/auth/src/auth_service/use_cases/mfa.py#L241) (`TotpFactor`, `EmailCodeFactor`, `RecoveryCodeFactor`) | Um segundo fator novo é uma classe nova com `method` e `verify`, registrada na lista montada em [`get_verify_mfa_use_case`](../services/auth/src/auth_service/dependencies.py#L361). | O [`VerifyMfa`](../services/auth/src/auth_service/use_cases/mfa.py#L520) escolhe o fator pelo `method` da requisição e não conhece TOTP, e-mail nem recuperação: a trava, o consumo do desafio, a auditoria e a emissão da sessão ficam iguais para todos (#18). **Sem isso:** o `VerifyMfa` teria um `if method == ...` por fator, e acrescentar um fator (ex.: chave de segurança) reabriria o código que emite a sessão. |
 | [`ObjectStore`](../services/storage/src/storage_service/ports.py#L46) | O Object Storage é uma porta com `start_upload` e `put`; outro provedor S3 é outro adaptador. | O [`StoreEvidence`](../services/storage/src/storage_service/use_cases/store_evidence.py#L74) só calcula hashes e decide quando concluir os envios; o MinIO fica em [`S3ObjectStore`](../services/storage/src/storage_service/adapters/s3_store.py#L73) (#27). **Sem isso:** a regra "nenhum arquivo é concluído antes de todos os hashes conferirem" ficaria misturada com chamadas do aiobotocore, e trocar de provedor reescreveria o caso de uso. |
 | [`TemplateRegistry`](../services/notification/src/notification_service/registry.py#L18) (`TemplateSpec`, montado em [`build_registry()`](../services/notification/src/notification_service/catalog.py#L58)) | Um e-mail novo é um `TemplateSpec` a mais no catálogo, com a pasta `templates/<nome>/` e o schema do `data`. | O caso de uso `SendNotification` só pergunta ao registry se o template existe e se o `data` é válido; ele não conhece nenhum e-mail pelo nome. **Sem isso:** haveria um `if template == ...` por e-mail dentro do caso de uso, e cada e-mail novo editaria código que já funciona. |

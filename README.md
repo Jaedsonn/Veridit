@@ -37,13 +37,22 @@ flowchart LR
     RED --> WK["capture-worker"]
     WK --> STO
     CAP --> PAY
+    TENANT["Contexto do tenant: X-Tenant-Id, X-Tenant-Role"]:::s2 -.-> GW
+    ORGS["Organizações, membros e papéis (ADR-026)"]:::s2 -.-> AUTH
+    PART["Partição por tenant_id (ADR-027, #101)"]:::s2 -.-> DB1
 
     classDef s2 stroke-dasharray: 5 5,fill:none
 ```
 
-Linhas tracejadas são a Sprint 2, ainda não implementadas. As chamadas entre serviços são HTTP
-internas com `X-Internal-Token`, sem passar pelo gateway
-([ADR-016](docs/adr/0016-comunicacao-interna-http-fire-and-forget.md)); `auth` e `notification` usam o banco
+Linhas tracejadas são a Sprint 2, ainda não implementadas. Na Sprint 2, o dono dos dados passa a ser o **tenant**: uma
+organização ou a conta pessoal do usuário
+([ADR-026](docs/adr/0026-bancos-de-dados-com-organizacoes.md)). O gateway valida o JWT e repassará
+aos serviços quem é o usuário (`X-User-Id`), em qual tenant ele está agindo (`X-Tenant-Id`) e com
+qual papel (`X-Tenant-Role`: `admin`, `member` ou `viewer`); o serviço confere o papel antes de agir.
+No MySQL, as tabelas de cliente serão particionadas por `tenant_id`, e a consulta de um tenant lê só a
+partição dele ([ADR-027](docs/adr/0027-adicao-organizacoes-banco-de-dados.md)). As chamadas entre
+serviços são HTTP internas com `X-Internal-Token` (e, na Sprint 2, o mesmo contexto do tenant), sem passar
+pelo gateway ([ADR-016](docs/adr/0016-comunicacao-interna-http-fire-and-forget.md)); `auth` e `notification` usam o banco
 `veriditi` (cada um com seu usuário e suas tabelas), assim como o `payment` e o `storage`, e só o `monitoring`
 escreve em `veriditi_logs`. O `storage` não tem rota no gateway: só a captura o chama.
 

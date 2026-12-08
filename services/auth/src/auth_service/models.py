@@ -2,11 +2,13 @@
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Computed,
+    Date,
     ForeignKey,
     Index,
     SmallInteger,
@@ -85,6 +87,42 @@ class OabKind(enum.StrEnum):
     PRINCIPAL = "principal"
     SUPLEMENTAR = "suplementar"
     TRANSITORIA = "transitoria"
+
+
+class OabRegistrationKind(enum.StrEnum):
+    """Categoria da inscrição; `OabKind` (em `users`) fica sem `estagiario` até o contract"""
+
+    PRINCIPAL = "principal"
+    SUPLEMENTAR = "suplementar"
+    TRANSITORIA = "transitoria"
+    ESTAGIARIO = "estagiario"
+
+
+class OabSituation(enum.StrEnum):
+    """Cache do período aberto de `oab_situation_periods`"""
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+
+
+class OabVerificationStatus(enum.StrEnum):
+    """Nossa checagem no CNA, independente da situação na OAB"""
+
+    PENDING = "pending"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+
+
+class OabPeriodSituation(enum.StrEnum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+    LICENSED = "licensed"
+    CANCELLED = "cancelled"
+
+
+class OabPeriodSource(enum.StrEnum):
+    CNA = "cna"
+    MANUAL = "manual"
 
 
 class VerificationPurpose(enum.StrEnum):
@@ -320,4 +358,107 @@ class MfaChallenge(Base):
     created_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+
+
+class OabRegistration(Base):
+    """Inscrição de um advogado numa seccional; a pessoa pode ter várias (§3, #64)"""
+
+    __tablename__ = "oab_registrations"
+    __table_args__ = (
+        # A OAB numera cada categoria em série própria dentro da seccional
+        UniqueConstraint("oab_uf", "oab_number", "oab_kind"),
+        # Uma inscrição ativa por seccional e uma principal ativa por advogado: NULL não colide
+        UniqueConstraint("active_of_user_id", "oab_uf"),
+        UniqueConstraint("principal_of_user_id"),
+        CheckConstraint(
+            "(situation = 'active') = (ended_at IS NULL)", name="ended_matches_situation"
+        ),
+        CheckConstraint(
+            "status <> 'verified' OR (verified_at IS NOT NULL AND inscribed_at IS NOT NULL)",
+            name="verified_requires_dates",
+        ),
+        Index(None, "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    oab_uf: Mapped[OabUf] = mapped_column(str_enum(OabUf, "oab_uf"), nullable=False)
+    oab_number: Mapped[str] = mapped_column(ascii_string(6), nullable=False)
+    # Imutável: mudar de categoria é encerrar a inscrição e criar outra
+    oab_kind: Mapped[OabRegistrationKind] = mapped_column(
+        str_enum(OabRegistrationKind, "oab_kind"), nullable=False
+    )
+    # Data da inscrição na OAB (CNA), não a da nossa linha
+    inscribed_at: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    situation: Mapped[OabSituation] = mapped_column(
+        str_enum(OabSituation, "situation"),
+        default=OabSituation.ACTIVE,
+        server_default=OabSituation.ACTIVE.value,
+        nullable=False,
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    status: Mapped[OabVerificationStatus] = mapped_column(
+        str_enum(OabVerificationStatus, "status"),
+        default=OabVerificationStatus.PENDING,
+        server_default=OabVerificationStatus.PENDING.value,
+        nullable=False,
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    active_of_user_id: Mapped[int | None] = mapped_column(
+        BigInteger(),
+        Computed(
+            "CASE WHEN situation = 'active' AND status <> 'rejected' THEN user_id END",
+            persisted=True,
+        ),
+    )
+    principal_of_user_id: Mapped[int | None] = mapped_column(
+        BigInteger(),
+        Computed(
+            "CASE WHEN oab_kind = 'principal' AND situation = 'active' "
+            "AND status <> 'rejected' THEN user_id END",
+            persisted=True,
+        ),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow(), nullable=False
+    )
+
+
+class OabSituationPeriod(Base):
+    """Histórico da situação de uma inscrição: fecha o período aberto e abre outro, sem DELETE"""
+
+    __tablename__ = "oab_situation_periods"
+    __table_args__ = (
+        # No máximo um período aberto por inscrição
+        UniqueConstraint("open_of_registration_id"),
+        CheckConstraint("valid_to IS NULL OR valid_to > valid_from", name="valid_range"),
+        Index(None, "oab_registration_id", "valid_from"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    oab_registration_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("oab_registrations.id", ondelete="RESTRICT"), nullable=False
+    )
+    situation: Mapped[OabPeriodSituation] = mapped_column(
+        str_enum(OabPeriodSituation, "situation"), nullable=False
+    )
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    # NULL no período aberto
+    valid_to: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # Quando conferimos no CNA (ou registramos à mão)
+    recorded_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False
+    )
+    source: Mapped[OabPeriodSource] = mapped_column(
+        str_enum(OabPeriodSource, "source"), nullable=False
+    )
+    open_of_registration_id: Mapped[int | None] = mapped_column(
+        BigInteger(),
+        Computed("CASE WHEN valid_to IS NULL THEN oab_registration_id END", persisted=True),
     )
