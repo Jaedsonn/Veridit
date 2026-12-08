@@ -20,7 +20,7 @@ Todas as tabelas usam `ENGINE=InnoDB` e `utf8mb4` / `utf8mb4_0900_ai_ci`. Os nom
 
 - Um **Usuário** se cadastra, verifica o e-mail, configura MFA e abre **Sessões**.
 - Um Usuário advogado tem uma ou mais **Inscrições na OAB**, no máximo uma ativa por seccional e uma principal ativa.
-- Todo dado de cliente pertence a um **Tenant** (ADR-026): uma **Organização** com vários membros e papéis (`admin`, `member`, `viewer`) ou a **conta pessoal** do usuário. O tenant é pessoa física (identificada pelo CPF do usuário) ou pessoa jurídica (identificada pelo CNPJ). A sessão guarda o tenant ativo.
+- Todo dado de cliente pertence a um **Tenant** (ADR-026): uma **Organização** com vários membros e papéis (`admin`, `member`) ou a **conta pessoal** do usuário. O tenant é pessoa física (identificada pelo CPF do usuário) ou pessoa jurídica (identificada pelo CNPJ). A sessão guarda o tenant ativo.
 - Um Usuário faz **Pedidos** de **Pacotes de créditos**; um pedido pago gera **Lançamentos** na **Carteira** de créditos do tenant ativo (só `admin` compra).
 - Um Usuário solicita **Capturas** no tenant ativo; cada captura consome créditos da carteira do tenant (lançamento de débito) e, quando concluída, gera uma **Prova**.
 - Uma Prova tem um ou mais **Arquivos** (imagem, vídeo, HTML, manifest), cada um com seu **hash SHA-256**, guardados no Object Storage.
@@ -111,13 +111,14 @@ erDiagram
     bigint tenant_id PK, FK "FK (tenant_id, kind)"
     enum kind "sempre person"
     bigint user_id FK, UK "CPF fica em users"
+    datetime created_at
   }
   ORGANIZATIONS {
     bigint tenant_id PK, FK "FK (tenant_id, kind)"
     enum kind "sempre legal_entity"
     char cnpj UK "14, alfanumerico"
-    varchar legal_name "razao social"
-    varchar trade_name "nome fantasia"
+    varchar legal_name "razao social, 150"
+    varchar trade_name "nome fantasia, 120, null"
     bigint created_by_user_id FK
     datetime created_at
     datetime updated_at
@@ -125,7 +126,7 @@ erDiagram
   ORGANIZATION_MEMBERSHIPS {
     bigint organization_id PK, FK "organizations.tenant_id"
     bigint user_id PK, FK
-    enum role "admin | member | viewer"
+    enum role "admin | member"
     bigint added_by_user_id FK
     datetime created_at
     datetime updated_at
@@ -143,7 +144,7 @@ erDiagram
   REFRESH_TOKENS {
     bigint id PK
     bigint user_id FK
-    bigint tenant_id FK "contexto ativo da sessao"
+    bigint tenant_id FK "contexto ativo; NULL so ate o contract"
     char token_hash UK "SHA-256 hex"
     char family_id "UUID"
     datetime expires_at
@@ -232,6 +233,7 @@ erDiagram
     enum status
     int credits_charged
     char evidence_id "ref logica"
+    datetime requested_at
   }
   EVIDENCES {
     bigint tenant_id PK "particiona (ADR-027)"
@@ -272,9 +274,9 @@ erDiagram
 - **Exclusividade no banco:** cada subtipo tem `kind` fixo por CHECK e FK composta `(tenant_id, kind) → tenants (id, kind)`, que aponta para `UNIQUE (id, kind)`. Um tenant `person` não ganha linha em `ORGANIZATIONS`, e o `RESTRICT` da FK impede trocar o `kind` de um tenant que já tem subtipo.
 - **No caso de uso:** "todo tenant tem exatamente um subtipo" (cadastro cria `tenants` + `person_tenants`; criar organização cria `tenants` + `organizations` + o primeiro `admin`, na mesma transação) e "toda organização mantém ao menos um `admin`".
 
-Os outros serviços só conhecem `tenant_id` (referência lógica a `tenants.id`), que é também a chave de partição (ADR-027). O DDL da OAB está na §5.13 (migration `0008`, #64). O dos tenants entra com o #100.
+Os outros serviços só conhecem `tenant_id` (referência lógica a `tenants.id`), que é também a chave de partição (ADR-027). O DDL da OAB está na §5.13 (migration `0008`, #64); o dos tenants, na §5.14 (#103), e o das tabelas de cliente por tenant, na §5.15.
 
-`NOTIFICATIONS_SENT` não se relaciona com `USERS`: ela guarda só o necessário para deduplicar, sem dado pessoal. `EVIDENCE_FILES` herda o tenant da prova; se a análise do #101 decidir particioná-la também, ela ganha `tenant_id` na PK, como `EVIDENCES`. O particionamento entra na seção 5 com o #101.
+`NOTIFICATIONS_SENT` não se relaciona com `USERS`: ela guarda só o necessário para deduplicar, sem dado pessoal. `EVIDENCE_FILES` herda o tenant da prova pelo `evidence_id` (§5.15); se o #101 decidir particioná-la também, ela ganha `tenant_id` na PK, como `EVIDENCES`. O particionamento (`PARTITION BY`) entra na seção 5 com o #101.
 
 ## 4. Modelo lógico do Log Storage (`veriditi_logs`)
 
@@ -913,6 +915,122 @@ WHERE oab_registration_id = :id AND situation = 'active'
 - **Ainda em aberto** (§15): a identidade `(uf, número, categoria)` vale também para `pending` e `rejected`.
 - Testes: `services/auth/tests/mysql/test_oab_migration.py` (backfill, as três regras, os CHECKs, a consulta por data, `DELETE` negado e o downgrade).
 
+### 5.14 `veriditi.tenants`, `person_tenants`, `organizations` e `organization_memberships` (dono: auth, #103)
+
+Migration `0010` do auth (§12). Proposta do #100; a #103 a implementa e confirma no MySQL 8.4 do `make db-test`. **Conta pessoal** (decisão de 2026-12-06): supertipo `tenants` com os subtipos `person_tenants` (PF) e `organizations` (PJ), e não uma `organizations.kind = 'personal'` (§14). No tenant pessoal o dono (`person_tenants.user_id`) é `admin` implícito, sem linha em `organization_memberships`. Papéis: só `admin` e `member` (ADR-026).
+
+```sql
+CREATE TABLE tenants (
+  id         BIGINT      NOT NULL AUTO_INCREMENT,
+  kind       ENUM('person','legal_entity') NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_tenants PRIMARY KEY (id),
+  CONSTRAINT uq_tenants_id_kind UNIQUE (id, kind)
+);
+
+CREATE TABLE person_tenants (
+  tenant_id  BIGINT      NOT NULL,
+  kind       ENUM('person','legal_entity') NOT NULL DEFAULT 'person',
+  user_id    BIGINT      NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_person_tenants PRIMARY KEY (tenant_id),
+  CONSTRAINT uq_person_tenants_user_id UNIQUE (user_id),
+  CONSTRAINT fk_person_tenants_tenant_id_kind_tenants FOREIGN KEY (tenant_id, kind) REFERENCES tenants (id, kind),
+  CONSTRAINT fk_person_tenants_user_id_users FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT ck_person_tenants_kind_is_person CHECK (kind = 'person')
+);
+
+CREATE TABLE organizations (
+  tenant_id          BIGINT       NOT NULL,
+  kind               ENUM('person','legal_entity') NOT NULL DEFAULT 'legal_entity',
+  cnpj               CHAR(14) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  legal_name         VARCHAR(150) NOT NULL,
+  trade_name         VARCHAR(120) NULL,
+  created_by_user_id BIGINT       NOT NULL,
+  created_at         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_organizations PRIMARY KEY (tenant_id),
+  CONSTRAINT uq_organizations_cnpj UNIQUE (cnpj),
+  CONSTRAINT fk_organizations_tenant_id_kind_tenants FOREIGN KEY (tenant_id, kind) REFERENCES tenants (id, kind),
+  CONSTRAINT fk_organizations_created_by_user_id_users FOREIGN KEY (created_by_user_id) REFERENCES users (id),
+  CONSTRAINT ck_organizations_kind_is_legal_entity CHECK (kind = 'legal_entity'),
+  CONSTRAINT ck_organizations_cnpj_format CHECK (REGEXP_LIKE(cnpj, '^[0-9A-Z]{12}[0-9]{2}$', 'c'))
+);
+
+CREATE TABLE organization_memberships (
+  organization_id  BIGINT      NOT NULL,
+  user_id          BIGINT      NOT NULL,
+  role             ENUM('admin','member') NOT NULL,
+  added_by_user_id BIGINT      NULL,
+  created_at       DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at       DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  CONSTRAINT pk_organization_memberships PRIMARY KEY (organization_id, user_id),
+  CONSTRAINT fk_organization_memberships_organization_id_organizations FOREIGN KEY (organization_id) REFERENCES organizations (tenant_id),
+  CONSTRAINT fk_organization_memberships_user_id_users FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT fk_organization_memberships_added_by_user_id_users FOREIGN KEY (added_by_user_id) REFERENCES users (id),
+  INDEX ix_organization_memberships_user_id (user_id)
+);
+
+-- refresh_tokens (expand na migration do #103; NOT NULL no contract, #105)
+ALTER TABLE refresh_tokens
+  ADD COLUMN tenant_id BIGINT NULL,
+  ADD CONSTRAINT fk_refresh_tokens_tenant_id_tenants FOREIGN KEY (tenant_id) REFERENCES tenants (id),
+  ADD INDEX ix_refresh_tokens_tenant_id_user_id (tenant_id, user_id);
+```
+
+- **`REGEXP_LIKE` em CHECK:** confirmar no MySQL 8.4 do `make db-test` (#103). Se for recusado, o formato fica só no domínio e o §15 registra. O dígito verificador é sempre conferido no código (`domain/cnpj.py`).
+- **CNPJ alfanumérico:** 12 posições alfanuméricas + 2 dígitos verificadores numéricos, 14 caracteres, para inscrições novas a partir de julho de 2026; os CNPJs numéricos continuam válidos (IN RFB 2.229/2024; fontes: [SEFAZ-PE](https://www.sefaz.pe.gov.br/Noticias/Paginas/CNPJ-alfanum%C3%A9rico-entra-em-vigor-em-Julho-de-2026--e-exige-adequa%C3%A7%C3%A3o-de-sistemas-para-novas-inscri%C3%A7%C3%B5es.aspx) e [Agência Gov](https://agenciagov.ebc.com.br/noticias/202410/receita-federal-anuncia-que-cnpj-tera-letras-e-numeros-a-partir-de-julho-de-2026), consultadas em 2026-12-06). A data exata de início varia entre as fontes (1º ou 31 de julho de 2026); o modelo não depende dela.
+- **`ix_refresh_tokens_tenant_id_user_id`** serve à FK e a "remover membro revoga as sessões dele no tenant": `UPDATE refresh_tokens SET revoked_at = :now, revoke_reason = … WHERE tenant_id = :t AND user_id = :u AND revoked_at IS NULL` (#104/#105). O novo `revoke_reason` (ex.: `membership_removed`, no fim do ENUM) fica para a #105.
+- **Invariantes no caso de uso, não no banco:** todo tenant tem exatamente um subtipo (criado na mesma transação); toda organização tem ao menos um `admin` (`SELECT … FROM organization_memberships WHERE organization_id = :o FOR UPDATE` antes de remover ou rebaixar).
+
+### 5.15 Tabelas de cliente por tenant (alvo; migrations em #107, #109 e #110)
+
+Regra: **toda tabela com dado de cliente tem `tenant_id NOT NULL`, e a PK, toda UNIQUE e o índice de consulta começam por ele**; sem FK de nem para tabela que o #101 particionar (o `PARTITION BY` é do #101). As tabelas já existem com `user_id` e sem `tenant_id` (§5.8, §5.9, §5.10 e §5.12); abaixo, só o **delta** que cada issue aplica, sempre em expand/contract: `tenant_id` NULL → backfill `tenant_id = user_id` (tenant pessoal, §12) → NOT NULL, e só então a troca de UNIQUE e índices.
+
+```sql
+-- payment (#107), sobre §5.8/§5.9
+orders:        + tenant_id BIGINT NOT NULL  (user_id fica: comprador)
+               PRIMARY KEY (tenant_id, id)
+               UNIQUE uq_orders_tenant_id_idempotency_key (tenant_id, idempotency_key)   -- substitui (user_id, idempotency_key)
+               UNIQUE uq_orders_tenant_id_provider_payment_id (tenant_id, provider_payment_id)  -- webhook sem tenant: #108 (§15)
+               INDEX ix_orders_tenant_id_created_at (tenant_id, created_at)              -- substitui ix_orders_user_id_created_at
+               FK fk_orders_package_id_credit_packages: sai se o #101 particionar orders (vira ref lógica, já tracejada no DER)
+credit_wallets: PK (tenant_id)   -- substitui user_id; não particionada (1 linha por tenant)
+credit_ledger: + tenant_id BIGINT NOT NULL, user_id → actor_user_id BIGINT NOT NULL
+               PRIMARY KEY (tenant_id, id), INDEX ix_credit_ledger_id (id)   -- InnoDB exige o AUTO_INCREMENT como 1ª coluna de algum índice (erro 1075): confirmar no spike do #101
+               UNIQUE uq_credit_ledger_tenant_id_reason_reference_id (tenant_id, reason, reference_id)  -- substitui (reason, reference_id): compra, débito e estorno do #24
+               INDEX: a PK (tenant_id, id) já atende o extrato paginado; sai ix_credit_ledger_user_id_id
+               FK para credit_wallets: sai (tabela particionada); integridade no código + teste de reconciliação (#107)
+-- capture (#109), sobre §5.12: capture 0004
+captures:       + tenant_id BIGINT NOT NULL, + created_by_user_id BIGINT NOT NULL (backfill = user_id)
+                UNIQUE uq_captures_tenant_id_idempotency_key (tenant_id, idempotency_key)  -- substitui uq_captures_user_id_idempotency_key
+                INDEX ix_captures_tenant_id_requested_at_id (tenant_id, requested_at, id)  -- substitui ix_captures_user_id_requested_at_id
+                author_oab_* (snapshot do DER): entra com a #109
+-- storage (#109), sobre §5.10: storage 0003
+evidences:      + tenant_id BIGINT NOT NULL, + created_by_user_id BIGINT NOT NULL (backfill = user_id)
+                INDEX ix_evidences_tenant_id_created_at_id (tenant_id, created_at, id)     -- substitui ix_evidences_user_id_created_at_id
+                UNIQUE uq_evidences_capture_id (capture_id): fica (vira (tenant_id, capture_id) só se o #101 particionar)
+evidence_files: sem tenant_id: herda o tenant da prova pelo evidence_id (FK para evidences)
+                INDEX ix_evidence_files_sha256 (sha256)   -- EXCEÇÃO: verificação pública sem tenant (RF17)
+-- monitoring (#110), sobre §5.5: monitoring 0003
+audit_events:   + tenant_id BIGINT NULL, INDEX ix_audit_events_tenant_id_occurred_at (tenant_id, occurred_at)
+```
+
+Exceções à regra, justificadas:
+
+| Tabela / índice | Por quê |
+|---|---|
+| `users`, `oab_registrations`, `oab_situation_periods`, `email_verification_codes`, `password_reset_tokens`, `user_mfa`, `mfa_recovery_codes`, `mfa_challenges` | Dado da **pessoa**, não do tenant (a inscrição na OAB acompanha o advogado entre organizações) |
+| `refresh_tokens.tenant_id` NULL até o contract | Expand/contract: NOT NULL depois que o código sempre grava (#105) |
+| `audit_events.tenant_id` NULL | Eventos sem tenant (cadastro, login com falha), #110 |
+| `credit_packages`, `capture_prices` | Catálogo global |
+| `operational_logs` | Log técnico dos serviços, não dado de cliente; retenção curta (#35) |
+| `notifications_sent`, `<serviço>_outbox` | Sem dado de cliente na linha; o `tenant_id` vai no payload do evento (Fluxo 2 do #40) |
+| `evidence_files` | Herda o tenant da prova pelo `evidence_id`; ganha `tenant_id` só se o #101 a particionar |
+| `ix_evidence_files_sha256` | A verificação pública (RF17) não conhece o tenant; consulta rara, que lê o índice de cada partição |
+| webhook por `provider_payment_id` | O provedor não devolve o tenant; a solução fica para a #108 (§15) |
+
 ## 6. Índices e as consultas que eles atendem
 
 Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não aparecem na tabela. O InnoDB exige índice na coluna de FK, e os índices compostos abaixo já começam por ela.
@@ -931,14 +1049,23 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `uq_audit_events_event_id` | Ingestão idempotente: `INSERT …`. `IntegrityError` → 202 sem duplicar. Deadlock (1213) repete o INSERT uma vez; lock wait timeout (1205) não, porque já esperou 50 s | #5 |
 | `ix_audit_events_actor_id_occurred_at` | `GET /internal/events?actor_id=&from=&to=` e as atividades do usuário (RF20): `WHERE actor_id = :uid AND occurred_at >= :from AND occurred_at < :to AND id > :after ORDER BY id LIMIT :n`. O `ORDER BY id` faz filesort só das linhas filtradas | #5, #34 |
 | `uq_credit_packages_code` | Pedido: `SELECT … FROM credit_packages WHERE code = :code AND active` | #21 |
-| `uq_orders_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :uid AND idempotency_key = :k`; a violação no INSERT concorrente devolve o pedido já gravado | #22 |
-| `ix_orders_user_id_created_at` | Pedidos do usuário (histórico de compras); o prefixo `user_id` também atende consultas por dono | #22 |
-| `ix_orders_package_id` | Índice da FK; o InnoDB o exige | #22 |
-| `uq_credit_ledger_reason_reference_id` | Um crédito por pedido, um débito e um estorno por captura: a violação no INSERT significa que o movimento já foi lançado; a busca por (`reason`, `reference_id`) é a checagem de idempotência | #73, #24 |
-| `ix_credit_ledger_user_id_id` | Extrato paginado: `SELECT … WHERE user_id = :uid [AND id < :cursor] ORDER BY id DESC LIMIT :n`; também serve à FK | #73, #24 |
+| `uq_orders_tenant_id_idempotency_key` (hoje `uq_orders_user_id_idempotency_key`, troca na #107) | Pedido idempotente: `SELECT … WHERE tenant_id = :t AND idempotency_key = :k`; a violação no INSERT concorrente devolve o pedido já gravado | #22, #107 |
+| `ix_orders_tenant_id_created_at` (hoje `ix_orders_user_id_created_at`, troca na #107) | Pedidos do tenant ativo (histórico de compras): `WHERE tenant_id = :t ORDER BY created_at DESC` | #22, #107 |
+| `ix_orders_package_id` | Índice da FK; o InnoDB o exige. Se o #101 particionar `orders`, a FK sai (erro 1506) e o índice sai junto, porque nenhuma consulta filtra por pacote | #22, #101 |
+| `uq_credit_ledger_tenant_id_reason_reference_id` (hoje `uq_credit_ledger_reason_reference_id`, troca na #107) | Um crédito por pedido, um débito e um estorno por captura: o INSERT do movimento (`tenant_id`, `reason`, `reference_id`); a violação significa que o movimento já foi lançado, e a busca por (`tenant_id`, `reason`, `reference_id`) é a checagem de idempotência. Sem `tenant_id`, o UNIQUE não pode existir em tabela particionada (erro 1503) | #73, #24, #107 |
+| PK `(tenant_id, id)` de `credit_ledger` (hoje `ix_credit_ledger_user_id_id`, que sai na #107) | Extrato paginado: `SELECT … WHERE tenant_id = :t [AND id < :cursor] ORDER BY id DESC LIMIT :n` | #73, #24, #107 |
 | `ix_audit_events_actor_id_id` | Histórico do próprio usuário (`GET /api/audit/me`, RF20): `WHERE actor_id = :uid [AND id < :cursor] ORDER BY id DESC LIMIT :n`, sem filesort | #34 |
 | `ix_audit_events_resource_type_resource_id` | Linha do tempo de um recurso: `GET /internal/events?resource_type=evidence&resource_id=:id` | #34, #28 |
 | `uq_audit_events_hash` | Cada elo da cadeia é único; um hash repetido denuncia cópia de evento | #34 |
+| `ix_organization_memberships_user_id` | "Minhas organizações" (`GET /api/organizations`, `GET /api/me`): `SELECT … FROM organization_memberships WHERE user_id = :uid`; também serve à FK | #103, #105 |
+| `ix_refresh_tokens_tenant_id_user_id` | Remover membro revoga as sessões dele no tenant: `UPDATE refresh_tokens … WHERE tenant_id = :t AND user_id = :u AND revoked_at IS NULL`; também serve à FK | #104, #105 |
+| `uq_organizations_cnpj` | Criar organização: o INSERT; a violação vira `409` sem SELECT prévio | #103 |
+| `ix_audit_events_tenant_id_occurred_at` | Trilha do tenant: `WHERE tenant_id = :t AND occurred_at >= :from AND occurred_at < :to` | #110 |
+| `uq_evidences_capture_id` | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27 |
+| `uq_captures_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :u AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada (e estorna o 2º débito) | #29 |
+| `ix_captures_user_id_requested_at_id` | Capturas do usuário, mais recentes primeiro, com cursor `(requested_at, id)` | #29 |
+| `ix_evidences_user_id_created_at_id` | "Minhas provas" (REQ12): `WHERE user_id = :u [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n`, com cursor opaco | #28 |
+| `ix_evidence_files_sha256` | Verificação pública: `SELECT … FROM evidence_files WHERE sha256 = :h` acha um arquivo ou, pelo manifest, a prova inteira | #27, #28 |
 | `ix_audit_events_action_occurred_at` | `GET /internal/events?action=&from=&to=`: `WHERE action = :a AND occurred_at >= :from AND occurred_at < :to AND id > :after ORDER BY id LIMIT :n` (filesort só das linhas filtradas) | #5 |
 
 Índices que **não** existem, e por quê:
@@ -946,13 +1073,17 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 - `notifications_sent.status` e `created_at`: entram com a limpeza ou o reprocessamento (#35/#37).
 - `audit_events.occurred_at` sozinho: o `GET /internal/events` só com `from`/`to` varre a PK até completar o `limit`. A rota é interna; um keyset `(occurred_at, id)` fica para o volume do RF20 (#34).
 
-| `uq_evidences_capture_id` | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27 |
-| `uq_captures_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :u AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada (e estorna o 2º débito) | #29 |
-| `ix_captures_user_id_requested_at_id` | Capturas do usuário, mais recentes primeiro, com cursor `(requested_at, id)` | #29 |
-| `ix_evidences_user_id_created_at_id` | "Minhas provas" (REQ12): `WHERE user_id = :u [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n`, com cursor opaco | #28 |
-| `ix_evidence_files_sha256` | Verificação pública: `SELECT … FROM evidence_files WHERE sha256 = :h` acha um arquivo ou, pelo manifest, a prova inteira | #27, #28 |
+Índices previstos para a Sprint 2 (§5.15), com a consulta de cada um:
 
-Índice previsto para a Sprint 2 (#41): `ix_captures_user_id_requested_at` ("Minhas provas").
+| Índice | Consulta | Issue |
+|---|---|---|
+| `uq_orders_tenant_id_provider_payment_id` | Confirmação do pagamento pelo id do provedor: `WHERE tenant_id = :t AND provider_payment_id = :p`. O webhook sem tenant fica para a #108 (§15) | #107, #108 |
+| `uq_captures_tenant_id_idempotency_key` (hoje `uq_captures_user_id_idempotency_key`) | Pedido idempotente no tenant ativo: `SELECT … WHERE tenant_id = :t AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada | #109 |
+| `ix_captures_tenant_id_requested_at_id` (hoje `ix_captures_user_id_requested_at_id`) | Capturas do tenant ativo, mais recentes primeiro, com cursor `(requested_at, id)` | #109 |
+| `ix_evidences_tenant_id_created_at_id` (hoje `ix_evidences_user_id_created_at_id`) | Provas do tenant ativo (RF16, RF26): `WHERE tenant_id = :t [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n` | #109 |
+| `uq_evidences_capture_id` (fica) | Uma prova por captura, como hoje. Se o #101 particionar `evidences`, vira `(tenant_id, capture_id)` (erro 1503) | #27, #101 |
+| `ix_evidence_files_sha256` (fica) | Verificação pública por hash (RF17): `WHERE sha256 = :h`. **Exceção** sem `tenant_id` (§5.15) | #28, #109 |
+| `ix_credit_ledger_id` | Nenhuma consulta: existe só porque o InnoDB exige o `AUTO_INCREMENT` como 1ª coluna de algum índice quando a PK é `(tenant_id, id)` (erro 1075) | #107 |
 
 ## 7. Matriz de posse e privilégios
 
@@ -964,6 +1095,8 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `email_verification_codes`, `refresh_tokens` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE, DELETE (expurgo de expirados) | 1 |
 | `password_reset_tokens` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE, DELETE (expurgo de expirados) | 2 |
 | `oab_registrations`, `oab_situation_periods` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: inscrição encerrada vira histórico; o período só ganha `valid_to`) | 2 |
+| `tenants`, `person_tenants`, `organizations` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: o tenant é dono de pedidos, ledger e provas) | 2 |
+| `organization_memberships` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE, DELETE (remover membro; o histórico fica em `audit_events`) | 2 |
 | `user_mfa`, `mfa_recovery_codes`, `mfa_challenges` | veriditi | auth | `auth_svc` | SELECT, INSERT, UPDATE (**sem DELETE**) | 2 |
 | `notifications_sent` | veriditi | notification | `notification_svc` | SELECT, INSERT, UPDATE | 1 |
 | `credit_packages` | veriditi | payment | `payment_svc` | SELECT (o catálogo muda por migration) | 1 (REQ05) |
@@ -976,13 +1109,13 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `audit_chain_head` | veriditi_logs | monitoring | `veriditi_logs_writer` | SELECT, UPDATE (uma linha, criada pela migration; sem INSERT nem DELETE) | 2 |
 | `operational_logs` | veriditi_logs | monitoring | `veriditi_logs_writer` (+ usuário de limpeza com DELETE) | SELECT, INSERT | 2 |
 
-Nenhuma tabela é lida por outro serviço na Sprint 1. O `orders.user_id` e o `credit_wallets.user_id` são referências lógicas a `users.id`.
+Nenhuma tabela é lida por outro serviço na Sprint 1. O `tenant_id` em payment, capture, storage e monitoring é referência lógica a `tenants.id`; `user_id`, `actor_user_id` e `created_by_user_id`, a `users.id`. Os privilégios de `orders`, `credit_wallets`, `credit_ledger`, `captures` e `evidences` não mudam com o `tenant_id`; o usuário do DDL de partição fica para o #101.
 
 ## 8. Object Storage (MinIO)
 
 | Bucket | Chave | Retenção | Acesso |
 |---|---|---|---|
-| `evidences` | `{user_id}/{capture_id}/{kind}.{ext}` e `…/manifest.json` | Object Lock **COMPLIANCE**, `EVIDENCE_RETENTION_DAYS` (padrão 5 anos) | só `storage` |
+| `evidences` | `tenants/{tenant_id}/{capture_id}/{kind}.{ext}` e `…/manifest.json` (#109) | Object Lock **COMPLIANCE**, `EVIDENCE_RETENTION_DAYS` (padrão 5 anos) | só `storage` |
 | `log-archive` | `operational/{yyyy}/{mm}/{dd}/{lote}.jsonl.gz` | 1 ano | só `monitoring` |
 | `backups` (outro provedor) | `mysql/{db}/{data}.sql.gz` e espelho de `evidences` | 30 dias | rotina de backup |
 
@@ -1099,7 +1232,25 @@ Já na Sprint 2:
 | storage | `0002` | `0001` | #28 | `title`, `url`, `started_at` e `finished_at` em `evidences` + `ix_evidences_user_id_created_at_id`; falha se `evidences` tiver linhas (dev: `make reset`) |
 | monitoring | `0002` | `0001` | #34 | `prev_hash` e `hash` em `audit_events` (com o encadeamento dos eventos existentes), `audit_chain_head` + GRANT `SELECT, UPDATE` e os índices `(actor_id, id)` e `(resource_type, resource_id)` |
 | auth | `0007` | `0006` | #18 | `user_mfa`, `mfa_recovery_codes` e `mfa_challenges` + GRANT `SELECT, INSERT, UPDATE` |
+| auth | `0008` | `0007` | #64 | `oab_registrations` e `oab_situation_periods` + GRANT `SELECT, INSERT, UPDATE` (§5.13); cópia da OAB de `users` (expand) |
+| auth | `0009` | `0008` | #64 | reivindicação pendente da OAB (§5.13) |
 | auth | `0006` | `0005` | #60 | `user_type`, `cpf_enc`, `cpf_hmac` e as colunas da OAB em `users`, com `uq_users_cpf_hmac`, `uq_users_oab_uf_oab_number` e `ck_users_oab_matches_type`; falha se `users` tiver linhas (dev: `make reset`) |
+
+Demanda de organizações (ADR-026, ADR-027; plano do #100):
+
+| Serviço | Revisão | `down_revision` | Issue | Conteúdo |
+|---|---|---|---|---|
+| auth | `0010` | `0009` | #103 | `tenants`, `person_tenants`, `organizations`, `organization_memberships` + GRANTs (§7); `refresh_tokens.tenant_id` NULL + FK + índice; **backfill**: para cada `users.id`, `INSERT tenants (id = users.id, kind = 'person')` e `person_tenants (tenant_id = users.id, user_id = users.id)`; `refresh_tokens.tenant_id` = tenant pessoal |
+| auth | `0011` | `0010` | #105 | contract: `refresh_tokens.tenant_id NOT NULL` |
+| payment | `0004` | `0003` | #107 | `tenant_id` NULL → backfill `tenant_id = user_id` → NOT NULL; `credit_ledger.user_id` → `actor_user_id`; troca de PK, UNIQUE e índices (§5.15); FKs que saem; teste de contagem de linhas e de saldo |
+| payment | `0005` | `0004` | #101/#107 | `PARTITION BY` (se o #101 separar) |
+| monitoring | `0003` | `0002` | #110 | `audit_events.tenant_id` NULL + índice (a `0002` é a cadeia de hash do #34) |
+| capture | `0004` | `0003` | #109 | `captures`: `tenant_id` e `created_by_user_id` NULL → backfill `= user_id` → NOT NULL; troca de UNIQUE e índice (§5.15) |
+| storage | `0003` | `0002` | #109 | `evidences`: `tenant_id` e `created_by_user_id` NULL → backfill `= user_id` → NOT NULL; troca de índice (§5.15) |
+
+- **Mapeamento `user_id → tenant_id` (decisão de 2026-12-06):** no backfill, o tenant pessoal de cada usuário **existente** recebe `id = users.id` (INSERT explícito; o `AUTO_INCREMENT` de `tenants` passa sozinho para max+1). Assim o payment preenche `tenant_id = user_id` sem ler tabela do auth (§7) nem chamar HTTP numa migration. Só vale para dados anteriores à `0010`: código novo nunca supõe `tenant_id = user_id`.
+- **Alternativas rejeitadas:** `GET /internal/tenants/personal/{user_id}` na migration (depende de serviço no ar); `make reset` (aceitável sem produção, #17, mas perde os dados de dev).
+- **Ordem de deploy:** a `0010` do auth antes de `payment 0004`, `capture 0004`, `storage 0003` e `monitoring 0003`. O compose já roda um `*-migrate` por serviço antes de cada serviço subir; o auth precisa ter migrado antes do `payment-migrate`, do `capture-migrate`, do `storage-migrate` e do `monitoring-migrate`.
 
 ## 13. Sprint 2: notas do modelo lógico
 
@@ -1109,7 +1260,7 @@ O DER da seção 3 é a referência. O DDL físico nasce em cada issue, que atua
   - Colunas: `id`, `event_id` UUID UQ, `event_type`, `payload` JSON, `occurred_at`, `published_at` NULL, `attempts`.
   - Índice `(published_at, id)` para o relay (`WHERE published_at IS NULL ORDER BY id LIMIT n`).
 - **Consumidores idempotentes**: `audit_events.event_id` e `notifications_sent.idempotency_key` já cumprem esse papel.
-- **Créditos**: `credit_wallets.balance` tem `CHECK (balance >= 0)`. O débito é condicional (`UPDATE … SET balance = balance - :n WHERE user_id = :uid AND balance >= :n`) e cada movimento gera uma linha em `credit_ledger`, com `balance_after`.
+- **Créditos**: `credit_wallets.balance` tem `CHECK (balance >= 0)`. O débito é condicional (`UPDATE credit_wallets SET balance = balance - :n WHERE tenant_id = :t AND balance >= :n`, alvo da #107; hoje `WHERE user_id = :uid`) e cada movimento gera uma linha em `credit_ledger`, com `balance_after`.
 - **Provas**: entraram no #27 (§5.10).
 
 ## 14. Divergências com as issues
@@ -1177,6 +1328,12 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #41 (exemplo) | `auth_svc` com DELETE em `users` | Sem DELETE em `users` | Convenção de exclusão do próprio #41 (`blocked` + anonimização) |
 | #41 (critério) | "o payment não consegue ler `refresh_tokens`" | Provado com `notification_svc` até o `payment_svc` existir (#21) | O usuário do payment só nasce na Sprint 2 |
 | #2 | ADRs 001–019 já reservadas | Novas ADRs: 020–023 | Evita colisão de numeração |
+| #100 | `organizations(kind personal\|organization)` + vínculo `admin` pessoal | Supertipo `tenants` + `person_tenants`/`organizations` (§5.14) | PJ com CNPJ sem colunas nulas por tipo; o CPF fica só em `users` (ADR-024); `tenant_id` único por linha. Decisão do usuário de 2026-12-06 |
+| #100 | `credit_wallets(tenant_id PK)`, `credit_ledger(tenant_id, …)` sem PK definida | PK `(tenant_id, id)` + índice em `id` (§5.15) | Exigência do particionamento (#101) |
+| #100 | `evidence_files` sem tenant | Sem `tenant_id`: herda pelo `evidence_id` (§5.15); ganha `tenant_id` se o #101 a particionar | A tabela já existe (#27) com FK para `evidences`; exceção anotada na §5.15 |
+| #103 | "tenant pessoal `kind='personal'` e um vínculo `admin`" | `tenants.kind = 'person'` + `person_tenants`; o dono é `admin` implícito | Mesmo motivo da primeira linha #100. O `409 personal_organization` da #104 continua: tenant `person` não aceita membro |
+| #100 | Mapeamento por `GET /internal/tenants/personal/{user_id}` | `tenants.id = users.id` no backfill (§12) | Sem leitura entre serviços numa migration |
+| #98, #100, #102, #108, #109, #112, #113, #114 | Papel `viewer` | Só `admin` e `member` (ENUM de dois valores) | Decisão do usuário de 2026-12-06 (ADR-026 literal) |
 
 ## 15. Riscos e perguntas em aberto
 
@@ -1194,12 +1351,12 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
   - **Suspensão e reativação:** `situation` só tem `active` e `inactive`. Reativar a mesma inscrição não pode ser um novo INSERT (1062), então vira `UPDATE` e **apaga o período inativo**. Resolvido no diagrama por `OAB_SITUATION_PERIODS` (com `suspended` e `licensed`); falta o DDL (#64).
   - **Prova × OAB no momento da captura:** `oab_registrations.created_at` é a data da nossa linha, não a da inscrição na OAB, e não há `inscribed_at`. A pergunta "o autor tinha inscrição ativa quando capturou?" não se responde. Resolvido no diagrama por `inscribed_at`, `OAB_SITUATION_PERIODS` e o snapshot `author_oab_*` em `CAPTURES`; falta o DDL (#64).
   - **Advogado sem OAB:** o CHECK de `users` saiu, e nada impede `common` com inscrição, `suplementar` sem `principal`, ou `lawyer` sem inscrição ativa (hoje só no código).
-  - **Organização sem admin:** o último `admin` pode ser removido (DELETE ou troca de papel), e dois admins se rebaixando ao mesmo tempo passam. Exige `SELECT … FOR UPDATE` nas linhas de `organization_memberships` do tenant.
-  - **Sessão fora do tenant:** `refresh_tokens.tenant_id` só tem FK para `tenants`; um usuário pode ter token de um tenant em que não é membro, e remover um membro não derruba as sessões dele no tenant. Um `tenant_members` único (PF como dono, PJ como membros) permitiria FK composta `(user_id, tenant_id)`.
-  - **Tenant sem subtipo:** `tenants` sem linha em `person_tenants` ou `organizations` é aceito (a criação em uma transação fica no código). Sem CHECK de formato e sem dígito verificador, `cnpj = 'abc'` entra. Sem `status` na organização e sem verificação do CNPJ (a OAB tem `status`, a organização não).
-  - **Partição:** `HASH(tenant_id)` agrupa tenants (8 partições, `tenant_id` 1 e 9 dividem a mesma), então a "partição exclusiva por organização" da ADR-027 não ocorre. `provider_payment_id` só é único **dentro do tenant**: o mesmo id em dois tenants entra, e o webhook do PIX (que não traz o tenant) varre o índice das 8 partições (`type: index`). Precisa de índice próprio em `provider_payment_id`, ou do `tenant_id` no `external_reference` enviado ao provedor. O mesmo vale para "minhas provas" por `created_by_user_id` sem tenant e para achar o tenant de uma prova pelo hash público.
-  - **Papéis e autoria:** `viewer` captura e quem não é membro aparece como `created_by_user_id` sem erro (o papel só existe no código). O ADR-026 fala em dois papéis (administrador e usuário comum); o diagrama e o README têm três (`admin`, `member`, `viewer`). O `RF24` citado em `solid.md` não existe em `requisitos.md`.
-  - **Faturamento da PJ:** `orders` só guarda `billing_cpf_masked` (14 caracteres, máscara de CPF). A compra de uma organização precisa do CNPJ e da razão social no documento fiscal.
+  - **Organização sem admin:** o banco não impede remover ou rebaixar o último `admin`. **Decidido (#100):** invariante no caso de uso, com `SELECT … FOR UPDATE` nas linhas de `organization_memberships` da organização (#104, com teste `mysql` de duas remoções concorrentes).
+  - **Sessão fora do tenant:** `refresh_tokens.tenant_id` só tem FK para `tenants`. **Decidido (#100):** a #105 reconfere o vínculo no refresh, e remover um membro revoga as sessões dele no tenant (`ix_refresh_tokens_tenant_id_user_id`, §5.14). Um `tenant_members` único com FK composta `(user_id, tenant_id)` foi rejeitado: bloquearia remover o membro enquanto houvesse token não expurgado.
+  - **Tenant sem subtipo:** `tenants` sem linha em `person_tenants` ou `organizations` é aceito; o subtipo único é garantido no caso de uso (mesma transação). O formato do CNPJ ganhou `ck_organizations_cnpj_format` (§5.14, se o MySQL aceitar `REGEXP_LIKE` em CHECK); o dígito verificador fica no código. Sem `status` na organização e sem verificação do CNPJ: **adiado** para #107/#108.
+  - **Partição:** `HASH(tenant_id)` agrupa tenants (8 partições, `tenant_id` 1 e 9 dividem a mesma), então a "partição exclusiva por organização" da ADR-027 não ocorre. `provider_payment_id` só é único **dentro do tenant**: o mesmo id em dois tenants entra, e o webhook do PIX (que não traz o tenant) varre o índice das 8 partições (`type: index`). Precisa de índice próprio em `provider_payment_id`, ou do `tenant_id` no `external_reference` enviado ao provedor. O mesmo vale para "minhas provas" por `created_by_user_id` sem tenant e para achar o tenant de uma prova pelo hash público. **Registrado (#100):** a §5.15 usa `UNIQUE (tenant_id, provider_payment_id)`, e o webhook sem tenant fica para a #108; o esquema de partição é do #101. Ver também a [ADR-027, Limitações conhecidas](adr/0027-adicao-organizacoes-banco-de-dados.md#limitações-conhecidas) (exigência 3).
+  - **Papéis e autoria:** só `admin` e `member` (ADR-026, decisão de 2026-12-06; ENUM de dois valores na §5.14). Quem não é membro aparece como `created_by_user_id` sem erro no banco: o papel e o vínculo são conferidos no código (#102, #109).
+  - **Faturamento da PJ:** `orders` só guarda `billing_cpf_masked` (14 caracteres, máscara de CPF). A compra de uma organização precisa do CNPJ e da razão social no documento fiscal. **Adiado** para #107/#108.
   - **Sem cliente e processo:** não há entidade para o cliente do advogado nem para o número do processo (CNJ), e toda prova do tenant fica visível a todos os membros, mesmo com o sigilo profissional entre clientes de um escritório. Decisão de produto: vale uma `matters` por tenant, com visibilidade por prova?
 - **Revisão do modelo**: o #41 pede revisão de pelo menos 1 pessoa de backend e 1 da equipe arquiteta. O desvio "banco central compartilhado" está na ADR-020.
 
