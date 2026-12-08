@@ -1,6 +1,8 @@
 """Caso de uso [S1-07]: Cadastro de conta com senha forte (RF01, ADR-002, ADR-007, ADR-012)
 
 Na #60 (RF22) a conta ganha tipo, CPF cifrado (ADR-024) e, para advogado, a inscrição na OAB.
+Na #64 a inscrição também vai para `oab_registrations` (`pending`, ADR-030), na mesma transação:
+escrita dupla até o contract das colunas `oab_*` de `users` (D-U7).
 """
 
 import uuid
@@ -11,10 +13,11 @@ from auth_service.domain.entities import RequestContext, UserEntity
 from auth_service.domain.oab import Oab, check_oab_matches_type
 from auth_service.domain.password_policy import PasswordPolicy
 from auth_service.domain.verification_code import VerificationCodeService
-from auth_service.models import UserType, VerificationPurpose
+from auth_service.models import OabRegistrationKind, UserType, VerificationPurpose
 from auth_service.ports import (
     Clock,
     CpfProtector,
+    OabRegistrationRepository,
     PasswordHasher,
     UserRepository,
     VerificationCodeRepository,
@@ -63,8 +66,10 @@ class RegisterUser:
         audit: AuditLogger,
         clock: Clock,
         cpf_protector: CpfProtector,
+        oab_registrations: OabRegistrationRepository,
     ) -> None:
         self._users = users
+        self._oab_registrations = oab_registrations
         self._codes = codes
         self._hasher = hasher
         self._code_service = code_service
@@ -84,7 +89,8 @@ class RegisterUser:
         now = self._clock.now()
         password_hash = self._hasher.hash(cmd.password)
 
-        # Persiste usuário e código de verificação atomicamente na mesma transação
+        # Usuário, inscrição na OAB e código de verificação na mesma transação: o COMMIT é o do
+        # código (create_and_invalidate_previous)
         user = await self._users.create(
             email=normalized_email,
             name=normalized_name,
@@ -96,6 +102,16 @@ class RegisterUser:
             now=now,
             commit=False,
         )
+        if cmd.oab is not None:
+            # Número de outra conta não barra o cadastro: vira reivindicação pendente (D-U6)
+            await self._oab_registrations.create(
+                user_id=user.id,
+                uf=cmd.oab.uf,
+                number=cmd.oab.number,
+                kind=OabRegistrationKind(cmd.oab.kind.value),
+                now=now,
+                commit=False,
+            )
 
         raw_code = self._code_service.generate_code()
         code_hash = self._code_service.hash_code(raw_code)

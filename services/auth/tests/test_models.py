@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from auth_service.models import (
     EmailVerificationCode,
     OabKind,
+    OabRegistration,
     OabUf,
     PasswordResetToken,
     RefreshToken,
@@ -53,10 +54,17 @@ def test_constraints_follow_naming_convention() -> None:
         "pk_users",
         "uq_users_email",
         "uq_users_cpf_hmac",
-        "uq_users_oab_uf_oab_number",
         "ck_users_active_requires_verified",
         "ck_users_oab_matches_type",
     } <= user_names
+    # Saiu na 0009 (#64, D-U6)
+    assert "uq_users_oab_uf_oab_number" not in user_names
+    assert {
+        "uq_oab_registrations_oab_uf_verified_number_oab_kind",
+        "uq_oab_registrations_claim_user_id_oab_uf_oab_number_oab_kind",
+        "uq_oab_registrations_active_of_user_id_oab_uf",
+        "uq_oab_registrations_principal_of_user_id",
+    } <= {c.name for c in OabRegistration.__table__.constraints}
     assert {
         "pk_email_verification_codes",
         "fk_email_verification_codes_user_id_users",
@@ -107,18 +115,13 @@ async def test_duplicate_cpf_hmac_is_rejected(db: Database) -> None:
             await session.commit()
 
 
-async def test_same_oab_number_in_other_uf_is_allowed(db: Database) -> None:
+async def test_same_oab_in_two_accounts_is_accepted_in_users(db: Database) -> None:
+    # Desde a 0009 (#64): a disputa vira reivindicação em oab_registrations, não 1062 em users
     lawyer = UserType.LAWYER
     async with db.session_factory() as session:
         session.add(User(**user_columns("a@example.com", user_type=lawyer, oab=OAB)))
-        session.add(
-            User(**user_columns("b@example.com", user_type=lawyer, oab=("12345", OabUf.SP, OAB[2])))
-        )
-        await session.commit()
-
         session.add(User(**user_columns("c@example.com", user_type=lawyer, oab=OAB)))
-        with pytest.raises(IntegrityError, match="users.oab_uf, users.oab_number"):
-            await session.commit()
+        await session.commit()
 
 
 async def test_many_common_users_have_null_oab(db: Database) -> None:

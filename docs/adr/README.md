@@ -54,11 +54,12 @@ Nenhuma ADR de desvio pode ser marcada como **Aceita** sem o registro do aceite.
 | [027](0027-adicao-organizacoes-banco-de-dados.md) | Adição das organizações no banco de dados (tenant por partição) | Aceita (aceite não registrado) | 020, 026 | Planejada; limitação conhecida da exigência 3 | #100, #101, #113 |
 | [028](0028-justificativa-ausencia-do-novo-requisito-4.md) | Justificativa da ausência do novo requisito 4 | Aceita (aceite não registrado) | 003 | Fora do escopo: sem código | #98 |
 | [029](0029-dois-caminhos-de-pagamento-req06.md) | Dois caminhos de pagamento: PIX na plataforma e redirecionamento para o Mercado Pago (REQ06) | Proposta | 013, 025 | Planejada (Sprint 2) | #70, #115, #116 |
+| [030](0030-verificacao-da-oab.md) | Verificação da inscrição na OAB por conferência manual no CNA | Proposta | 001, 002, 024 | Em uso: CLI `auth_service.cli` e `oab_registrations.status` | #64 |
 
 ## Numeração
 
 - **ADRs 002–004:** no documento original, as ADRs de Segurança (2.1), Confiabilidade (2.2) e Recuperabilidade (2.4) aparecem apenas como "ADR", sem número. Como o documento numera a de Auditabilidade como 001 e a de Estilo Arquitetural como 005, elas foram numeradas como 002, 003 e 004 na ordem em que aparecem.
-- **Broker de mensagens:** o épico #40 e a issue #37 citam a escolha do Redis Streams como "ADR-020". Esse número foi usado pelo #41 (banco compartilhado). A ADR do broker vai receber o próximo número livre (**030** em diante: 025 a 029 já estão em uso) e substituir a [ADR-016](0016-comunicacao-interna-http-fire-and-forget.md).
+- **Broker de mensagens:** o épico #40 e a issue #37 citam a escolha do Redis Streams como "ADR-020". Esse número foi usado pelo #41 (banco compartilhado). A ADR do broker vai receber o próximo número livre (**031**, já que 025 a 030 foram usadas: REQ05, a demanda de organizações, os dois caminhos de pagamento e a verificação da OAB) e substituir a [ADR-016](0016-comunicacao-interna-http-fire-and-forget.md).
 
 ## Notas de transcrição
 

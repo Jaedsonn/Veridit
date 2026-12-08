@@ -1,4 +1,7 @@
-"""Migration 0008 contra MySQL real: inscrições da OAB, histórico da situação e GRANTs"""
+"""Migration 0008 contra MySQL real: inscrições da OAB, histórico da situação e GRANTs
+
+Roda em head: as regras que a 0009 mudou estão anotadas aqui e testadas na própria 0009.
+"""
 
 import hashlib
 import os
@@ -82,10 +85,9 @@ def test_registration_constraints(migrated: Config) -> None:
         bruno = _user(cur, "bruno@example.com")
         _registration(cur, ana, "SP", "100", "principal")
 
-        # mesma inscrição (UF, número, categoria) em outra conta
-        with pytest.raises(pymysql.err.IntegrityError) as exc:
-            _registration(cur, bruno, "SP", "100", "principal")
-        assert exc.value.args[0] == DUPLICATE_ENTRY
+        # mesma inscrição (UF, número, categoria) em outra conta: desde a 0009 é reivindicação
+        # pendente (D-U6); a chave só vale para a verificada (test_oab_claims_migration.py)
+        _registration(cur, bruno, "SP", "100", "principal")
 
         # segunda principal ativa do mesmo advogado, em outra UF
         with pytest.raises(pymysql.err.IntegrityError) as exc:

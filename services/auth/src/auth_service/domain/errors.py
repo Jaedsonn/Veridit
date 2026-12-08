@@ -38,17 +38,6 @@ class CpfAlreadyRegisteredError(AlreadyRegisteredError):
         )
 
 
-class OabAlreadyRegisteredError(AlreadyRegisteredError):
-    """Inscrição na OAB (UF e número) já cadastrada (`409 Conflict`)"""
-
-    def __init__(self) -> None:
-        super().__init__(
-            code="oab_already_registered",
-            message="Esta inscrição na OAB já está cadastrada.",
-            field="oab",
-        )
-
-
 class InvalidFieldError(DomainError):
     """Campo recusado por regra de domínio (`422`, no formato de validação)"""
 
@@ -246,3 +235,56 @@ class MfaAlreadyEnabledError(DomainError):
             code="mfa_already_enabled",
             message="A verificação em duas etapas já está ativa nesta conta.",
         )
+
+
+class OabRegistrationConflictError(DomainError):
+    """Inscrição na OAB que colide com outra da mesma pessoa ou com uma verificada (`409`)
+
+    Nunca diz qual conta tem a outra inscrição (D-U6): o número de outra conta vira
+    reivindicação pendente, não erro.
+    """
+
+
+class OabAlreadyClaimedError(OabRegistrationConflictError):
+    def __init__(self) -> None:
+        super().__init__(code="oab_already_claimed", message="Você já informou esta inscrição.")
+
+
+class OabActiveInUfError(OabRegistrationConflictError):
+    def __init__(self) -> None:
+        super().__init__(
+            code="oab_registration_conflict",
+            message="Você já tem uma inscrição ativa nesta seccional.",
+        )
+
+
+class OabPrincipalExistsError(OabRegistrationConflictError):
+    def __init__(self) -> None:
+        super().__init__(
+            code="principal_exists",
+            message="Para mudar de seccional, peça a transferência.",
+        )
+
+
+class OabVerifiedElsewhereError(OabRegistrationConflictError):
+    """Só na revisão do operador: a mesma inscrição já está verificada em outra conta"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="oab_already_verified",
+            message="Esta inscrição já está verificada em outra conta.",
+        )
+
+
+class OabRegistrationNotFoundError(DomainError):
+    """Inscrição inexistente (só a CLI do operador procura por id)"""
+
+    def __init__(self) -> None:
+        super().__init__(code="oab_registration_not_found", message="Inscrição não encontrada.")
+
+
+class InvalidOabReviewError(DomainError):
+    """Revisão incoerente pedida pelo operador (ex.: verificar sem a data da inscrição)"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(code="invalid_oab_review", message=message)

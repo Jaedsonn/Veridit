@@ -324,6 +324,32 @@ crontab da máquina:
 
 Use no destino um bucket também com Object Lock, para o backup ter a mesma garantia.
 
+### Conferência da OAB (operador)
+
+As inscrições na OAB entram `pending`. O operador confere cada uma na consulta
+pública do CNA e registra o resultado pela CLI do auth
+([ADR-030](docs/adr/0030-verificacao-da-oab.md)); não há rota HTTP para isso.
+A CLI usa o usuário de runtime do auth e grava a auditoria no monitoring.
+
+```bash
+# verified exige a data da inscrição; --situation omitida não muda a situação
+docker compose exec auth python -m auth_service.cli oab-review \
+  --registration-id 12 --decision verified --inscribed-at 2019-03-01 \
+  --situation active --operator maria \
+  --evidence-kind cna_public_lookup --evidence "consulta CNA 2026-12-06 10:42"
+
+# transferência da principal para outra seccional (a origem fica transferred)
+docker compose exec auth python -m auth_service.cli oab-transfer \
+  --registration-id 12 --to-uf SP --number 123456 --inscribed-at 2019-03-01 \
+  --operator maria --evidence-kind document --evidence "protocolo 987"
+```
+
+Em dev, sem Docker: `cd services/auth && uv run python -m auth_service.cli --help`.
+Saída `0` é sucesso, `1` erro de regra (inscrição não encontrada, já verificada em
+outra conta) e `2` argumento inválido. `--evidence` é uma referência (protocolo,
+data da consulta, nome do arquivo), nunca uma cópia dos dados do CNA: até 80
+caracteres sem acento, vírgula ou `@`, e sem CPF nem números de 9 ou mais dígitos.
+
 ### Desenvolvimento com hot reload
 
 ```bash

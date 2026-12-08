@@ -18,7 +18,6 @@ from auth_service.domain.errors import (
     AlreadyRegisteredError,
     CpfAlreadyRegisteredError,
     EmailAlreadyRegisteredError,
-    OabAlreadyRegisteredError,
 )
 from auth_service.domain.oab import Oab
 from auth_service.models import OabKind, OabUf, UserType
@@ -177,7 +176,8 @@ def test_users_has_type_cpf_and_oab_ddl(migrated: Config) -> None:
     assert "`oab_uf` enum('AC','AL'," in ddl and "'TO') DEFAULT NULL" in ddl
     assert "`oab_kind` enum('principal','suplementar','transitoria') DEFAULT NULL" in ddl
     assert "UNIQUE KEY `uq_users_cpf_hmac` (`cpf_hmac`)" in ddl
-    assert "UNIQUE KEY `uq_users_oab_uf_oab_number` (`oab_uf`,`oab_number`)" in ddl
+    # Saiu na 0009 (#64, D-U6): número de outra conta vira reivindicação em oab_registrations
+    assert "uq_users_oab_uf_oab_number" not in ddl
     assert "CONSTRAINT `ck_users_oab_matches_type` CHECK" in ddl
 
 
@@ -202,7 +202,7 @@ def test_check_requires_oab_iff_lawyer(
     assert exc.value.args[0] == CHECK_VIOLATED
 
 
-def test_cpf_hmac_and_oab_are_unique(migrated: Config) -> None:
+def test_cpf_hmac_is_unique_and_oab_no_longer_is(migrated: Config) -> None:
     oab = ("123", "BA", "principal")
     with _connect("auth_svc", AUTH_PASSWORD) as conn, conn.cursor() as cur:
         _insert_user(cur, "a@example.com", user_type="lawyer", cpf_seed="1", oab=oab)
@@ -214,13 +214,10 @@ def test_cpf_hmac_and_oab_are_unique(migrated: Config) -> None:
 
         with pytest.raises(pymysql.err.IntegrityError) as cpf:
             _insert_user(cur, "e@example.com", cpf_seed="1")
-        with pytest.raises(pymysql.err.IntegrityError) as dup_oab:
-            _insert_user(cur, "f@example.com", user_type="lawyer", cpf_seed="5", oab=oab)
+        _insert_user(cur, "f@example.com", user_type="lawyer", cpf_seed="5", oab=oab)
 
     assert cpf.value.args[0] == DUPLICATE_ENTRY
     assert "uq_users_cpf_hmac" in cpf.value.args[1]
-    assert dup_oab.value.args[0] == DUPLICATE_ENTRY
-    assert "uq_users_oab_uf_oab_number" in dup_oab.value.args[1]
 
 
 def test_upgrade_refuses_users_without_cpf(migrated: Config) -> None:
@@ -283,10 +280,11 @@ def test_repository_maps_mysql_duplicates_and_stores_only_ciphertext(migrated: C
     assert asyncio.run(create("a@example.com", cpf)) is None
     assert asyncio.run(create("a@example.com", other)) is EmailAlreadyRegisteredError
     assert asyncio.run(create("b@example.com", cpf)) is CpfAlreadyRegisteredError
-    assert asyncio.run(create("b@example.com", other)) is OabAlreadyRegisteredError
+    # A mesma OAB em outra conta entra desde a 0009 (#64, D-U6)
+    assert asyncio.run(create("b@example.com", other)) is None
 
     with _connect("auth_svc", AUTH_PASSWORD) as conn, conn.cursor() as cur:
-        cur.execute("SELECT cpf_enc, cpf_hmac FROM users")
+        cur.execute("SELECT cpf_enc, cpf_hmac FROM users WHERE email = 'a@example.com'")
         [(cpf_enc, cpf_hmac)] = cur.fetchall()
 
     assert isinstance(cpf_enc, bytes) and len(cpf_enc) == 40

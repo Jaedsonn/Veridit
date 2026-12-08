@@ -118,6 +118,8 @@ class OabPeriodSituation(enum.StrEnum):
     SUSPENDED = "suspended"
     LICENSED = "licensed"
     CANCELLED = "cancelled"
+    # Só no fim (0009): mudança de domicílio para outra UF encerra a inscrição de origem
+    TRANSFERRED = "transferred"
 
 
 class OabPeriodSource(enum.StrEnum):
@@ -152,8 +154,7 @@ class User(Base):
             " AND oab_uf IS NULL AND oab_kind IS NULL)",
             name="oab_matches_type",
         ),
-        # NULLs não colidem no UNIQUE: contas comuns não disputam a inscrição
-        UniqueConstraint("oab_uf", "oab_number"),
+        # Sem UNIQUE de OAB desde a 0009 (#64): número de outra conta vira reivindicação pendente
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
@@ -366,8 +367,11 @@ class OabRegistration(Base):
 
     __tablename__ = "oab_registrations"
     __table_args__ = (
-        # A OAB numera cada categoria em série própria dentro da seccional
-        UniqueConstraint("oab_uf", "oab_number", "oab_kind"),
+        # A OAB numera cada categoria em série própria dentro da seccional. Desde a 0009 a chave
+        # vale só para a inscrição verificada; pendente de outra conta é reivindicação (D-U6)
+        UniqueConstraint("oab_uf", "verified_number", "oab_kind"),
+        # A mesma pessoa não reivindica duas vezes a mesma inscrição (rejeitada libera)
+        UniqueConstraint("claim_user_id", "oab_uf", "oab_number", "oab_kind"),
         # Uma inscrição ativa por seccional e uma principal ativa por advogado: NULL não colide
         UniqueConstraint("active_of_user_id", "oab_uf"),
         UniqueConstraint("principal_of_user_id"),
@@ -421,6 +425,14 @@ class OabRegistration(Base):
             "AND status <> 'rejected' THEN user_id END",
             persisted=True,
         ),
+    )
+    verified_number: Mapped[str | None] = mapped_column(
+        ascii_string(6),
+        Computed("CASE WHEN status = 'verified' THEN oab_number END", persisted=True),
+    )
+    claim_user_id: Mapped[int | None] = mapped_column(
+        BigInteger(),
+        Computed("CASE WHEN status <> 'rejected' THEN user_id END", persisted=True),
     )
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utcnow, server_default=UtcNow(), nullable=False

@@ -339,7 +339,7 @@ CREATE TABLE users (
   CONSTRAINT pk_users PRIMARY KEY (id),
   CONSTRAINT uq_users_email UNIQUE (email),
   CONSTRAINT uq_users_cpf_hmac UNIQUE (cpf_hmac),
-  CONSTRAINT uq_users_oab_uf_oab_number UNIQUE (oab_uf, oab_number),
+  -- uq_users_oab_uf_oab_number (oab_uf, oab_number): criado na 0006, retirado na 0008 (#64)
   CONSTRAINT ck_users_active_requires_verified CHECK (status <> 'active' OR email_verified_at IS NOT NULL),
   CONSTRAINT ck_users_oab_matches_type CHECK (
     (user_type = 'lawyer' AND oab_number IS NOT NULL AND oab_uf IS NOT NULL AND oab_kind IS NOT NULL)
@@ -373,10 +373,10 @@ O CHECK `ck_users_active_requires_verified` (`status <> 'active' OR email_verifi
 Tipo, CPF e OAB (#60, migration `0006`):
 
 - **`ck_users_oab_matches_type`**: a OAB vem completa (número, UF e tipo) se e somente se `user_type = 'lawyer'`. A regra também vive no domínio (`domain/oab.py`), que dá a mensagem em PT-BR; o CHECK pega um erro da aplicação ou um INSERT manual (erro 3819). O model declara o CHECK, então o SQLite dos testes também o aplica.
-- **`uq_users_oab_uf_oab_number`**: a mesma inscrição não serve a duas contas. Contas comuns têm `(NULL, NULL)`, e NULLs não colidem no UNIQUE do InnoDB.
-- **Duplicidade**: o cadastro faz só o INSERT, e o adapter traduz a constraint violada em erro de domínio por campo (`uq_users_email`, `uq_users_cpf_hmac`, `uq_users_oab_uf_oab_number` → `409` com `email_already_registered`, `cpf_already_registered` ou `oab_already_registered`). O nome vem da mensagem do erro 1062 no MySQL e das colunas no SQLite. O mapeamento fica num dicionário só (`_DUPLICATE_ERRORS` em `adapters/repositories.py`), que a #61 troca pela resposta uniforme.
+- **`uq_users_oab_uf_oab_number`** (0006 a 0008): a mesma inscrição não servia a duas contas. A `0009` (#64, D-U6) o retira: o número que outra conta já informou vira reivindicação pendente em `oab_registrations` (§5.13), e some o `409 oab_already_registered`.
+- **Duplicidade**: o cadastro faz só o INSERT, e o adapter traduz a constraint violada em erro de domínio por campo (`uq_users_email`, `uq_users_cpf_hmac` → `409` com `email_already_registered` ou `cpf_already_registered`). O nome vem da mensagem do erro 1062 no MySQL e das colunas no SQLite. O mapeamento fica num dicionário só (`_DUPLICATE_ERRORS` em `adapters/repositories.py`), que a #61 troca pela resposta uniforme.
 - **Usuários antigos**: a `0006` conta as linhas de `users` antes do `ALTER` e falha com "N usuário(s) sem CPF em users; rode `make reset`…" se houver alguma. Não há ambiente implantado (#17), e um `ADD COLUMN NOT NULL` sem essa checagem gravaria `''` no `cpf_hmac` e quebraria o UNIQUE a partir da 2ª linha. Uma coluna nula com CHECK provisório deixaria um estado temporário no modelo definitivo.
-- **Inscrições da OAB**: uma por advogado, nas colunas de `users`. A tabela de várias inscrições (suplementares) com status de verificação (`pending`, `verified`, `rejected`) entra no #64; até lá, a OAB é validada só pelo formato e a interface não a chama de verificada.
+- **Inscrições da OAB**: desde o #64 o código lê de `oab_registrations` (§5.13). As colunas `users.oab_*` continuam com **escrita dupla** da principal (cadastro e transferência) até o *contract* (D-U7), porque o `ck_users_oab_matches_type` ainda exige a OAB de todo `lawyer`. Na entrada, `users.oab_kind` é sempre `principal`; `transitoria` fica no ENUM só pelas linhas antigas.
 
 ### 5.2 `veriditi.email_verification_codes` (dono: auth)
 
@@ -851,7 +851,7 @@ CREATE TABLE captures (
 
 ### 5.13 `veriditi.oab_registrations` e `veriditi.oab_situation_periods` (dono: auth, #64)
 
-Migration `0008` do auth. É um **expand**: cria as tabelas e copia a OAB de `users` (cada advogado vira uma inscrição `pending` com um período `active` desde o cadastro, `source = 'manual'`, `inscribed_at` nulo). As colunas `users.oab_*`, o CHECK e o UNIQUE da §5.1 continuam até o código ler de `oab_registrations`; o *contract* que as remove é uma migration à parte.
+Migrations `0008` e `0009` do auth. A `0008` é um **expand**: cria as tabelas e copia a OAB de `users` (cada advogado vira uma inscrição `pending` com um período `active` desde o cadastro, `source = 'manual'`, `inscribed_at` nulo). As colunas `users.oab_*`, o CHECK e o UNIQUE da §5.1 continuam até o código ler de `oab_registrations`; o *contract* que as remove é uma migration à parte.
 
 ```sql
 CREATE TABLE oab_registrations (
@@ -901,7 +901,7 @@ CREATE TABLE oab_situation_periods (
 );
 ```
 
-- **Sem índice único parcial no MySQL:** cada regra condicional é uma coluna gerada que vale `NULL` fora da regra, e `NULL` não colide no `UNIQUE`. As três regras: uma inscrição ativa por seccional, uma principal ativa por advogado e **um período aberto por inscrição**.
+- **Sem índice único parcial no MySQL:** cada regra condicional é uma coluna gerada que vale `NULL` fora da regra, e `NULL` não colide no `UNIQUE`. As três regras da `0008`: uma inscrição ativa por seccional, uma principal ativa por advogado e **um período aberto por inscrição**; a `0009` acrescenta duas (abaixo).
 - **O que o banco não barra:** dois períodos *fechados* que se sobrepõem. O MySQL não tem `EXCLUDE`, então o caso de uso trava a inscrição (`SELECT … FOR UPDATE`) antes de fechar e abrir períodos.
 - **`verified` exige `verified_at` e `inscribed_at`:** uma inscrição só conta como verificada com a data da OAB.
 - **Consulta "estava ativa em :data?"** usa `ix_oab_situation_periods_oab_registration_id_valid_from`:
@@ -912,8 +912,33 @@ WHERE oab_registration_id = :id AND situation = 'active'
   AND valid_from <= :t AND (valid_to IS NULL OR valid_to > :t);
 ```
 
-- **Ainda em aberto** (§15): a identidade `(uf, número, categoria)` vale também para `pending` e `rejected`.
 - Testes: `services/auth/tests/mysql/test_oab_migration.py` (backfill, as três regras, os CHECKs, a consulta por data, `DELETE` negado e o downgrade).
+
+**Migration `0009` (#64, D-U6, [ADR-030](adr/0030-verificacao-da-oab.md))**, expand sem perda de dado:
+
+```sql
+ALTER TABLE oab_registrations
+  ADD COLUMN verified_number VARCHAR(6) CHARACTER SET ascii COLLATE ascii_bin
+    AS (CASE WHEN status = 'verified' THEN oab_number END) STORED,
+  ADD COLUMN claim_user_id BIGINT AS (CASE WHEN status <> 'rejected' THEN user_id END) STORED,
+  ADD CONSTRAINT uq_oab_registrations_oab_uf_verified_number_oab_kind
+    UNIQUE (oab_uf, verified_number, oab_kind),
+  ADD CONSTRAINT uq_oab_registrations_claim_user_id_oab_uf_oab_number_oab_kind
+    UNIQUE (claim_user_id, oab_uf, oab_number, oab_kind),
+  DROP INDEX uq_oab_registrations_oab_uf_oab_number_oab_kind;
+ALTER TABLE users DROP INDEX uq_users_oab_uf_oab_number;
+ALTER TABLE oab_situation_periods MODIFY situation
+  ENUM('active','suspended','licensed','cancelled','transferred') NOT NULL;
+```
+
+- **Reivindicação:** a identidade `(UF, número, categoria)` vale só para a inscrição **verificada**. O número que outra conta já informou entra `pending`, e o operador decide qual conta é a dona (`rejected` na outra). A mesma pessoa não reivindica duas vezes a mesma inscrição; a rejeitada libera.
+- **`transferred`** entra no fim do ENUM (ALTER instantâneo): a transferência de seccional (Lei 8.906/94, art. 10 §3º) encerra a principal de origem sem ser cancelamento. O operador faz pela CLI; a nova principal nasce `verified` com a data da primeira inscrição.
+- **Categorias aceitas na entrada:** `principal` (cadastro) e `suplementar` (`POST /me/oab-registrations`, em outra UF que não a da principal). `transitoria` e `estagiario` ficam no ENUM e são recusadas (`422`).
+- **Escrita dupla:** cadastro e transferência gravam a principal em `oab_registrations` e em `users.oab_*` na mesma transação. A leitura (`/me`) é só da tabela nova.
+- **`situation` da inscrição** é o cache do período aberto: `active` só com período `active`; qualquer outro período deixa `inactive` com `ended_at`. A revisão trava a inscrição (`FOR UPDATE`), fecha o período aberto e abre o novo no mesmo instante.
+- **GRANTs:** sem mudança (§7). A CLI do operador usa o `auth_svc`.
+- **Downgrade:** converte `transferred` em `cancelled` e recria os dois UNIQUE antigos. Antes, recusa sem mudar nada se houver duplicata em `users` ou em `oab_registrations`, de qualquer status (§11).
+- Testes: `services/auth/tests/mysql/test_oab_claims_migration.py` (DDL, reivindicações concorrentes, a segunda `verified` com 1062, revisões concorrentes com um só período aberto, o 1062 traduzido em erro de domínio e os dois downgrades).
 
 ### 5.14 `veriditi.tenants`, `person_tenants`, `organizations` e `organization_memberships` (dono: auth, #103)
 
@@ -1039,7 +1064,8 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 |---|---|---|
 | `uq_users_email` | Login: `SELECT id, password_hash, status FROM users WHERE email = :email`. No cadastro, a violação do UNIQUE vira 409 sem SELECT prévio | #7, #9 |
 | `uq_users_cpf_hmac` | Cadastro: o INSERT com o HMAC do CPF; a violação vira `409 cpf_already_registered`, sem SELECT prévio | #60 |
-| `uq_users_oab_uf_oab_number` | Cadastro de advogado: o INSERT; a violação vira `409 oab_already_registered`. A consulta por inscrição do #64 (`WHERE oab_uf = :uf AND oab_number = :n`) usa o mesmo índice | #60, #64 |
+| `uq_oab_registrations_oab_uf_verified_number_oab_kind` | Revisão do operador: a segunda `verified` do mesmo número vira `409 oab_already_verified` (na CLI, erro). A consulta por inscrição verificada (`WHERE oab_uf = :uf AND verified_number = :n`) usa o mesmo índice. Substitui o `uq_users_oab_uf_oab_number` (retirado na `0009`) | #64 |
+| `uq_oab_registrations_claim_user_id_oab_uf_oab_number_oab_kind` | `POST /me/oab-registrations` e cadastro: a mesma pessoa reivindicando de novo vira `409 oab_already_claimed` | #64 |
 | `ix_email_verification_codes_user_id_consumed_at` | Código ativo: `SELECT … WHERE user_id = :uid AND consumed_at IS NULL AND purpose = :p ORDER BY id DESC LIMIT 1 FOR UPDATE`. Invalidar os anteriores: `UPDATE … SET consumed_at = :now WHERE user_id = :uid AND consumed_at IS NULL`. Cooldown e limite de reenvio: `SELECT COUNT(*) … WHERE user_id = :uid AND created_at >= :since` (o prefixo `user_id` reduz a busca a poucas linhas por usuário) | #8 |
 | `uq_refresh_tokens_token_hash` | Refresh e logout: `SELECT … FROM refresh_tokens WHERE token_hash = :h FOR UPDATE` | #9 |
 | `ix_refresh_tokens_user_id_revoked_at` | Reuso detectado revoga **todos** os tokens do usuário: `UPDATE refresh_tokens SET revoked_at = :now, revoke_reason = 'reuse_detected' WHERE user_id = :uid AND revoked_at IS NULL`. A redefinição de senha faz o mesmo com `'password_reset'` | #9, #19 |
@@ -1203,6 +1229,10 @@ Cada container recebe as próprias variáveis `DB_USER`, `DB_PASSWORD` e `DB_NAM
   5. `upgrade head`;
   6. confere que `alembic_version_<serviço>` existe no banco do serviço (pega um `VERSION_TABLE` copiado errado).
 - As migrations rodam como `migrator`; os serviços nunca têm DDL.
+- **Downgrade que pode falhar por dado:** o da `0009` do auth (#64) recria `uq_users_oab_uf_oab_number` e `uq_oab_registrations_oab_uf_oab_number_oab_kind`, e esses UNIQUE da `0008` valem para **qualquer status**. Antes de qualquer DDL ou UPDATE, o downgrade procura as duplicatas (mesma UF e número em `users`; mesma UF, número e categoria em `oab_registrations`, o que inclui a mesma suplementar informada por duas contas e a reivindicação já `rejected`). Se houver, ele falha com `RuntimeError` listando os ids e **não muda nada**: a versão continua `0009`, sem índice criado pela metade.
+  - **Rejeitar a reivindicação não libera a volta**: a linha `rejected` continua colidindo. O que libera é **apagar a linha a mais**, e só o `migrator` apaga (o `auth_svc` não tem DELETE). Em `users`, a conta que fica sem a OAB precisa de outro número ou sair. Qual conta perde a inscrição é decisão do operador, não da migration.
+  - Corrigido o dado, o downgrade roda de novo do zero. Testes: `test_downgrade_refuses_before_any_ddl_when_two_accounts_share_a_number`, `test_rejecting_the_duplicate_claim_does_not_unblock_the_downgrade` e `test_failed_downgrade_can_be_rerun_after_fixing_the_data` (`tests/mysql`).
+  - O `make db-test` passa porque os testes limpam as tabelas do auth antes do `downgrade base`.
 
 ## 12. Plano de migrations da Sprint 1
 
@@ -1232,8 +1262,8 @@ Já na Sprint 2:
 | storage | `0002` | `0001` | #28 | `title`, `url`, `started_at` e `finished_at` em `evidences` + `ix_evidences_user_id_created_at_id`; falha se `evidences` tiver linhas (dev: `make reset`) |
 | monitoring | `0002` | `0001` | #34 | `prev_hash` e `hash` em `audit_events` (com o encadeamento dos eventos existentes), `audit_chain_head` + GRANT `SELECT, UPDATE` e os índices `(actor_id, id)` e `(resource_type, resource_id)` |
 | auth | `0007` | `0006` | #18 | `user_mfa`, `mfa_recovery_codes` e `mfa_challenges` + GRANT `SELECT, INSERT, UPDATE` |
-| auth | `0008` | `0007` | #64 | `oab_registrations` e `oab_situation_periods` + GRANT `SELECT, INSERT, UPDATE` (§5.13); cópia da OAB de `users` (expand) |
-| auth | `0009` | `0008` | #64 | reivindicação pendente da OAB (§5.13) |
+| auth | `0008` | `0007` | #64 | `oab_registrations` e `oab_situation_periods` + GRANT `SELECT, INSERT, UPDATE`; backfill da OAB de `users` (§5.13) |
+| auth | `0009` | `0008` | #64 | reivindicação (D-U6): `verified_number`, `claim_user_id` e seus UNIQUE; sai `uq_oab_registrations_oab_uf_oab_number_oab_kind` e `uq_users_oab_uf_oab_number`; `transferred` no ENUM dos períodos. Downgrade recusa, sem DDL, se houver duplicata de qualquer status (§11) |
 | auth | `0006` | `0005` | #60 | `user_type`, `cpf_enc`, `cpf_hmac` e as colunas da OAB em `users`, com `uq_users_cpf_hmac`, `uq_users_oab_uf_oab_number` e `ck_users_oab_matches_type`; falha se `users` tiver linhas (dev: `make reset`) |
 
 Demanda de organizações (ADR-026, ADR-027; plano do #100):
@@ -1310,7 +1340,9 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #19 | "O MFA continua exigido no próximo login" | O reset não toca em `user_mfa`; o login seguinte continua desafiado pelo #18 | O desafio depende só de `user_mfa.enabled_at`, que o reset não muda |
 | #19 | Auditoria só com os nomes das ações | `reset_requested` também com `outcome=failure` (conta inexistente ou não ativa) e `reset_failed` com `metadata.reason` (`malformed`, `not_found`, `expired`, `consumed`, `account_not_active`) | A resposta é a mesma para todos os casos; a trilha guarda o motivo, nunca o e-mail nem o token |
 | #60 | "CPF guardado cifrado" | `cpf_enc` (AES-256-GCM com byte de versão e AAD fixo) + `cpf_hmac` (HMAC-SHA256 com chave separada) | Cifra com nonce aleatório não serve de UNIQUE e hash sem chave é revertido por força bruta (ADR-024) |
-| #60 | OAB sem modelo físico | Colunas nulas em `users`, CHECK por tipo e UNIQUE `(oab_uf, oab_number)` | Uma inscrição por advogado nesta entrega; a tabela de várias inscrições e o status de verificação ficam para o #64 |
+| #60 | OAB sem modelo físico | Colunas nulas em `users`, CHECK por tipo e UNIQUE `(oab_uf, oab_number)` | Uma inscrição por advogado nesta entrega. O #64 trouxe a tabela de várias inscrições, o status de verificação e retirou o UNIQUE (D-U6) |
+| #64 | "Consultar o CNA" | Conferência manual por operador, pela CLI do auth, sem scraping nem API de terceiro | Não há API oficial e o Provimento 95/2000 veda fornecer o cadastro a terceiros (ADR-030) |
+| #64 | Categorias `principal, suplementar, transitoria, estagiario` | Entrada só de `principal` (cadastro) e `suplementar` (perfil); as outras ficam no ENUM | "Transitória" não tem base legal encontrada; estagiário não é advogado (D-U8a) |
 | #60 | Usuários existentes sem CPF | A `0006` falha com mensagem se `users` não estiver vazia | Sem ambiente implantado (#17); em dev, `make reset` |
 | #18 | DDL com `user_mfa` e `mfa_recovery_codes` | Mais `mfa_challenges`, `created_at`/`updated_at`, `DATETIME(6)` UTC, hash em `CHAR(64)` ascii_bin, FKs nomeadas e `UNIQUE (user_id, code_hash)` | "5 falhas ⇒ `mfa_token` invalidado" precisa de estado: um JWT não é revogável. O desafio também torna o token de uso único |
 | #18 | `methods: ["totp","email"]` | `["totp", "email", "recovery_code"]` | O código de recuperação também é um método do `mfa/verify` (`RecoveryCodeFactor`) |
@@ -1347,10 +1379,11 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 - **Entrega duplicada de e-mail**: se o MTA aceitou o `DATA` e a conexão caiu antes do `250`, o retry reenvia. O Message-ID igual em todas as tentativas deixa o MTA ou o cliente deduplicar. "No máximo uma vez por chave" vale para POSTs repetidos; o SMTP fica em "pelo menos uma vez" dentro das 3 tentativas.
 - **Auditoria na Sprint 1** usa HTTP *fire-and-forget* (ADR-016). Um evento pode se perder se o monitoring estiver fora; a mitigação é o outbox (#37).
 - **Revisão do domínio jurídico e dos tenants** (DDL do diagrama testado num MySQL 8.4 descartável). O banco **não** garante, e ficam no código ou pedem decisão:
-  - **OAB reivindicada por terceiro:** `UNIQUE (oab_uf, oab_number, oab_kind)` vale também para `pending` e `rejected`. Quem digita o número de outro advogado, ou teve a reivindicação rejeitada, bloqueia o titular verdadeiro (1062). A unicidade deveria valer só para `verified`, com uma coluna gerada.
-  - **Suspensão e reativação:** `situation` só tem `active` e `inactive`. Reativar a mesma inscrição não pode ser um novo INSERT (1062), então vira `UPDATE` e **apaga o período inativo**. Resolvido no diagrama por `OAB_SITUATION_PERIODS` (com `suspended` e `licensed`); falta o DDL (#64).
-  - **Prova × OAB no momento da captura:** `oab_registrations.created_at` é a data da nossa linha, não a da inscrição na OAB, e não há `inscribed_at`. A pergunta "o autor tinha inscrição ativa quando capturou?" não se responde. Resolvido no diagrama por `inscribed_at`, `OAB_SITUATION_PERIODS` e o snapshot `author_oab_*` em `CAPTURES`; falta o DDL (#64).
-  - **Advogado sem OAB:** o CHECK de `users` saiu, e nada impede `common` com inscrição, `suplementar` sem `principal`, ou `lawyer` sem inscrição ativa (hoje só no código).
+  - **OAB reivindicada por terceiro:** **resolvido no #64** (`0009`): a unicidade vale só para `verified`, e o número de outra conta entra como reivindicação pendente para o operador (§5.13).
+  - **Suspensão e reativação:** **resolvido no #64**: a revisão do operador fecha e abre períodos em `oab_situation_periods` (com `suspended`, `licensed`, `cancelled` e `transferred`), sem DELETE, com a inscrição travada por `FOR UPDATE`.
+  - **Prova × OAB no momento da captura:** o #64 grava `inscribed_at` e os períodos; o snapshot `author_oab_*` em `CAPTURES` fica para a #29/#109, com a mesma regra do selo (`verified` e período `active` no instante da captura).
+  - **Advogado sem OAB:** o banco não impede `common` com inscrição, `suplementar` sem `principal`, ou `lawyer` sem inscrição ativa. O #64 garante no código (`domain/oab.py`, com testes); `lawyer` sem inscrição continua sem garantia do banco até o *contract* (D-U7).
+  - **Reconferência no CNA:** a situação no CNA muda sem aviso; a nossa só muda numa nova revisão do operador (ADR-030).
   - **Organização sem admin:** o banco não impede remover ou rebaixar o último `admin`. **Decidido (#100):** invariante no caso de uso, com `SELECT … FOR UPDATE` nas linhas de `organization_memberships` da organização (#104, com teste `mysql` de duas remoções concorrentes).
   - **Sessão fora do tenant:** `refresh_tokens.tenant_id` só tem FK para `tenants`. **Decidido (#100):** a #105 reconfere o vínculo no refresh, e remover um membro revoga as sessões dele no tenant (`ix_refresh_tokens_tenant_id_user_id`, §5.14). Um `tenant_members` único com FK composta `(user_id, tenant_id)` foi rejeitado: bloquearia remover o membro enquanto houvesse token não expurgado.
   - **Tenant sem subtipo:** `tenants` sem linha em `person_tenants` ou `organizations` é aceito; o subtipo único é garantido no caso de uso (mesma transação). O formato do CNPJ ganhou `ck_organizations_cnpj_format` (§5.14, se o MySQL aceitar `REGEXP_LIKE` em CHECK); o dígito verificador fica no código. Sem `status` na organização e sem verificação do CNPJ: **adiado** para #107/#108.
@@ -1363,7 +1396,7 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 ## Como verificar
 
 - `uv run pytest`: tipos, convenções e helpers em SQLite.
-- `make db-test-contract`: sobe um MySQL 8.4 descartável com `docker/mysql/init` e prova os privilégios, a sessão em UTC, o DDL físico dos tipos, a migration 0001 do auth (DDL, GRANT sem DELETE e REVOKE no downgrade), a 0005 do auth (DDL de `password_reset_tokens`, GRANT com DELETE, `password_reset` no ENUM de `revoke_reason` e downgrade que o converte em `logout`), a 0006 do auth (DDL das colunas de tipo, CPF e OAB, CHECK por tipo com 3819, UNIQUE de CPF e de OAB com 1062, recusa com `users` não vazia e o repositório traduzindo cada duplicidade no erro do campo, com só a cifra do CPF no banco), a 0001 do monitoring (DDL de `audit_events`, 1142 em UPDATE, DELETE, TRUNCATE e ALTER para o `veriditi_logs_writer`, REVOKE no downgrade e reenvios concorrentes gravando uma linha só) e a 0001 do notification (DDL de `notifications_sent`, GRANT de SELECT, INSERT e UPDATE sem DELETE, 1142 em DELETE, TRUNCATE e ALTER, CHECKs com 3819, REVOKE no downgrade, reserva concorrente gravando uma linha só e UPDATE condicional que não regride).
+- `make db-test-contract`: sobe um MySQL 8.4 descartável com `docker/mysql/init` e prova os privilégios, a sessão em UTC, o DDL físico dos tipos, a migration 0001 do auth (DDL, GRANT sem DELETE e REVOKE no downgrade), a 0005 do auth (DDL de `password_reset_tokens`, GRANT com DELETE, `password_reset` no ENUM de `revoke_reason` e downgrade que o converte em `logout`), a 0006 do auth (DDL das colunas de tipo, CPF e OAB, CHECK por tipo com 3819, UNIQUE de CPF com 1062, a mesma OAB aceita em duas contas depois da 0009, recusa com `users` não vazia e o repositório traduzindo cada duplicidade no erro do campo, com só a cifra do CPF no banco), a 0007 do auth (MFA), a 0008 e a 0009 do auth (inscrições da OAB, reivindicações concorrentes, a segunda `verified` com 1062, revisões concorrentes com um só período aberto e os downgrades, §5.13), a 0001 do monitoring (DDL de `audit_events`, 1142 em UPDATE, DELETE, TRUNCATE e ALTER para o `veriditi_logs_writer`, REVOKE no downgrade e reenvios concorrentes gravando uma linha só) e a 0001 do notification (DDL de `notifications_sent`, GRANT de SELECT, INSERT e UPDATE sem DELETE, 1142 em DELETE, TRUNCATE e ALTER, CHECKs com 3819, REVOKE no downgrade, reserva concorrente gravando uma linha só e UPDATE condicional que não regride).
 - `make db-test-migrations`: num MySQL descartável igual, roda os 5 passos da seção 11 para cada serviço com banco.
 - `make db-test`: os dois acima; é o que o job `database` do CI executa.
 - `make storage-test-s3`: o adapter S3 do storage contra um MinIO descartável com o `init.sh` (envio em partes com Object Lock, abort sem objeto e exclusão negada); roda no job `object-storage`.

@@ -5,7 +5,13 @@ import { redirect } from "next/navigation";
 
 import { publicValues, type FormState } from "@/lib/form-state";
 import { gatewayFetch } from "@/lib/gateway";
-import { fieldErrorsOf, formValues, passwordChangeSchema, profileSchema } from "@/lib/validation/auth";
+import {
+  fieldErrorsOf,
+  formValues,
+  oabRegistrationSchema,
+  passwordChangeSchema,
+  profileSchema,
+} from "@/lib/validation/auth";
 
 export async function updateProfileAction(_prev: FormState, form: FormData): Promise<FormState> {
   const values = formValues(form);
@@ -63,4 +69,42 @@ export async function changePasswordAction(_prev: FormState, form: FormData): Pr
     status: "success",
     message: "Senha alterada. As outras sessões abertas foram encerradas.",
   };
+}
+
+/** Campos da API para os do formulário da suplementar. */
+const OAB_API_FIELDS: Record<string, string> = { number: "oabNumber", uf: "oabUf", kind: "oabNumber" };
+
+/**
+ * Nova inscrição suplementar (#64, D-U8b). Entra `pending` até o operador conferir no CNA;
+ * mudar a principal de seccional é transferência, feita pelo operador.
+ */
+export async function addOabRegistrationAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const values = formValues(form);
+  const parsed = oabRegistrationSchema.safeParse(values);
+  if (!parsed.success) {
+    return { status: "error", fieldErrors: fieldErrorsOf(parsed.error), values: publicValues(values) };
+  }
+
+  const res = await gatewayFetch("/api/me/oab-registrations", {
+    method: "POST",
+    body: { number: parsed.data.oabNumber, uf: parsed.data.oabUf, kind: "suplementar" },
+  });
+  if (!res.ok) {
+    const { error } = res;
+    if (error.status === 401) redirect("/sessao/expirada");
+    const fieldErrors: Record<string, string> = {};
+    for (const [k, v] of Object.entries(error.fieldErrors)) {
+      const field = OAB_API_FIELDS[k];
+      if (field && !fieldErrors[field]) fieldErrors[field] = v;
+    }
+    return {
+      status: "error",
+      message: Object.keys(fieldErrors).length ? undefined : error.message,
+      fieldErrors,
+      values: publicValues(values),
+    };
+  }
+
+  revalidatePath("/perfil");
+  return { status: "success", message: "Inscrição enviada para conferência no CNA." };
 }

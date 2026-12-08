@@ -16,15 +16,28 @@ from auth_service.adapters.clock import FakeClock
 from auth_service.adapters.cpf_protector import AesGcmCpfProtector
 from auth_service.adapters.password_hasher import Argon2PasswordHasher
 from auth_service.adapters.repositories import (
+    SqlAlchemyOabRegistrationRepository,
     SqlAlchemyUserRepository,
     SqlAlchemyVerificationCodeRepository,
 )
 from auth_service.domain.cpf import Cpf
 from auth_service.domain.entities import RequestContext
 from auth_service.domain.errors import InvalidOabError
+from auth_service.domain.oab import Oab
 from auth_service.domain.password_policy import PasswordPolicy
 from auth_service.domain.verification_code import VerificationCodeService
-from auth_service.models import OabKind, OabUf, User, UserStatus, UserType
+from auth_service.models import (
+    OabKind,
+    OabPeriodSituation,
+    OabRegistration,
+    OabRegistrationKind,
+    OabSituationPeriod,
+    OabUf,
+    OabVerificationStatus,
+    User,
+    UserStatus,
+    UserType,
+)
 from auth_service.use_cases import RegisterCommand, RegisterUser
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
@@ -52,6 +65,26 @@ def _lawyer(email: str, cpf: str, oab: dict[str, Any] | None = None) -> dict[str
     body = _common(email, cpf, oab=oab or OAB)
     body["user_type"] = "lawyer"
     return body
+
+
+def _use_case(
+    session: Any,
+    audit_logger: InMemoryAuditLogger,
+    notifier: InMemoryNotifier,
+    cpf_protector: AesGcmCpfProtector,
+) -> RegisterUser:
+    return RegisterUser(
+        users=SqlAlchemyUserRepository(session),
+        codes=SqlAlchemyVerificationCodeRepository(session),
+        hasher=Argon2PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1),
+        code_service=VerificationCodeService("pepper-de-teste-0123456789"),
+        password_policy=PasswordPolicy(),
+        notifier=notifier,
+        audit=audit_logger,
+        clock=FakeClock(),
+        cpf_protector=cpf_protector,
+        oab_registrations=SqlAlchemyOabRegistrationRepository(session),
+    )
 
 
 def _errors(response: Any) -> dict[tuple[str, ...], str]:
@@ -256,27 +289,99 @@ async def test_cpf_with_or_without_mask_is_the_same_cpf(client: AsyncClient, db:
     assert await _count_users(db) == 1
 
 
-async def test_duplicate_oab_returns_409_but_other_uf_is_allowed(
+async def test_oab_of_another_account_becomes_a_pending_claim(
     client: AsyncClient, db: Database
 ) -> None:
+    # D-U6: a resposta é a mesma e não revela a outra conta; o operador decide (ADR-030)
     first = await client.post(REGISTER, json=_lawyer("a@example.com", make_cpf(21)))
-    assert first.status_code == 201
+    same = {"number": "12345", "uf": "BA"}
+    second = await client.post(REGISTER, json=_lawyer("b@example.com", make_cpf(22), same))
 
-    # Zeros à esquerda e outro tipo de inscrição não fazem dela outra inscrição
-    same = {"number": "12345", "uf": "BA", "kind": "suplementar"}
-    duplicate = await client.post(REGISTER, json=_lawyer("b@example.com", make_cpf(22), same))
-    other_uf = await client.post(
-        REGISTER, json=_lawyer("c@example.com", make_cpf(23), {**same, "uf": "SP"})
+    assert (first.status_code, second.status_code) == (201, 201)
+    assert second.json().keys() == first.json().keys()
+    async with db.session_factory() as session:
+        rows = (
+            await session.execute(
+                select(OabRegistration.user_id, OabRegistration.status).order_by(OabRegistration.id)
+            )
+        ).all()
+    assert [tuple(r) for r in rows] == [
+        (first.json()["id"], OabVerificationStatus.PENDING),
+        (second.json()["id"], OabVerificationStatus.PENDING),
+    ]
+
+
+async def test_register_lawyer_writes_users_and_a_pending_registration(
+    client: AsyncClient, db: Database
+) -> None:
+    res = await client.post(REGISTER, json=_lawyer("adv@example.com", make_cpf(41)))
+
+    assert res.status_code == 201
+    async with db.session_factory() as session:
+        registration = await session.scalar(select(OabRegistration))
+        period = await session.scalar(select(OabSituationPeriod))
+    assert registration is not None and period is not None
+    assert registration.user_id == res.json()["id"]
+    assert (registration.oab_number, registration.oab_uf, registration.oab_kind) == (
+        "12345",
+        OabUf.BA,
+        OabRegistrationKind.PRINCIPAL,
+    )
+    assert (registration.status, registration.verified_at, registration.inscribed_at) == (
+        OabVerificationStatus.PENDING,
+        None,
+        None,
+    )
+    assert (period.situation, period.valid_to) == (OabPeriodSituation.ACTIVE, None)
+
+
+async def test_signup_kind_defaults_to_principal_and_rejects_others(client: AsyncClient) -> None:
+    without_kind = {"number": "77", "uf": "SP"}
+    ok = await client.post(REGISTER, json=_lawyer("a@example.com", make_cpf(51), without_kind))
+    supplementary = await client.post(
+        REGISTER,
+        json=_lawyer("b@example.com", make_cpf(52), {**without_kind, "kind": "suplementar"}),
+    )
+    intern = await client.post(
+        REGISTER,
+        json=_lawyer("c@example.com", make_cpf(53), {**without_kind, "kind": "transitoria"}),
     )
 
-    assert duplicate.status_code == 409
-    assert duplicate.json()["detail"] == {
-        "code": "oab_already_registered",
-        "message": "Esta inscrição na OAB já está cadastrada.",
-        "field": "oab",
-    }
-    assert other_uf.status_code == 201
-    assert await _count_users(db) == 2
+    assert ok.status_code == 201
+    signup_principal = "No cadastro, informe a inscrição principal."
+    assert _errors(supplementary) == {("oab", "kind"): signup_principal}
+    assert _errors(intern) == {("oab", "kind"): "Categoria de inscrição não aceita."}
+
+
+async def test_failure_before_commit_leaves_neither_user_nor_registration(
+    db: Database,
+    audit_logger: InMemoryAuditLogger,
+    notifier: InMemoryNotifier,
+    cpf_protector: AesGcmCpfProtector,
+) -> None:
+    class BrokenCodes(SqlAlchemyVerificationCodeRepository):
+        async def create_and_invalidate_previous(self, **_: Any) -> Any:
+            raise RuntimeError("falha antes do COMMIT")
+
+    async with db.session_factory() as session:
+        use_case = _use_case(session, audit_logger, notifier, cpf_protector)
+        use_case._codes = BrokenCodes(session)  # noqa: SLF001
+        with pytest.raises(RuntimeError):
+            await use_case.execute(
+                RegisterCommand(
+                    name="Ana",
+                    email="ana@example.com",
+                    password=PASSWORD,
+                    user_type=UserType.LAWYER,
+                    cpf=Cpf.parse(CPF),
+                    oab=Oab(number="1", uf=OabUf.BA, kind=OabKind.PRINCIPAL),
+                ),
+                RequestContext(),
+            )
+
+    async with db.session_factory() as session:
+        assert await session.scalar(select(func.count()).select_from(User)) == 0
+        assert await session.scalar(select(func.count()).select_from(OabRegistration)) == 0
 
 
 @pytest.mark.parametrize(
@@ -297,7 +402,7 @@ async def test_duplicate_oab_returns_409_but_other_uf_is_allowed(
             {
                 ("oab", "number"): "Informe o número da OAB com até 6 dígitos.",
                 ("oab", "uf"): "Escolha a UF da seccional.",
-                ("oab", "kind"): "Escolha o tipo de inscrição.",
+                ("oab", "kind"): "Categoria de inscrição não aceita.",
             },
         ),
         (
@@ -305,7 +410,6 @@ async def test_duplicate_oab_returns_409_but_other_uf_is_allowed(
             {
                 ("oab", "number"): "Informe o número da OAB com até 6 dígitos.",
                 ("oab", "uf"): "Escolha a UF da seccional.",
-                ("oab", "kind"): "Escolha o tipo de inscrição.",
             },
         ),
     ],
@@ -372,17 +476,7 @@ async def test_use_case_rejects_oab_mismatch_even_without_the_schema(
 ) -> None:
     # O schema já barra, mas a regra é do domínio e vale para qualquer outra entrada
     async with db.session_factory() as session:
-        use_case = RegisterUser(
-            users=SqlAlchemyUserRepository(session),
-            codes=SqlAlchemyVerificationCodeRepository(session),
-            hasher=Argon2PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1),
-            code_service=VerificationCodeService("pepper-de-teste-0123456789"),
-            password_policy=PasswordPolicy(),
-            notifier=notifier,
-            audit=audit_logger,
-            clock=FakeClock(),
-            cpf_protector=cpf_protector,
-        )
+        use_case = _use_case(session, audit_logger, notifier, cpf_protector)
         command = RegisterCommand(
             name="Ana",
             email="ana@example.com",

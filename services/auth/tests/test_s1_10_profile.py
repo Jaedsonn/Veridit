@@ -97,7 +97,7 @@ async def test_me_shows_lawyer_oab_as_informed(
     identity = {
         "user_type": "lawyer",
         "cpf": "529.982.247-25",
-        "oab": {"number": "0042", "uf": "ba", "kind": "suplementar"},
+        "oab": {"number": "0042", "uf": "ba", "kind": "principal"},
     }
     user_id = await _setup_active_user(client, notifier, email="adv@example.com", identity=identity)
 
@@ -107,7 +107,18 @@ async def test_me_shows_lawyer_oab_as_informed(
     body = res.json()
     assert body["user_type"] == "lawyer"
     assert body["cpf_masked"] == "***.982.247-**"
-    assert body["oab"] == {"number": "42", "uf": "BA", "kind": "suplementar"}
+    # Lida de oab_registrations (#64): pendente até o operador conferir no CNA
+    assert body["oab"] == {
+        "number": "42",
+        "uf": "BA",
+        "kind": "principal",
+        "status": "pending",
+        "situation": "active",
+    }
+    [registration] = body["oab_registrations"]
+    assert registration["status"] == "pending"
+    assert registration["inscribed_at"] is None and registration["verified_at"] is None
+    assert '"verified"' not in res.text
 
 
 async def test_patch_me_updates_name_ignores_mass_assignment_and_audits_fields(

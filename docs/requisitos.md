@@ -75,7 +75,7 @@ Os itens que só se conferem no navegador foram conferidos na #69: cadastro com 
 | RF19 | Limpeza/retenção de logs operacionais | Monitoramento | [012](adr/0012-geracao-de-logs-estruturados.md) | 4.2.6 | 2 | planejado | #35 |
 | RF20 | Consulta da trilha de auditoria | Monitoramento | [001](adr/0001-auditabilidade-registros-de-auditoria.md) | 4.2.6 | 2 | em andamento (cadeia de hash, `verify-chain`, âncora diária e `GET /api/audit/me` prontos pela #34; faltam a tela de histórico, #36, e a linha do tempo da prova, #28) | #34, #36 |
 | RF21 | API Gateway único com autenticação centralizada | Gateway | [005](adr/0005-arquitetura-baseada-em-servicos.md), [018](adr/0018-api-gateway-como-servico-fastapi.md) | 4 (item 7), 4.1 | 1 | implementado | #11 |
-| RF22 | Tipos de conta: pessoa e advogado, com CPF e inscrição na OAB | Autenticação | [024](adr/0024-cifragem-do-cpf.md) | — | 1 | implementado | #60 |
+| RF22 | Tipos de conta: pessoa e advogado, com CPF e inscrição na OAB | Autenticação | [024](adr/0024-cifragem-do-cpf.md), [030](adr/0030-verificacao-da-oab.md) | — | 1 | implementado | #60, #64 |
 | RF23 | Organizações e membros: criar organização, adicionar e remover membros e trocar o papel (`admin` ou `member`) | Autenticação + Web | [026](adr/0026-bancos-de-dados-com-organizacoes.md) | — | 2 | planejado | #100, #102, #103, #104, #112 |
 | RF24 | Contexto ativo: o usuário alterna entre a conta pessoal e as organizações de que participa | Autenticação + Gateway + Web | [026](adr/0026-bancos-de-dados-com-organizacoes.md) | — | 2 | planejado | #105, #106, #111 |
 | RF25 | Créditos compartilhados: a carteira pertence ao tenant (conta pessoal ou organização); só `admin` compra, todos os membros consultam | Pagamento | [026](adr/0026-bancos-de-dados-com-organizacoes.md) | — | 2 | planejado | #102, #107, #108, #111 |
@@ -152,11 +152,11 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 - **Descrição:** a pessoa logada vê os próprios dados, edita o nome e troca a senha.
 - **Regras de negócio:**
   - Só `name` é editável. `email`, `status`, `user_type`, `cpf` ou `oab` enviados no corpo são ignorados (sem *mass assignment*).
-  - Desde o RF22, o perfil mostra o tipo de conta, o CPF mascarado e a OAB informada no cadastro.
+  - Desde o RF22, o perfil mostra o tipo de conta, o CPF mascarado e as inscrições na OAB, com o estado da conferência no CNA (#64).
   - A troca de senha exige a senha atual, aplica a mesma política do RF01 e encerra as outras sessões.
   - Eventos de auditoria: `auth.profile.updated` (só os nomes dos campos) e `auth.password.changed`.
 - **Critério de verificação:**
-  1. `GET /api/me` → `200` com `id`, `name`, `email`, `status`, `email_verified_at`, `created_at`, `user_type`, `cpf_masked` e `oab` (RF22).
+  1. `GET /api/me` → `200` com `id`, `name`, `email`, `status`, `email_verified_at`, `created_at`, `user_type`, `cpf_masked`, `oab` e `oab_registrations` (RF22, #64).
   2. `PATCH /api/me` com `{"name": "X", "email": "outro@x"}` → o nome muda e o e-mail não.
   3. Senha atual errada → `400`.
   4. Depois de trocar a senha, um refresh token de outra sessão deixa de funcionar.
@@ -165,23 +165,27 @@ Os caminhos de API são os do gateway (`/api/...`), que é o que a web e o avali
 
 ### RF22 – Tipos de conta: pessoa e advogado
 
-- **Descrição:** no cadastro, a pessoa escolhe o tipo de conta, pessoa (`common`) ou advogado (`lawyer`). Toda conta informa o CPF; a de advogado informa também a inscrição na OAB (número, UF da seccional e tipo).
+- **Descrição:** no cadastro, a pessoa escolhe o tipo de conta, pessoa (`common`) ou advogado (`lawyer`). Toda conta informa o CPF; a de advogado informa também a inscrição principal na OAB (número e UF da seccional).
 - **Regras de negócio:**
   - CPF com ou sem máscara, validado pelos dígitos verificadores; 11 dígitos repetidos são recusados. Um CPF por conta.
   - O CPF fica cifrado (AES-256-GCM) com um índice HMAC-SHA256 para a unicidade ([ADR-024](adr/0024-cifragem-do-cpf.md)). Nunca aparece em claro no banco, nos logs, na auditoria, nas respostas nem nas mensagens de erro. Só o `/me` decifra, e devolve mascarado (`***.982.247-**`).
-  - OAB: número de 1 a 6 dígitos (zeros à esquerda não contam), uma das 27 UFs e tipo principal, suplementar ou transitória. Uma conta por UF e número. Conta comum não informa OAB.
-  - A OAB é conferida só pelo formato. Sem consulta ao CNA (#64), a interface não diz que a inscrição foi verificada.
-  - Tipo, CPF e OAB não mudam pelo perfil.
-  - O evento `auth.user.registered` leva só o `user_type`.
+  - OAB: número de 1 a 6 dígitos (zeros à esquerda não contam) e uma das 27 UFs. No cadastro a categoria é sempre **principal** (`kind` omitido vale `principal`; outro valor → `422`). Conta comum não informa OAB.
+  - As inscrições ficam em `oab_registrations` (#64). Número que outra conta já informou **não** dá `409`: entra como reivindicação pendente, e o operador decide qual conta é a dona. Só uma inscrição **verificada** por UF, número e categoria.
+  - Toda inscrição nova fica `pending`. Um operador da plataforma confere na consulta pública do CNA e registra `verified` ou `rejected` pela CLI do auth, com a situação na OAB (ativa, suspensa, licenciada, cancelada, transferida) ([ADR-030](adr/0030-verificacao-da-oab.md)). A interface diz "Verificada no CNA" só com `verified` e situação ativa.
+  - No perfil, o advogado informa inscrições **suplementares** (`POST /api/me/oab-registrations`), sempre em outra UF que não a da principal. Uma segunda principal → `409 principal_exists`: a mudança de seccional é transferência, feita pelo operador. `transitoria` e `estagiario` → `422 "Categoria de inscrição não aceita."`.
+  - Tipo e CPF não mudam pelo perfil; a principal muda só pela transferência do operador.
+  - O evento `auth.user.registered` leva só o `user_type`; `auth.oab.registration_added` leva só UF e categoria; `auth.oab.verified`, `auth.oab.rejected` e `auth.oab.transferred` levam o operador e a referência da evidência.
 - **Critério de verificação:**
-  1. `POST /api/auth/register` com `user_type: "common"` e CPF válido → `201` com `user_type`; advogado com `oab: {number, uf, kind}` → `201`.
-  2. CPF já cadastrado, com ou sem máscara → `409 cpf_already_registered`; mesma UF e número de OAB → `409 oab_already_registered`.
+  1. `POST /api/auth/register` com `user_type: "common"` e CPF válido → `201` com `user_type`; advogado com `oab: {number, uf}` → `201`, com a inscrição `pending`.
+  2. CPF já cadastrado, com ou sem máscara → `409 cpf_already_registered`; mesma UF e número de OAB de outra conta → `201`, com a inscrição `pending` (reivindicação, #64).
   3. CPF inválido → `422` "CPF inválido."; conta comum com `oab` → `422` "Só advogados informam OAB."; advogado sem `oab` → `422` "Informe a inscrição na OAB.".
-  4. `GET /api/me` mostra `user_type`, `cpf_masked` e `oab`; `PATCH /api/me` com `cpf` ou `user_type` não muda nada.
+  4. `GET /api/me` mostra `user_type`, `cpf_masked`, `oab` (com `status` e `situation`) e `oab_registrations`; nenhuma resposta tem `verified` antes da revisão do operador; `PATCH /api/me` com `cpf` ou `user_type` não muda nada.
   5. Em `users`, `cpf_enc` é binário sem o CPF em claro e `cpf_hmac` tem 64 caracteres hex; o CPF não aparece nos logs nem em `audit_events`.
-  6. Na web, `/cadastro` pede o tipo, aplica a máscara do CPF e mostra a OAB só para advogado; `/perfil` mostra o CPF mascarado.
-- **Pendências (Sprint 2):** o `409` por campo permite descobrir se um CPF está cadastrado (#61); rotação das chaves (#62), com o backup delas no deploy (#17); consulta ao CNA e várias inscrições (#64).
-- **Issues:** #60.
+  6. Na web, `/cadastro` pede o tipo, aplica a máscara do CPF e mostra a OAB (número e UF) só para advogado; `/perfil` mostra o CPF mascarado, as inscrições com o selo da conferência e o formulário da suplementar.
+  7. `POST /api/me/oab-registrations` com suplementar em outra UF → `201 pending`; na UF da principal → `422`; principal com outra em vigor → `409 principal_exists`; a mesma inscrição de novo → `409 oab_already_claimed`.
+  8. `python -m auth_service.cli oab-review ... --decision verified` sem `--inscribed-at` → erro; com a data → `verified`, um período novo se a situação mudar, e o evento de auditoria com o operador.
+- **Pendências (Sprint 2):** o `409` por campo permite descobrir se um CPF está cadastrado (#61); rotação das chaves (#62), com o backup delas no deploy (#17); contract de `users.oab_*` (D-U7, depois da #103); painel de operador autenticado e reconferência periódica no CNA ([ADR-030](adr/0030-verificacao-da-oab.md)).
+- **Issues:** #60, #64.
 
 ### RF07, RF08 e RF10 (parcial) – Compra de créditos (REQ05)
 
@@ -363,7 +367,7 @@ Nenhum RF fora da lista RF01–RF27. Uma funcionalidade nova entra primeiro aqui
 | RF18 | #4, #5, #41 (PRs #49, #53, #55) | `lib/gateway.ts` (repassa IP e User-Agent) | `libs/python/common` (`audit.py`), `services/monitoring`, `docker/mysql/init/` | `veriditi_logs.audit_events` (5.5) |
 | RF05 | #19, #20 (só a recuperação; PR #65 e commit `918a4e8`) | `app/(public)/esqueci-senha/`, `app/(public)/redefinir-senha/`, link em `app/(public)/entrar/login-form.tsx`, headers em `next.config.ts` | `services/auth` (`use_cases/password_reset.py`), `services/notification` (`password_reset`, `password_changed`), `services/gateway` (rotas e limites) | `password_reset_tokens` (5.6), `refresh_tokens.revoke_reason` (5.3) |
 | RF21 | #11, #3 (PRs #44, #47, #52, #57) | `lib/config.ts`, `lib/gateway.ts`, `app/api/health/route.ts`; mock em `apps/web/mock/gateway.mjs` | `services/gateway` | — |
-| RF22 | #60 (PRs #66, #68) | `app/(public)/cadastro/`, `app/(app)/perfil/`, `lib/validation/cpf.ts`, `lib/validation/oab.ts` | `services/auth` (`domain/cpf.py`, `domain/oab.py`, `adapters/cpf_protector.py`) | `users` (5.1: `user_type`, `cpf_enc`, `cpf_hmac`, `oab_*`) |
+| RF22 | #60 (PRs #66, #68), #64 | `app/(public)/cadastro/`, `app/(app)/perfil/`, `lib/validation/cpf.ts`, `lib/validation/oab.ts` | `services/auth` (`domain/cpf.py`, `domain/oab.py`, `adapters/cpf_protector.py`, `use_cases/oab_registrations.py`, `cli.py`) | `users` (5.1: `user_type`, `cpf_enc`, `cpf_hmac`, `oab_*`), `oab_registrations` e `oab_situation_periods` (5.10) |
 | RF07, RF08, RF10 | #21, #22, #73, #25 | `app/(app)/creditos/` (pacotes, `comprar/[pacote]`, `pedidos/[id]`, `extrato`), `lib/credits.ts`, `lib/validation/billing.ts`, `lib/money.ts`, card do `app/(app)/painel/` | `services/payment` (`use_cases/orders.py`, `adapters/sandbox_provider.py`), `services/gateway` (rotas e limite de pedidos) | `credit_packages`, `orders`, `credit_wallets`, `credit_ledger` (5.7–5.9) |
 
 As seções de banco referem-se a [`banco-de-dados.md`](banco-de-dados.md). O serviço Python de identidade e autenticação encontra-se em `services/auth`, estruturado com princípios SOLID documentados em [`solid.md`](solid.md) e transparência de IA em [`uso-de-ia.md`](uso-de-ia.md).

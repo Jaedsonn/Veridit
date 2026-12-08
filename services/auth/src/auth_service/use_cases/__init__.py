@@ -8,6 +8,19 @@ from auth_service.use_cases.authenticate_user import (
     RefreshCommand,
     RefreshSession,
 )
+from auth_service.use_cases.oab_registrations import (
+    AddOabRegistration,
+    AddOabRegistrationCommand,
+    EvidenceKind,
+    ListOabRegistrations,
+    OabReviewResult,
+    OperatorEvidence,
+    ReviewDecision,
+    ReviewOabRegistration,
+    ReviewOabRegistrationCommand,
+    TransferOabRegistration,
+    TransferOabRegistrationCommand,
+)
 from auth_service.use_cases.password_reset import (
     RequestPasswordReset,
     RequestPasswordResetCommand,
@@ -31,7 +44,18 @@ from auth_service.use_cases.verify_email import (
 )
 
 __all__ = [
+    "AddOabRegistration",
+    "AddOabRegistrationCommand",
     "AuthenticateUser",
+    "EvidenceKind",
+    "ListOabRegistrations",
+    "OabReviewResult",
+    "OperatorEvidence",
+    "ReviewDecision",
+    "ReviewOabRegistration",
+    "ReviewOabRegistrationCommand",
+    "TransferOabRegistration",
+    "TransferOabRegistrationCommand",
     "ChangePassword",
     "ChangePasswordCommand",
     "GetProfile",

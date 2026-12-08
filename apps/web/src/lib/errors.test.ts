@@ -20,7 +20,9 @@ describe("parseApiError", () => {
   it.each([
     ["email_already_registered", "Este e-mail já está cadastrado."],
     ["cpf_already_registered", "Este CPF já está cadastrado."],
-    ["oab_already_registered", "Esta inscrição na OAB já está cadastrada."],
+    ["oab_already_claimed", "Você já informou esta inscrição."],
+    ["oab_registration_conflict", "Você já tem uma inscrição ativa nesta seccional."],
+    ["principal_exists", "Para mudar de seccional, peça a transferência."],
   ])("traduz o 409 %s", (code, message) => {
     const error = parseApiError(409, { detail: { code, message: "em inglês", field: "x" } });
 

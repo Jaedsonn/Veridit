@@ -11,7 +11,6 @@ from auth_service.adapters.repositories import SqlAlchemyUserRepository
 from auth_service.domain.errors import (
     CpfAlreadyRegisteredError,
     EmailAlreadyRegisteredError,
-    OabAlreadyRegisteredError,
 )
 from auth_service.domain.oab import Oab
 from auth_service.models import OabKind, OabUf, UserType
@@ -75,7 +74,6 @@ async def test_common_user_has_no_oab(repo: SqlAlchemyUserRepository) -> None:
     [
         ({"email": "a@example.com", "cpf_hmac": _hmac("2")}, EmailAlreadyRegisteredError),
         ({"email": "b@example.com", "cpf_hmac": _hmac("1")}, CpfAlreadyRegisteredError),
-        ({"email": "b@example.com", "cpf_hmac": _hmac("2")}, OabAlreadyRegisteredError),
     ],
 )
 async def test_duplicates_map_to_one_domain_error_per_field(
@@ -90,6 +88,16 @@ async def test_duplicates_map_to_one_domain_error_per_field(
     # Sem a cadeia: a mensagem do driver repete o valor duplicado
     assert exc.value.__cause__ is None
     assert second["cpf_hmac"] not in str(exc.value)
+
+
+async def test_same_oab_in_two_accounts_is_accepted(repo: SqlAlchemyUserRepository) -> None:
+    # Desde a 0009 (#64, D-U6) o número de outra conta vira reivindicação pendente
+    lawyer = UserType.LAWYER
+    await _create(repo, "a@example.com", _hmac("1"), user_type=lawyer, oab=OAB)
+
+    second = await _create(repo, "b@example.com", _hmac("2"), user_type=lawyer, oab=OAB)
+
+    assert second.oab == OAB  # type: ignore[attr-defined]
 
 
 async def test_unmapped_integrity_error_is_not_disguised(repo: SqlAlchemyUserRepository) -> None:

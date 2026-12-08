@@ -3,10 +3,10 @@
 import re
 import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Final
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import Executable, Select, case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,16 +22,29 @@ from auth_service.domain.errors import (
     AlreadyRegisteredError,
     CpfAlreadyRegisteredError,
     EmailAlreadyRegisteredError,
-    OabAlreadyRegisteredError,
+    OabActiveInUfError,
+    OabAlreadyClaimedError,
+    OabPrincipalExistsError,
+    OabRegistrationConflictError,
+    OabRegistrationNotFoundError,
+    OabVerifiedElsewhereError,
     UserNotFoundError,
     VerificationCodeExpiredError,
 )
-from auth_service.domain.oab import Oab
+from auth_service.domain.oab import Oab, OabRegistrationEntity
 from auth_service.models import (
     EmailVerificationCode,
     MfaChallenge,
     MfaChallengePurpose,
     MfaRecoveryCode,
+    OabPeriodSituation,
+    OabPeriodSource,
+    OabRegistration,
+    OabRegistrationKind,
+    OabSituation,
+    OabSituationPeriod,
+    OabUf,
+    OabVerificationStatus,
     PasswordResetToken,
     RefreshToken,
     RevokeReason,
@@ -46,7 +59,13 @@ from auth_service.models import (
 _DUPLICATE_ERRORS: Final[dict[str, Callable[[str], AlreadyRegisteredError]]] = {
     "uq_users_email": EmailAlreadyRegisteredError,
     "uq_users_cpf_hmac": lambda _email: CpfAlreadyRegisteredError(),
-    "uq_users_oab_uf_oab_number": lambda _email: OabAlreadyRegisteredError(),
+}
+# Idem para as inscrições na OAB (0009): nenhuma mensagem diz qual conta tem a outra
+_REGISTRATION_ERRORS: Final[dict[str, Callable[[], OabRegistrationConflictError]]] = {
+    "uq_oab_registrations_claim_user_id_oab_uf_oab_number_oab_kind": OabAlreadyClaimedError,
+    "uq_oab_registrations_active_of_user_id_oab_uf": OabActiveInUfError,
+    "uq_oab_registrations_principal_of_user_id": OabPrincipalExistsError,
+    "uq_oab_registrations_oab_uf_verified_number_oab_kind": OabVerifiedElsewhereError,
 }
 # O MySQL (1062) nomeia a constraint; o SQLite dos testes lista as colunas
 _MYSQL_DUPLICATE_KEY: Final = re.compile(r"for key '(?:[^'.]+\.)?([^']+)'")
@@ -54,7 +73,15 @@ _SQLITE_UNIQUE_COLUMNS: Final = re.compile(r"UNIQUE constraint failed: (.+)")
 _SQLITE_UNIQUES: Final = {
     "users.email": "uq_users_email",
     "users.cpf_hmac": "uq_users_cpf_hmac",
-    "users.oab_uf, users.oab_number": "uq_users_oab_uf_oab_number",
+    "oab_registrations.claim_user_id, oab_registrations.oab_uf, oab_registrations.oab_number, "
+    "oab_registrations.oab_kind": "uq_oab_registrations_claim_user_id_oab_uf_oab_number_oab_kind",
+    "oab_registrations.active_of_user_id, oab_registrations.oab_uf": (
+        "uq_oab_registrations_active_of_user_id_oab_uf"
+    ),
+    "oab_registrations.principal_of_user_id": "uq_oab_registrations_principal_of_user_id",
+    "oab_registrations.oab_uf, oab_registrations.verified_number, oab_registrations.oab_kind": (
+        "uq_oab_registrations_oab_uf_verified_number_oab_kind"
+    ),
 }
 
 
@@ -255,6 +282,21 @@ class SqlAlchemyUserRepository:
         if user is None:
             raise UserNotFoundError()
         user.password_hash = password_hash
+        user.updated_at = now
+        if commit:
+            await self._session.commit()
+            await self._session.refresh(user)
+        else:
+            await self._session.flush()
+        return _to_user_entity(user)
+
+    async def update_oab(
+        self, user_id: int, *, oab: Oab, now: datetime, commit: bool = True
+    ) -> UserEntity:
+        user = await self._session.get(User, user_id)
+        if user is None:
+            raise UserNotFoundError()
+        user.oab_number, user.oab_uf, user.oab_kind = oab.number, oab.uf, oab.kind
         user.updated_at = now
         if commit:
             await self._session.commit()
@@ -805,3 +847,197 @@ class SqlAlchemyMfaChallengeRepository:
         changed = _changed(await self._session.execute(stmt))
         await self._session.commit()
         return changed
+
+
+def _registration_situation(
+    model: OabRegistration, open_situation: OabPeriodSituation | None
+) -> OabPeriodSituation:
+    if open_situation is not None:
+        return open_situation
+    # Sem período aberto só por dado inconsistente: o cache da linha é o que resta
+    if model.situation is OabSituation.ACTIVE:
+        return OabPeriodSituation.ACTIVE
+    return OabPeriodSituation.CANCELLED
+
+
+def _to_registration_entity(
+    model: OabRegistration, open_situation: OabPeriodSituation | None
+) -> OabRegistrationEntity:
+    return OabRegistrationEntity(
+        id=model.id,
+        user_id=model.user_id,
+        uf=model.oab_uf,
+        number=model.oab_number,
+        kind=model.oab_kind,
+        situation=_registration_situation(model, open_situation),
+        status=model.status,
+        inscribed_at=model.inscribed_at,
+        verified_at=model.verified_at,
+        ended_at=model.ended_at,
+        created_at=model.created_at,
+    )
+
+
+class SqlAlchemyOabRegistrationRepository:
+    """Implementação SQLAlchemy de `OabRegistrationRepository` (sem DELETE, §7)"""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    def _with_open_period(self) -> Select[OabRegistration, OabPeriodSituation]:
+        return select(OabRegistration, OabSituationPeriod.situation).outerjoin(
+            OabSituationPeriod,
+            OabSituationPeriod.open_of_registration_id == OabRegistration.id,
+        )
+
+    async def _conflict(self, exc: IntegrityError) -> OabRegistrationConflictError:
+        await self._session.rollback()
+        make_error = _REGISTRATION_ERRORS.get(_violated_unique(exc) or "")
+        if make_error is None:
+            raise exc
+        return make_error()
+
+    async def _finish(self, *, commit: bool) -> None:
+        try:
+            if commit:
+                await self._session.commit()
+            else:
+                await self._session.flush()
+        except IntegrityError as exc:
+            raise await self._conflict(exc) from None
+
+    async def _execute(self, stmt: Executable) -> int:
+        """UPDATE que pode violar um UNIQUE (verificação, reativação): mesmo erro de domínio"""
+        try:
+            result = await self._session.execute(stmt)
+        except IntegrityError as exc:
+            raise await self._conflict(exc) from None
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+    async def _load(self, registration_id: int) -> OabRegistrationEntity:
+        found = await self.get(registration_id)
+        if found is None:
+            raise OabRegistrationNotFoundError()
+        return found
+
+    async def create(
+        self,
+        *,
+        user_id: int,
+        uf: OabUf,
+        number: str,
+        kind: OabRegistrationKind,
+        now: datetime,
+        status: OabVerificationStatus = OabVerificationStatus.PENDING,
+        inscribed_at: date | None = None,
+        source: OabPeriodSource = OabPeriodSource.MANUAL,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        registration = OabRegistration(
+            user_id=user_id,
+            oab_uf=uf,
+            oab_number=number,
+            oab_kind=kind,
+            inscribed_at=inscribed_at,
+            situation=OabSituation.ACTIVE,
+            status=status,
+            verified_at=now if status is not OabVerificationStatus.PENDING else None,
+            created_at=now,
+            updated_at=now,
+        )
+        self._session.add(registration)
+        await self._finish(commit=False)
+        self._session.add(
+            OabSituationPeriod(
+                oab_registration_id=registration.id,
+                situation=OabPeriodSituation.ACTIVE,
+                valid_from=now,
+                recorded_at=now,
+                source=source,
+            )
+        )
+        await self._finish(commit=commit)
+        return _to_registration_entity(registration, OabPeriodSituation.ACTIVE)
+
+    async def list_for_user(self, user_id: int) -> list[OabRegistrationEntity]:
+        stmt = (
+            self._with_open_period()
+            .where(OabRegistration.user_id == user_id)
+            .order_by(OabRegistration.id)
+        )
+        rows = await self._session.execute(stmt.execution_options(populate_existing=True))
+        return [_to_registration_entity(model, situation) for model, situation in rows]
+
+    async def get(
+        self, registration_id: int, *, for_update: bool = False
+    ) -> OabRegistrationEntity | None:
+        if for_update:
+            # Trava a inscrição antes de mexer nos períodos: duas revisões não abrem dois
+            lock = select(OabRegistration.id).where(OabRegistration.id == registration_id)
+            await self._session.execute(lock.with_for_update())
+        stmt = self._with_open_period().where(OabRegistration.id == registration_id)
+        row = (await self._session.execute(stmt.execution_options(populate_existing=True))).first()
+        return _to_registration_entity(*row) if row is not None else None
+
+    async def set_review(
+        self,
+        registration_id: int,
+        *,
+        status: OabVerificationStatus,
+        inscribed_at: date | None,
+        now: datetime,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        values: dict[str, object] = {"status": status, "verified_at": now, "updated_at": now}
+        if inscribed_at is not None:
+            values["inscribed_at"] = inscribed_at
+        stmt = update(OabRegistration).where(OabRegistration.id == registration_id).values(values)
+        if await self._execute(stmt) != 1:
+            await self._session.rollback()
+            raise OabRegistrationNotFoundError()
+        await self._finish(commit=commit)
+        return await self._load(registration_id)
+
+    async def change_situation(
+        self,
+        registration_id: int,
+        *,
+        situation: OabPeriodSituation,
+        source: OabPeriodSource,
+        now: datetime,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        current = await self._load(registration_id)
+        if current.situation is situation:
+            await self._finish(commit=commit)
+            return current
+        # UPDATE explícito antes do INSERT: o período aberto precisa fechar primeiro (UNIQUE)
+        await self._session.execute(
+            update(OabSituationPeriod)
+            .where(
+                OabSituationPeriod.oab_registration_id == registration_id,
+                OabSituationPeriod.valid_to.is_(None),
+            )
+            .values(valid_to=now)
+        )
+        self._session.add(
+            OabSituationPeriod(
+                oab_registration_id=registration_id,
+                situation=situation,
+                valid_from=now,
+                recorded_at=now,
+                source=source,
+            )
+        )
+        active = situation is OabPeriodSituation.ACTIVE
+        await self._execute(
+            update(OabRegistration)
+            .where(OabRegistration.id == registration_id)
+            .values(
+                situation=OabSituation.ACTIVE if active else OabSituation.INACTIVE,
+                ended_at=None if active else now,
+                updated_at=now,
+            )
+        )
+        await self._finish(commit=commit)
+        return await self._load(registration_id)

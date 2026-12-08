@@ -4,6 +4,7 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
+import pymysql
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -15,6 +16,37 @@ HOST = os.environ.get("CONTRACT_DB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CONTRACT_DB_PORT", "3317"))
 MIGRATOR_PASSWORD = os.environ.get("DB_MIGRATOR_PASSWORD", "m")
 AUTH_PASSWORD = os.environ.get("AUTH_DB_PASSWORD", "a")
+# Filhas antes de users (FK RESTRICT)
+AUTH_TABLES = (
+    "mfa_challenges",
+    "mfa_recovery_codes",
+    "user_mfa",
+    "oab_situation_periods",
+    "oab_registrations",
+    "refresh_tokens",
+    "email_verification_codes",
+    "password_reset_tokens",
+    "users",
+)
+
+
+def _purge_auth_tables() -> None:
+    """Esvazia as tabelas antes do downgrade: o da 0009 falha (1062) se duas contas
+    informaram o mesmo número (#64), e o base apaga tudo de qualquer jeito"""
+    with (
+        pymysql.connect(
+            host=HOST, port=PORT, user="migrator", password=MIGRATOR_PASSWORD,
+            database="veriditi", autocommit=True,
+        ) as conn,
+        conn.cursor() as cur,
+    ):  # fmt: skip
+        cur.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'veriditi'"
+        )
+        existing = {row[0] for row in cur.fetchall()}
+        for table in AUTH_TABLES:
+            if table in existing:
+                cur.execute(f"DELETE FROM {table}")  # noqa: S608
 
 
 @pytest.fixture
@@ -33,6 +65,7 @@ def migrated(monkeypatch: pytest.MonkeyPatch) -> Iterator[Config]:
     cfg = Config(str(ALEMBIC_INI))
     command.upgrade(cfg, "head")
     yield cfg
+    _purge_auth_tables()
     command.downgrade(cfg, "base")
     get_settings.cache_clear()
 

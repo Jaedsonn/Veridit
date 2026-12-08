@@ -5,7 +5,7 @@ desacoplando regras de negócio de SQLAlchemy, Argon2, PyJWT e relógio do siste
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol, runtime_checkable
 
 from auth_service.domain.cpf import Cpf
@@ -17,9 +17,14 @@ from auth_service.domain.entities import (
     UserMfaEntity,
     VerificationCodeEntity,
 )
-from auth_service.domain.oab import Oab
+from auth_service.domain.oab import Oab, OabRegistrationEntity
 from auth_service.models import (
     MfaChallengePurpose,
+    OabPeriodSituation,
+    OabPeriodSource,
+    OabRegistrationKind,
+    OabUf,
+    OabVerificationStatus,
     RevokeReason,
     UserType,
     VerificationPurpose,
@@ -148,6 +153,11 @@ class UserRepository(Protocol):
         commit: bool = True,
     ) -> UserEntity:
         """Atualiza o hash de senha do usuário"""
+
+    async def update_oab(
+        self, user_id: int, *, oab: Oab, now: datetime, commit: bool = True
+    ) -> UserEntity:
+        """Escrita dupla da principal em `users.oab_*` até o contract (#64, D-U7)"""
 
 
 @runtime_checkable
@@ -372,3 +382,57 @@ class MfaChallengeRepository(Protocol):
 
     async def consume(self, challenge_id: uuid.UUID, *, now: datetime) -> bool:
         """Uso único: marca `consumed_at` se ainda aberto; `True` se consumiu"""
+
+
+@runtime_checkable
+class OabRegistrationRepository(Protocol):
+    """Porta das inscrições na OAB (`oab_registrations` + `oab_situation_periods`, #64)
+
+    Nunca apaga: a inscrição encerrada vira histórico e o período só ganha `valid_to`.
+    Duplicidade vira `OabRegistrationConflictError`, sem revelar a outra conta.
+    """
+
+    async def create(
+        self,
+        *,
+        user_id: int,
+        uf: OabUf,
+        number: str,
+        kind: OabRegistrationKind,
+        now: datetime,
+        status: OabVerificationStatus = OabVerificationStatus.PENDING,
+        inscribed_at: date | None = None,
+        source: OabPeriodSource = OabPeriodSource.MANUAL,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        """Insere a inscrição e o período `active` aberto, na mesma transação"""
+
+    async def list_for_user(self, user_id: int) -> list[OabRegistrationEntity]:
+        """Inscrições da pessoa, da mais antiga para a mais nova"""
+
+    async def get(
+        self, registration_id: int, *, for_update: bool = False
+    ) -> OabRegistrationEntity | None:
+        """Busca por id (com `SELECT ... FOR UPDATE` quando a revisão vai mudar a inscrição)"""
+
+    async def set_review(
+        self,
+        registration_id: int,
+        *,
+        status: OabVerificationStatus,
+        inscribed_at: date | None,
+        now: datetime,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        """Grava o resultado da conferência do operador (`verified_at` = quando conferiu)"""
+
+    async def change_situation(
+        self,
+        registration_id: int,
+        *,
+        situation: OabPeriodSituation,
+        source: OabPeriodSource,
+        now: datetime,
+        commit: bool = True,
+    ) -> OabRegistrationEntity:
+        """Fecha o período aberto e abre outro; sem mudança se a situação for a mesma"""

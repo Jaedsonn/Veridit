@@ -112,6 +112,7 @@ def test_public_and_protected_routes() -> None:
         "/api/auth/logout",
         "/api/me",
         "/api/me/password",
+        "/api/me/oab-registrations",
         "/api/me/mfa/totp/setup",
         "/api/me/mfa/totp/confirm",
         "/api/orders",

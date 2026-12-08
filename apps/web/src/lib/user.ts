@@ -4,12 +4,28 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { gatewayFetch } from "./gateway";
-import type { OabKind, OabUf } from "./validation/oab";
+import type { OabKind, OabSituation, OabStatus, OabUf } from "./validation/oab";
 
-/** Inscrição como o advogado informou no cadastro; ainda sem consulta ao CNA (#64). */
-export type ProfileOab = { number: string; uf: OabUf; kind: OabKind };
+/**
+ * Inscrição principal em vigor, lida de `oab_registrations` (#64). `status` é a conferência do
+ * operador no CNA (ADR-030); `situation`, a situação da inscrição na OAB.
+ */
+export type ProfileOab = {
+  number: string;
+  uf: OabUf;
+  kind: OabKind;
+  status: OabStatus;
+  situation: OabSituation;
+};
 
-/** Contrato de `GET /api/me` (#10; tipo, CPF mascarado e OAB na #60). */
+/** Uma das inscrições da pessoa (`GET /api/me` e `/api/me/oab-registrations`). */
+export type OabRegistration = ProfileOab & {
+  id: number;
+  inscribed_at: string | null;
+  verified_at: string | null;
+};
+
+/** Contrato de `GET /api/me` (#10; tipo, CPF mascarado e OAB na #60; inscrições na #64). */
 export type Profile = {
   id: number;
   name: string;
@@ -23,6 +39,7 @@ export type Profile = {
   oab: ProfileOab | null;
   /** Sem MFA a área logada manda para /mfa/configurar (#20). */
   mfa_enabled: boolean;
+  oab_registrations: OabRegistration[];
 };
 
 /**

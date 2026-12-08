@@ -16,6 +16,7 @@ from auth_service.adapters.password_hasher import Argon2PasswordHasher
 from auth_service.adapters.repositories import (
     SqlAlchemyMfaChallengeRepository,
     SqlAlchemyMfaRepository,
+    SqlAlchemyOabRegistrationRepository,
     SqlAlchemyPasswordResetTokenRepository,
     SqlAlchemyRefreshTokenRepository,
     SqlAlchemyUserRepository,
@@ -33,6 +34,7 @@ from auth_service.ports import (
     CpfProtector,
     MfaChallengeRepository,
     MfaRepository,
+    OabRegistrationRepository,
     PasswordHasher,
     PasswordResetTokenRepository,
     RefreshTokenRepository,
@@ -43,9 +45,11 @@ from auth_service.ports import (
     VerificationCodeRepository,
 )
 from auth_service.use_cases import (
+    AddOabRegistration,
     AuthenticateUser,
     ChangePassword,
     GetProfile,
+    ListOabRegistrations,
     LogoutUser,
     RefreshSession,
     RegisterUser,
@@ -191,9 +195,14 @@ def get_mfa_challenge_repository(session: SessionDep) -> MfaChallengeRepository:
     return SqlAlchemyMfaChallengeRepository(session)
 
 
+def get_oab_registration_repository(session: SessionDep) -> OabRegistrationRepository:
+    return SqlAlchemyOabRegistrationRepository(session)
+
+
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
 MfaRepoDep = Annotated[MfaRepository, Depends(get_mfa_repository)]
 ChallengeRepoDep = Annotated[MfaChallengeRepository, Depends(get_mfa_challenge_repository)]
+OabRepoDep = Annotated[OabRegistrationRepository, Depends(get_oab_registration_repository)]
 CodeRepoDep = Annotated[VerificationCodeRepository, Depends(get_verification_code_repository)]
 RefreshRepoDep = Annotated[RefreshTokenRepository, Depends(get_refresh_token_repository)]
 ResetRepoDep = Annotated[PasswordResetTokenRepository, Depends(get_password_reset_token_repository)]
@@ -209,6 +218,7 @@ def get_register_user_use_case(
     audit: AuditLoggerDep,
     clock: ClockDep,
     cpf_protector: CpfProtectorDep,
+    oab_registrations: OabRepoDep,
 ) -> RegisterUser:
     return RegisterUser(
         users=users,
@@ -220,6 +230,7 @@ def get_register_user_use_case(
         audit=audit,
         clock=clock,
         cpf_protector=cpf_protector,
+        oab_registrations=oab_registrations,
     )
 
 
@@ -409,9 +420,14 @@ def get_logout_user_use_case(
 
 
 def get_profile_use_case(
-    users: UserRepoDep, cpf_protector: CpfProtectorDep, mfa: MfaRepoDep
+    users: UserRepoDep,
+    cpf_protector: CpfProtectorDep,
+    mfa: MfaRepoDep,
+    oab_registrations: OabRepoDep,
 ) -> GetProfile:
-    return GetProfile(users=users, cpf_protector=cpf_protector, mfa=mfa)
+    return GetProfile(
+        users=users, cpf_protector=cpf_protector, mfa=mfa, oab_registrations=oab_registrations
+    )
 
 
 def get_update_profile_use_case(
@@ -420,9 +436,30 @@ def get_update_profile_use_case(
     clock: ClockDep,
     cpf_protector: CpfProtectorDep,
     mfa: MfaRepoDep,
+    oab_registrations: OabRepoDep,
 ) -> UpdateProfile:
     return UpdateProfile(
-        users=users, audit=audit, clock=clock, cpf_protector=cpf_protector, mfa=mfa
+        users=users,
+        audit=audit,
+        clock=clock,
+        cpf_protector=cpf_protector,
+        mfa=mfa,
+        oab_registrations=oab_registrations,
+    )
+
+
+def get_list_oab_registrations_use_case(oab_registrations: OabRepoDep) -> ListOabRegistrations:
+    return ListOabRegistrations(registrations=oab_registrations)
+
+
+def get_add_oab_registration_use_case(
+    users: UserRepoDep,
+    oab_registrations: OabRepoDep,
+    audit: AuditLoggerDep,
+    clock: ClockDep,
+) -> AddOabRegistration:
+    return AddOabRegistration(
+        users=users, registrations=oab_registrations, audit=audit, clock=clock
     )
 
 
@@ -497,6 +534,7 @@ __all__ = [
     "CpfProtectorDep",
     "CurrentUserDep",
     "NotifierDep",
+    "OabRepoDep",
     "PasswordHasherDep",
     "PasswordPolicyDep",
     "PyJwtTokenIssuer",
@@ -508,13 +546,16 @@ __all__ = [
     "SettingsDep",
     "TokenIssuerDep",
     "UserRepoDep",
+    "get_add_oab_registration_use_case",
     "get_audit_logger",
     "get_authenticate_user_use_case",
     "get_change_password_use_case",
     "get_clock",
     "get_cpf_protector",
     "get_current_user",
+    "get_list_oab_registrations_use_case",
     "get_logout_user_use_case",
+    "get_oab_registration_repository",
     "get_notifier",
     "get_profile_use_case",
     "get_refresh_session_use_case",
