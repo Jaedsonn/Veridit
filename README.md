@@ -48,7 +48,7 @@ Linhas tracejadas são a Sprint 2, ainda não implementadas. Na Sprint 2, o dono
 organização ou a conta pessoal do usuário
 ([ADR-026](docs/adr/0026-bancos-de-dados-com-organizacoes.md)). O gateway valida o JWT e repassará
 aos serviços quem é o usuário (`X-User-Id`), em qual tenant ele está agindo (`X-Tenant-Id`) e com
-qual papel (`X-Tenant-Role`: `admin`, `member` ou `viewer`); o serviço confere o papel antes de agir.
+qual papel (`X-Tenant-Role`: `admin` ou `member`); o serviço confere o papel antes de agir.
 No MySQL, as tabelas de cliente serão particionadas por `tenant_id`, e a consulta de um tenant lê só a
 partição dele ([ADR-027](docs/adr/0027-adicao-organizacoes-banco-de-dados.md)). As chamadas entre
 serviços são HTTP internas com `X-Internal-Token` (e, na Sprint 2, o mesmo contexto do tenant), sem passar
