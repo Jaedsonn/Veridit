@@ -48,8 +48,9 @@ organização ou a conta pessoal do usuário
 ([ADR-026](docs/adr/0026-bancos-de-dados-com-organizacoes.md)). O gateway valida o JWT e repassa
 aos serviços quem é o usuário (`X-User-Id`), em qual tenant ele está agindo (`X-Tenant-Id`) e com
 qual papel (`X-Tenant-Role`: `admin` ou `member`); o serviço confere o papel antes de agir.
-No MySQL, as tabelas de cliente serão particionadas por `tenant_id`, e a consulta de um tenant lê só a
-partição dele ([ADR-027](docs/adr/0027-adicao-organizacoes-banco-de-dados.md)). As chamadas entre
+No MySQL, as tabelas de cliente serão particionadas por `HASH(tenant_id)` em 8 partições, e a consulta de um
+tenant lê só a partição dele; tenants diferentes podem dividir a mesma partição, então não é isolamento físico
+([ADR-027](docs/adr/0027-adicao-organizacoes-banco-de-dados.md), detalhamento da #101). As chamadas entre
 serviços são HTTP internas com `X-Internal-Token` (e, na Sprint 2, o mesmo contexto do tenant), sem passar
 pelo gateway ([ADR-016](docs/adr/0016-comunicacao-interna-http-fire-and-forget.md)); `auth` e `notification` usam o banco
 `veriditi` (cada um com seu usuário e suas tabelas), assim como o `payment` e o `storage`, e só o `monitoring`
