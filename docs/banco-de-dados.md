@@ -149,7 +149,7 @@ erDiagram
     char family_id "UUID"
     datetime expires_at
     datetime revoked_at
-    enum revoke_reason "rotated | logout | reuse_detected | password_reset"
+    enum revoke_reason "rotated | logout | reuse_detected | password_reset | membership_removed"
     varchar created_ip
     varchar user_agent
     datetime created_at
@@ -416,7 +416,7 @@ CREATE TABLE refresh_tokens (
   family_id     CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   expires_at    DATETIME(6) NOT NULL,
   revoked_at    DATETIME(6) NULL,
-  revoke_reason ENUM('rotated','logout','reuse_detected','password_reset') NULL,
+  revoke_reason ENUM('rotated','logout','reuse_detected','password_reset','membership_removed') NULL,
   created_ip    VARCHAR(45) NULL,
   user_agent    VARCHAR(255) NULL,
   created_at    DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -433,7 +433,7 @@ CREATE TABLE refresh_tokens (
 | `token_hash` | CHAR(64) ascii | não | — | SHA-256 do token opaco de 32 bytes (#9). O token em si nunca é gravado | não |
 | `family_id` | CHAR(36) ascii | não | — | UUID da cadeia de rotação, criado no login | não |
 | `expires_at` | DATETIME(6) | não | — | Criação + 7 dias | não |
-| `revoked_at` / `revoke_reason` | DATETIME(6) / ENUM | sim | — | Preenchidos juntos (CHECK). `reuse_detected` alimenta a auditoria `auth.session.refresh_reuse_detected`. `password_reset` (migration `0005`, #19) marca as sessões encerradas pela redefinição de senha; o refresh revogado assim dá 401 sem disparar a detecção de reuso | não |
+| `revoked_at` / `revoke_reason` | DATETIME(6) / ENUM | sim | — | Preenchidos juntos (CHECK). `reuse_detected` alimenta a auditoria `auth.session.refresh_reuse_detected`. `password_reset` (migration `0005`, #19) marca as sessões encerradas pela redefinição de senha; o refresh revogado assim dá 401 sem disparar a detecção de reuso. `membership_removed` (migration `0011`, #104) marca as sessões do tenant de quem foi removido ou saiu da organização, também com 401 sem detecção de reuso quando a remoção vem antes do refresh (a corrida está no §15) | não |
 | `created_ip` | VARCHAR(45) | sim | — | IPv4 ou IPv6 textual | **sim** |
 | `user_agent` | VARCHAR(255) | sim | — | Navegador da sessão | **sim** |
 
@@ -1025,8 +1025,14 @@ ALTER TABLE tenants AUTO_INCREMENT = 1000000000000000;  -- depois do backfill
   - o backfill da `0010` é idempotente (`INSERT … SELECT … WHERE NOT EXISTS`) e pode ser reexecutado;
   - o segundo vínculo do mesmo par vira `AlreadyMemberError` (PK; no MySQL o 1062 cita `PRIMARY`).
 - **CNPJ alfanumérico:** 12 posições alfanuméricas + 2 dígitos verificadores numéricos, 14 caracteres, para inscrições novas a partir de julho de 2026; os CNPJs numéricos continuam válidos (IN RFB 2.229/2024; fontes: [SEFAZ-PE](https://www.sefaz.pe.gov.br/Noticias/Paginas/CNPJ-alfanum%C3%A9rico-entra-em-vigor-em-Julho-de-2026--e-exige-adequa%C3%A7%C3%A3o-de-sistemas-para-novas-inscri%C3%A7%C3%B5es.aspx) e [Agência Gov](https://agenciagov.ebc.com.br/noticias/202410/receita-federal-anuncia-que-cnpj-tera-letras-e-numeros-a-partir-de-julho-de-2026), consultadas em 2026-12-06). A data exata de início varia entre as fontes (1º ou 31 de julho de 2026); o modelo não depende dela.
-- **`ix_refresh_tokens_tenant_id_user_id`** serve à FK e a "remover membro revoga as sessões dele no tenant": `UPDATE refresh_tokens SET revoked_at = :now, revoke_reason = … WHERE tenant_id = :t AND user_id = :u AND revoked_at IS NULL` (#104/#105). O novo `revoke_reason` (ex.: `membership_removed`, no fim do ENUM) fica para a #105.
-- **Invariantes no caso de uso, não no banco:** todo tenant tem exatamente um subtipo (criado na mesma transação); toda organização tem ao menos um `admin` (`SELECT … FROM organization_memberships WHERE organization_id = :o FOR UPDATE` antes de remover ou rebaixar).
+- **`ix_refresh_tokens_tenant_id_user_id`** serve à FK e a "remover membro revoga as sessões dele no tenant": `UPDATE refresh_tokens SET revoked_at = :now, revoke_reason = … WHERE tenant_id = :t AND user_id = :u AND revoked_at IS NULL` (#104/#105). O motivo é `membership_removed`, no fim do ENUM (#104, migration `0011`), e a revogação roda na **mesma transação** do DELETE do vínculo.
+- **Invariantes no caso de uso, não no banco:** todo tenant tem exatamente um subtipo (criado na mesma transação); toda organização tem ao menos um `admin`.
+- **Lock da organização (#104), em dois passos, na mesma transação da mudança** (`OrganizationRepository.lock_organization`):
+  1. `SELECT tenant_id FROM organizations WHERE tenant_id = :o FOR UPDATE`: a raiz do agregado. Um lock de registro único põe em fila toda mudança de membros da organização, sem depender de gap locks para isso. Organizações vizinhas ainda podem esperar uma pela outra (gap lock nos vínculos, §15);
+  2. `SELECT user_id, role FROM organization_memberships WHERE organization_id = :o ORDER BY user_id FOR UPDATE` (prefixo da PK).
+
+  O papel de quem pede e a contagem de admins saem **só** dessa leitura travada: em `REPEATABLE READ` ela vê o último COMMIT, e um SELECT simples decidiria com dado velho (o teste `xfail` de `test_s2_104_organizations_mysql.py` mostra a organização ficando sem admin). Os GRANTs da `0010` bastam (`FOR UPDATE` pede `SELECT` + `UPDATE` ou `DELETE`). Na recusa há ROLLBACK antes da auditoria.
+- **Deadlock (1213):** o adapter desfaz a transação e o caso de uso repete a unidade inteira **uma** vez; se repetir, `503 try_again` com `Retry-After: 1`. O 1205 (lock wait timeout) não se repete.
 
 ### 5.15 Tabelas de cliente por tenant (alvo; migrations em #107, #109 e #110)
 
@@ -1102,9 +1108,10 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `ix_audit_events_actor_id_id` | Histórico do próprio usuário (`GET /api/audit/me`, RF20): `WHERE actor_id = :uid [AND id < :cursor] ORDER BY id DESC LIMIT :n`, sem filesort | #34 |
 | `ix_audit_events_resource_type_resource_id` | Linha do tempo de um recurso: `GET /internal/events?resource_type=evidence&resource_id=:id` | #34, #28 |
 | `uq_audit_events_hash` | Cada elo da cadeia é único; um hash repetido denuncia cópia de evento | #34 |
-| `ix_organization_memberships_user_id` | "Minhas organizações" (`GET /api/organizations`, `GET /api/me`): `SELECT … FROM organization_memberships WHERE user_id = :uid`; também serve à FK | #103, #105 |
+| `ix_organization_memberships_user_id` | "Minhas organizações" (`GET /organizations`, `GET /api/me`): `SELECT … FROM organization_memberships WHERE user_id = :uid`; também serve à FK | #103, #104, #105 |
+| PK `(organization_id, user_id)` de `organization_memberships` | Lock da organização antes de mudar membros: `SELECT … WHERE organization_id = :o ORDER BY user_id FOR UPDATE` (§5.14); também a lista de membros | #104 |
 | `ix_refresh_tokens_tenant_id_user_id` | Remover membro revoga as sessões dele no tenant: `UPDATE refresh_tokens … WHERE tenant_id = :t AND user_id = :u AND revoked_at IS NULL`; também serve à FK | #104, #105 |
-| `uq_organizations_cnpj` | Criar organização: o INSERT; a violação vira `409` sem SELECT prévio | #103 |
+| `uq_organizations_cnpj` | Criar organização: o INSERT; a violação vira `409 cnpj_already_registered` sem SELECT prévio | #103, #104 |
 | `ix_audit_events_tenant_id_occurred_at` | Trilha do tenant: `WHERE tenant_id = :t AND occurred_at >= :from AND occurred_at < :to` | #110 |
 | `uq_evidences_capture_id` | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27 |
 | `uq_captures_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :u AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada (e estorna o 2º débito) | #29 |
@@ -1290,7 +1297,8 @@ Demanda de organizações (ADR-026, ADR-027; plano do #100):
 | Serviço | Revisão | `down_revision` | Issue | Conteúdo |
 |---|---|---|---|---|
 | auth | `0010` | `0009` | #103 | `tenants`, `person_tenants`, `organizations`, `organization_memberships` + GRANTs (§7); `refresh_tokens.tenant_id` NULL + FK + índice; **backfill**: para cada `users.id`, `INSERT tenants (id = users.id, kind = 'person')` e `person_tenants (tenant_id = users.id, user_id = users.id)`; `refresh_tokens.tenant_id` = tenant pessoal |
-| auth | `0011` | `0010` | #105 | contract: `refresh_tokens.tenant_id NOT NULL` |
+| auth | `0011` | `0010` | #104 | `membership_removed` no fim do ENUM `refresh_tokens.revoke_reason`; sem GRANT novo. O downgrade converte o motivo em `logout` |
+| auth | `0012` | `0011` | #105 | contract: `refresh_tokens.tenant_id NOT NULL` |
 | payment | `0004` | `0003` | #107 | `tenant_id` NULL → backfill `tenant_id = user_id` → NOT NULL; `credit_ledger.user_id` → `actor_user_id`; troca de PK, UNIQUE e índices (§5.15); FKs que saem; teste de contagem de linhas e de saldo |
 | payment | `0005` | `0004` | #101/#107 | `PARTITION BY` (se o #101 separar) |
 | monitoring | `0003` | `0002` | #110 | `audit_events.tenant_id` NULL + índice (a `0002` é a cadeia de hash do #34) |
@@ -1385,6 +1393,7 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #100 | `evidence_files` sem tenant | Sem `tenant_id`: herda pelo `evidence_id` (§5.15); ganha `tenant_id` se o #101 a particionar | A tabela já existe (#27) com FK para `evidences`; exceção anotada na §5.15 |
 | #103 | "tenant pessoal `kind='personal'` e um vínculo `admin`" | `tenants.kind = 'person'` + `person_tenants`; o dono é `admin` implícito | Mesmo motivo da primeira linha #100. O `409 personal_organization` da #104 continua: tenant `person` não aceita membro |
 | #100 | Mapeamento por `GET /internal/tenants/personal/{user_id}` | `tenants.id = users.id` no backfill (§12) | Sem leitura entre serviços numa migration |
+| #104 | "ler os vínculos com `SELECT … FOR UPDATE` filtrado por `organization_id`" | Antes dos vínculos, `FOR UPDATE` na linha de `organizations` (§5.14) | Um lock de registro único serializa a organização e evita deadlock por gap lock entre operações da mesma organização |
 | #98, #100, #102, #108, #109, #112, #113, #114 | Papel `viewer` | Só `admin` e `member` (ENUM de dois valores) | Decisão do usuário de 2026-12-06 (ADR-026 literal) |
 
 ## 15. Riscos e perguntas em aberto
@@ -1404,9 +1413,18 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
   - **Prova × OAB no momento da captura:** o #64 grava `inscribed_at` e os períodos; o snapshot `author_oab_*` em `CAPTURES` fica para a #29/#109, com a mesma regra do selo (`verified` e período `active` no instante da captura).
   - **Advogado sem OAB:** o banco não impede `common` com inscrição, `suplementar` sem `principal`, ou `lawyer` sem inscrição ativa. O #64 garante no código (`domain/oab.py`, com testes); `lawyer` sem inscrição continua sem garantia do banco até o *contract* (D-U7).
   - **Reconferência no CNA:** a situação no CNA muda sem aviso; a nossa só muda numa nova revisão do operador (ADR-030).
-  - **Organização sem admin:** o banco não impede remover ou rebaixar o último `admin`. **Decidido (#100):** invariante no caso de uso, com `SELECT … FOR UPDATE` nas linhas de `organization_memberships` da organização (#104, com teste `mysql` de duas remoções concorrentes).
+  - **Organização sem admin:** o banco não impede remover ou rebaixar o último `admin`. **Resolvido no #104:** invariante no caso de uso, com `FOR UPDATE` na organização e nos vínculos (§5.14) e testes `mysql` de remoções, saídas e rebaixamentos concorrentes. Admin com a conta `blocked` **conta** como admin (decisão do usuário): a organização pode ficar sem admin ativo, e o desbloqueio ou a transferência é do operador.
+  - **Enumeração de e-mail (#104):** o admin de qualquer organização descobre se um e-mail tem conta verificada (`404 user_not_found` contra `201`/`409`). Aceito pela issue; a mitigação é o rate limit da rota no gateway (#106) e a auditoria das tentativas.
+  - **CNPJ ocupado (#104):** o CNPJ é declarado (formato, dígito e unicidade), sem conferência na Receita. Quem cadastrar o CNPJ de outro escritório faz o dono receber `409 cnpj_already_registered`; a disputa é resolvida pelo operador (verificação do CNPJ em #107/#108).
+  - **Sem paginação nem limite (#104):** `GET /organizations` e a lista de membros não paginam, e não há limite de organizações por usuário (decisão do usuário); o rate limit fica para a #106.
+  - **Defasagem do removido (#104):** o access token já emitido vale até expirar (900 s). A revogação dos refresh tokens só terá efeito quando a #105 emitir sessões com o tenant da organização; hoje toda sessão está no tenant pessoal.
+  - **Revogação × fallback ao pessoal (#104 → #105):** o refresh de quem foi removido falha com `401` (token revogado), em vez de "voltar ao tenant pessoal" como descreve a #105 (RF24). O fallback da #105 cobre só tokens não revogados; ela **não deve** reabrir um token `membership_removed`. A decidir na #105.
+  - **Remoção durante um refresh (#104 → #105):** se o membro é removido entre a leitura do token e o `rotate_token`, a rotação atualiza 0 linhas e o refresh trata como reuso: revoga **todas** as sessões da pessoa, inclusive a pessoal, e audita um reuso falso. Latente: hoje nenhuma sessão nasce em tenant de organização. A #105 **deve** reler o `revoke_reason` e só tratar `rotated`/`reuse_detected` como reuso antes de emitir a primeira. Reproduzido em `tests/mysql/test_s2_104_qa_mysql.py` (`xfail`).
+  - **Gap lock entre organizações vizinhas (#104):** travar os vínculos da organização N+1 faz o `INSERT` de membro na N esperar, e adições concorrentes em vizinhas podem dar deadlock (1213). O retry absorveu todos no teste de carga, sem 503. Rever se o contador `organization_mutation_retried` crescer.
+  - **Caractere inválido no nome (#104):** um surrogate solto em `legal_name` ou `trade_name` responde 500 em vez de 422, como o `PATCH /me` já faz. O log não leva o nome.
+  - **Partição × organização nova (#104):** a criação não chama rotina de partição. Se o #101 escolher partição por organização, a chamada entra em `create_organization`.
   - **Sessão fora do tenant:** `refresh_tokens.tenant_id` só tem FK para `tenants`. **Decidido (#100):** a #105 reconfere o vínculo no refresh, e remover um membro revoga as sessões dele no tenant (`ix_refresh_tokens_tenant_id_user_id`, §5.14). Um `tenant_members` único com FK composta `(user_id, tenant_id)` foi rejeitado: bloquearia remover o membro enquanto houvesse token não expurgado.
-  - **Tenant sem subtipo:** `tenants` sem linha em `person_tenants` ou `organizations` é aceito; o subtipo único é garantido no caso de uso (mesma transação). Na #103 o cadastro cria o tenant pessoal com o subtipo na mesma transação, com teste de atomicidade; a organização segue a mesma regra na #104. O formato do CNPJ tem `ck_organizations_cnpj_format` (o MySQL 8.4 aceita `REGEXP_LIKE` em CHECK, §5.14); o dígito verificador fica no código. Sem `status` na organização e sem verificação do CNPJ: **adiado** para #107/#108.
+  - **Tenant sem subtipo:** `tenants` sem linha em `person_tenants` ou `organizations` é aceito; o subtipo único é garantido no caso de uso (mesma transação). Na #103 o cadastro cria o tenant pessoal com o subtipo na mesma transação, com teste de atomicidade; a organização segue a mesma regra desde a #104. O formato do CNPJ tem `ck_organizations_cnpj_format` (o MySQL 8.4 aceita `REGEXP_LIKE` em CHECK, §5.14); o dígito verificador fica no código. Sem `status` na organização e sem verificação do CNPJ: **adiado** para #107/#108.
   - **Limite de ids de usuário (r2 da #103):** `users.id` não pode chegar a 10^15. O `ck_person_tenants_personal_range` faz o cadastro falhar antes de invadir a faixa das organizações. No SQLite dos testes não há CHECK de faixa nem `AUTO_INCREMENT = 10^15`: a fixture insere um tenant sentinela `id = 10^15 - 1` (`add_org_tenant_sentinel` no `conftest.py`).
   - **Partição:** `HASH(tenant_id)` agrupa tenants (8 partições, `tenant_id` 1 e 9 dividem a mesma), então a "partição exclusiva por organização" da ADR-027 não ocorre. `provider_payment_id` só é único **dentro do tenant**: o mesmo id em dois tenants entra, e o webhook do PIX (que não traz o tenant) varre o índice das 8 partições (`type: index`). Precisa de índice próprio em `provider_payment_id`, ou do `tenant_id` no `external_reference` enviado ao provedor. O mesmo vale para "minhas provas" por `created_by_user_id` sem tenant e para achar o tenant de uma prova pelo hash público. **Registrado (#100):** a §5.15 usa `UNIQUE (tenant_id, provider_payment_id)`, e o webhook sem tenant fica para a #108; o esquema de partição é do #101. Ver também a [ADR-027, Limitações conhecidas](adr/0027-adicao-organizacoes-banco-de-dados.md#limitações-conhecidas) (exigência 3).
   - **Papéis e autoria:** só `admin` e `member` (ADR-026, decisão de 2026-12-06; ENUM de dois valores na §5.14). Quem não é membro aparece como `created_by_user_id` sem erro no banco: o papel e o vínculo são conferidos no código (#102, #109).
@@ -1417,7 +1435,7 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 ## Como verificar
 
 - `uv run pytest`: tipos, convenções e helpers em SQLite.
-- `make db-test-contract`: sobe um MySQL 8.4 descartável com `docker/mysql/init` e prova os privilégios, a sessão em UTC, o DDL físico dos tipos, a migration 0001 do auth (DDL, GRANT sem DELETE e REVOKE no downgrade), a 0005 do auth (DDL de `password_reset_tokens`, GRANT com DELETE, `password_reset` no ENUM de `revoke_reason` e downgrade que o converte em `logout`), a 0006 do auth (DDL das colunas de tipo, CPF e OAB, CHECK por tipo com 3819, UNIQUE de CPF com 1062, a mesma OAB aceita em duas contas depois da 0009, recusa com `users` não vazia e o repositório traduzindo cada duplicidade no erro do campo, com só a cifra do CPF no banco), a 0007 do auth (MFA), a 0008 e a 0009 do auth (inscrições da OAB, reivindicações concorrentes, a segunda `verified` com 1062, revisões concorrentes com um só período aberto e os downgrades, §5.13), a 0010 do auth (backfill com `tenants.id = users.id` e `refresh_tokens.tenant_id`, FKs compostas com 1452 e 3819, CHECK do CNPJ, segundo vínculo com 1062, DELETE só em `organization_memberships` e REVOKE no downgrade, §5.14), a 0001 do monitoring (DDL de `audit_events`, 1142 em UPDATE, DELETE, TRUNCATE e ALTER para o `veriditi_logs_writer`, REVOKE no downgrade e reenvios concorrentes gravando uma linha só) e a 0001 do notification (DDL de `notifications_sent`, GRANT de SELECT, INSERT e UPDATE sem DELETE, 1142 em DELETE, TRUNCATE e ALTER, CHECKs com 3819, REVOKE no downgrade, reserva concorrente gravando uma linha só e UPDATE condicional que não regride).
+- `make db-test-contract`: sobe um MySQL 8.4 descartável com `docker/mysql/init` e prova os privilégios, a sessão em UTC, o DDL físico dos tipos, a migration 0001 do auth (DDL, GRANT sem DELETE e REVOKE no downgrade), a 0005 do auth (DDL de `password_reset_tokens`, GRANT com DELETE, `password_reset` no ENUM de `revoke_reason` e downgrade que o converte em `logout`), a 0006 do auth (DDL das colunas de tipo, CPF e OAB, CHECK por tipo com 3819, UNIQUE de CPF com 1062, a mesma OAB aceita em duas contas depois da 0009, recusa com `users` não vazia e o repositório traduzindo cada duplicidade no erro do campo, com só a cifra do CPF no banco), a 0007 do auth (MFA), a 0008 e a 0009 do auth (inscrições da OAB, reivindicações concorrentes, a segunda `verified` com 1062, revisões concorrentes com um só período aberto e os downgrades, §5.13), a 0010 do auth (backfill com `tenants.id = users.id` e `refresh_tokens.tenant_id`, FKs compostas com 1452 e 3819, CHECK do CNPJ, segundo vínculo com 1062, DELETE só em `organization_memberships` e REVOKE no downgrade, §5.14), a 0011 do auth (`membership_removed` no ENUM, `FOR UPDATE` como `auth_svc`, downgrade que converte em `logout` sem mexer nos GRANTs) e as corridas da #104 (a organização nunca fica sem admin, membro e CNPJ duplicados em paralelo), a 0001 do monitoring (DDL de `audit_events`, 1142 em UPDATE, DELETE, TRUNCATE e ALTER para o `veriditi_logs_writer`, REVOKE no downgrade e reenvios concorrentes gravando uma linha só) e a 0001 do notification (DDL de `notifications_sent`, GRANT de SELECT, INSERT e UPDATE sem DELETE, 1142 em DELETE, TRUNCATE e ALTER, CHECKs com 3819, REVOKE no downgrade, reserva concorrente gravando uma linha só e UPDATE condicional que não regride).
 - `make db-test-migrations`: num MySQL descartável igual, roda os 5 passos da seção 11 para cada serviço com banco.
 - `make db-test`: os dois acima; é o que o job `database` do CI executa.
 - `make storage-test-s3`: o adapter S3 do storage contra um MinIO descartável com o `init.sh` (envio em partes com Object Lock, abort sem objeto e exclusão negada); roda no job `object-storage`.

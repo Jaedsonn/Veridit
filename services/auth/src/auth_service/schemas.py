@@ -18,6 +18,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from auth_service.domain.cnpj import parse_cnpj
 from auth_service.domain.cpf import Cpf
 from auth_service.domain.errors import InvalidFieldError
 from auth_service.domain.oab import (
@@ -37,6 +38,7 @@ from auth_service.models import (
     UserStatus,
     UserType,
 )
+from veriditi_common.tenancy import Role
 
 _EMAIL_ADAPTER = TypeAdapter(EmailStr)
 _DIGITS_6_RE = re.compile(r"^\d{6}$")
@@ -446,3 +448,88 @@ class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1)
     new_password: str = Field(min_length=1)
     refresh_token: str | None = None
+
+
+class OrganizationCreate(BaseModel):
+    """Contrato de entrada de `POST /organizations` (#104)"""
+
+    # forbid: campo a mais (ex.: `role`) é recusado, não ignorado
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    # Normalizado: 14 caracteres, maiúsculo, sem máscara
+    cnpj: str = Field(default="", validate_default=True)
+    legal_name: str
+    trade_name: str | None = None
+
+    @field_validator("cnpj", mode="plain")
+    @classmethod
+    def _validate_cnpj(cls, value: object) -> str:
+        return _domain_rule(parse_cnpj, value).value
+
+    @field_validator("legal_name")
+    @classmethod
+    def _validate_legal_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Informe a razão social.")
+        if len(cleaned) > 150:
+            raise ValueError("A razão social deve ter no máximo 150 caracteres.")
+        return cleaned
+
+    @field_validator("trade_name")
+    @classmethod
+    def _validate_trade_name(cls, value: str | None) -> str | None:
+        cleaned = (value or "").strip()
+        if len(cleaned) > 120:
+            raise ValueError("O nome fantasia deve ter no máximo 120 caracteres.")
+        return cleaned or None
+
+
+class OrganizationRead(BaseModel):
+    """Organização vista por um membro, com o papel dele"""
+
+    id: int
+    cnpj: str
+    legal_name: str
+    trade_name: str | None
+    role: Role
+    created_at: datetime
+
+
+class MemberCreate(BaseModel):
+    """Contrato de entrada de `POST /organizations/{id}/members`"""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    email: str
+    role: Role
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str) -> str:
+        return _validate_and_normalize_email(value)
+
+
+class MemberRoleUpdate(BaseModel):
+    """Contrato de entrada de `PATCH /organizations/{id}/members/{user_id}`"""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    role: Role
+
+
+class MemberRead(BaseModel):
+    """Membro visto por quem não gerencia a organização: sem e-mail (D-U10)"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: int
+    name: str
+    role: Role
+    added_at: datetime
+
+
+class MemberReadAdmin(MemberRead):
+    """Membro visto por um admin da organização"""
+
+    email: str

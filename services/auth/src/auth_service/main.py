@@ -16,14 +16,18 @@ from auth_service.adapters.totp import PyOtpTotp
 from auth_service.api.auth import router as auth_router
 from auth_service.api.mfa import router as mfa_router
 from auth_service.api.mfa import session_router as mfa_session_router
+from auth_service.api.organizations import router as organizations_router
 from auth_service.api.profile import router as profile_router
 from auth_service.config import Settings, get_settings
 from auth_service.dependencies import get_session
 from auth_service.domain.errors import (
     AccountBlockedError,
+    AlreadyMemberError,
     AlreadyRegisteredError,
+    CnpjAlreadyRegisteredError,
     DomainError,
     EmailNotVerifiedError,
+    ForbiddenError,
     InvalidCredentialsError,
     InvalidCurrentPasswordError,
     InvalidFieldError,
@@ -32,11 +36,16 @@ from auth_service.domain.errors import (
     InvalidRefreshTokenError,
     InvalidResetTokenError,
     InvalidVerificationCodeError,
+    LastAdminError,
+    MemberNotFoundError,
     MfaAlreadyEnabledError,
     MfaLockedError,
     MfaSetupNotStartedError,
     OabRegistrationConflictError,
+    OrganizationNotFoundError,
+    PersonalOrganizationError,
     RefreshTokenReuseDetectedError,
+    TransientConflictError,
     UserNotFoundError,
     VerificationCodeExpiredError,
     VerificationCodeTooManyAttemptsError,
@@ -137,6 +146,10 @@ def _register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": detail})
 
     @app.exception_handler(MfaAlreadyEnabledError)
+    @app.exception_handler(AlreadyMemberError)
+    @app.exception_handler(LastAdminError)
+    @app.exception_handler(PersonalOrganizationError)
+    @app.exception_handler(CnpjAlreadyRegisteredError)
     async def handle_conflict(_request: Request, exc: DomainError) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
@@ -177,10 +190,27 @@ def _register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(UserNotFoundError)
-    async def handle_not_found(_request: Request, exc: UserNotFoundError) -> JSONResponse:
+    @app.exception_handler(OrganizationNotFoundError)
+    @app.exception_handler(MemberNotFoundError)
+    async def handle_not_found(_request: Request, exc: DomainError) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"detail": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(ForbiddenError)
+    async def handle_forbidden_membership(_request: Request, exc: ForbiddenError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(TransientConflictError)
+    async def handle_try_again(_request: Request, exc: TransientConflictError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": {"code": exc.code, "message": exc.message}},
+            headers={"Retry-After": "1"},
         )
 
 
@@ -258,6 +288,7 @@ def create_app(
     app.include_router(mfa_router)
     app.include_router(mfa_session_router)
     app.include_router(profile_router)
+    app.include_router(organizations_router)
     # Último add_middleware para envolver toda a pilha e drenar tarefas adiadas no finally
     app.add_middleware(RequestContextMiddleware)
     return app

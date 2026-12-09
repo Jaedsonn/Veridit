@@ -97,9 +97,12 @@ def test_constraints_follow_naming_convention() -> None:
     }
 
 
-def test_password_reset_is_the_last_revoke_reason() -> None:
-    # Acrescentar no fim do ENUM é o ALTER instantâneo da migration 0005
-    assert list(RevokeReason)[-1] is RevokeReason.PASSWORD_RESET
+def test_new_revoke_reasons_stay_at_the_end() -> None:
+    # Acrescentar no fim do ENUM é o ALTER instantâneo das migrations 0005 e 0011
+    assert list(RevokeReason)[-2:] == [
+        RevokeReason.PASSWORD_RESET,
+        RevokeReason.MEMBERSHIP_REMOVED,
+    ]
 
 
 async def test_duplicate_reset_token_hash_is_rejected(db: Database) -> None:

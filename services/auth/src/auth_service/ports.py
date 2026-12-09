@@ -18,6 +18,7 @@ from auth_service.domain.entities import (
     VerificationCodeEntity,
 )
 from auth_service.domain.oab import Oab, OabRegistrationEntity
+from auth_service.domain.organization import MembershipEntity, MemberView, OrganizationEntity
 from auth_service.models import (
     MfaChallengePurpose,
     OabPeriodSituation,
@@ -277,6 +278,16 @@ class RefreshTokenRepository(Protocol):
     ) -> int:
         """Revoga os refresh tokens ativos do usuário (preservando opcionalmente a sessão atual)"""
 
+    async def revoke_for_tenant_member(
+        self,
+        *,
+        user_id: int,
+        tenant_id: int,
+        reason: RevokeReason,
+        revoked_at: datetime,
+    ) -> int:
+        """Revoga as sessões ativas da pessoa num tenant; **sem COMMIT** (#104)"""
+
 
 @runtime_checkable
 class PasswordResetTokenRepository(Protocol):
@@ -446,7 +457,10 @@ class OrganizationRepository(Protocol):
     """Porta dos tenants e vínculos (`tenants`, `person_tenants`, `organizations`,
     `organization_memberships`, #103; ADR-026/027)
 
-    Nesta issue só o tenant pessoal e o vínculo; criar organização e consultar papel é da #104.
+    Os métodos da #104 (organização e membros) não fazem COMMIT: o caso de uso fecha a unidade
+    com `commit()` ou `rollback()`. Todos os repositórios da requisição dividem a mesma sessão,
+    então o `commit()` daqui leva junto a revogação feita no `RefreshTokenRepository`. Um deadlock
+    vira `TransientConflictError`, já com a transação desfeita.
     """
 
     async def create_personal_tenant(
@@ -476,3 +490,42 @@ class OrganizationRepository(Protocol):
         commit: bool = True,
     ) -> None:
         """Cria o vínculo; o segundo do mesmo par vira `AlreadyMemberError` (PK)"""
+
+    async def create_organization(
+        self,
+        *,
+        cnpj: str,
+        legal_name: str,
+        trade_name: str | None,
+        created_by_user_id: int,
+        now: datetime,
+    ) -> OrganizationEntity:
+        """Cria o tenant `legal_entity`, a organização e o vínculo `admin` do criador
+
+        CNPJ repetido vira `CnpjAlreadyRegisteredError`, com a transação desfeita.
+        """
+
+    async def list_for_user(self, user_id: int) -> list[tuple[OrganizationEntity, Role]]:
+        """Organizações de que a pessoa é membro, com o papel dela, por razão social"""
+
+    async def lock_organization(self, organization_id: int) -> list[MembershipEntity] | None:
+        """Trava a organização e os vínculos até o fim da transação (`FOR UPDATE`)
+
+        Devolve os vínculos atuais, ou `None` se a organização não existe. Toda decisão sobre
+        papéis sai desta lista, nunca de uma leitura anterior.
+        """
+
+    async def members_with_users(self, organization_id: int) -> list[MemberView]:
+        """Membros com nome e e-mail, admins primeiro; leitura sem lock"""
+
+    async def update_role(
+        self, organization_id: int, user_id: int, *, role: Role, now: datetime
+    ) -> None: ...
+
+    async def remove_member(self, organization_id: int, user_id: int) -> None:
+        """Apaga o vínculo (o §7 permite DELETE só nesta tabela)"""
+
+    async def commit(self) -> None: ...
+
+    async def rollback(self) -> None:
+        """Desfaz a transação e solta os locks"""
