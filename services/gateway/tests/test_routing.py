@@ -10,6 +10,7 @@ from gateway_service.routes import (
     MFA_EMAIL_LIMIT,
     MFA_LIMIT,
     ORDER_LIMIT,
+    ORGANIZATION_LIMIT,
     REGISTER_LIMIT,
     RESEND_LIMIT,
     RESET_LIMIT,
@@ -44,7 +45,9 @@ def test_each_route_matches_only_its_methods(table: RouteTable, route: Route) ->
         match = table.match(method, route.path)
         assert match.route is route
         assert match.upstream_path == route.upstream_path
-    for method in ALLOWED_METHODS - route.methods:
+    # Um path pode ter duas entradas (organizações): 405 é o que nenhuma delas declara
+    declared = {m for r in ROUTES if r.path == route.path for m in r.methods}
+    for method in ALLOWED_METHODS - declared:
         assert _status(table, method, route.path) == 405
 
 
@@ -120,6 +123,7 @@ def test_public_and_protected_routes() -> None:
         "/api/audit/me",
         "/api/evidences",
         "/api/captures",
+        "/api/organizations",
     }
 
 
@@ -262,3 +266,40 @@ def test_payment_rejects_other_methods(table: RouteTable) -> None:
     assert _status(table, "POST", "/api/packages") == 405
     assert _status(table, "DELETE", "/api/orders/abc") == 405
     assert _status(table, "POST", "/api/credits/balance") == 405
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "limits"),
+    [
+        ("GET", "/api/organizations", ()),
+        ("GET", "/api/organizations/1/members", ()),
+        ("POST", "/api/organizations", (ORGANIZATION_LIMIT,)),
+        ("POST", "/api/organizations/1/members", (ORGANIZATION_LIMIT,)),
+        ("POST", "/api/organizations/1/leave", (ORGANIZATION_LIMIT,)),
+        ("PATCH", "/api/organizations/1/members/2", (ORGANIZATION_LIMIT,)),
+        ("DELETE", "/api/organizations/1/members/2", (ORGANIZATION_LIMIT,)),
+    ],
+)
+def test_organization_routes_reach_auth(
+    table: RouteTable, method: str, path: str, limits: tuple[RateLimit, ...]
+) -> None:
+    match = table.match(method, path)
+
+    assert (match.route.upstream, match.route.public) == ("auth", False)
+    assert match.upstream_path == path.removeprefix("/api")
+    assert match.route.rate_limits == limits
+
+
+@pytest.mark.parametrize("path", ["/api/organizations", "/api/organizations/1/members/2"])
+def test_organizations_do_not_accept_put(table: RouteTable, path: str) -> None:
+    with pytest.raises(HTTPException) as exc:
+        table.match("PUT", path)
+
+    assert exc.value.status_code == 405
+    assert exc.value.headers == {"Allow": "DELETE, GET, PATCH, POST"}
+
+
+def test_organizations_prefix_stops_at_the_segment(table: RouteTable) -> None:
+    assert _status(table, "GET", "/api/organizationsx") == 404
+    # O endpoint ainda não existe no auth (#105)
+    assert _status(table, "POST", "/api/auth/context") == 404

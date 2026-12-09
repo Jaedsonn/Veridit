@@ -41,7 +41,7 @@ from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.tenancy import MAX_TENANT_ID, ORG_TENANT_ID_FLOOR, Role
 
-from .conftest import TOKEN
+from .conftest import gateway_headers
 
 CNPJ = "11222333000181"
 OTHER_CNPJ = "12ABC34501DE35"
@@ -68,11 +68,7 @@ async def _user(
 
 
 def _as(user_id: int) -> dict[str, str]:
-    return {
-        "X-Internal-Token": TOKEN,
-        "X-User-Id": str(user_id),
-        "X-User-Email": f"u{user_id}@example.com",
-    }
+    return gateway_headers(user_id, f"u{user_id}@example.com")
 
 
 async def _create(

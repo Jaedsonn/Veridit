@@ -29,13 +29,14 @@ from auth_service.models import (
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 
-TOKEN = "test-internal-token-0123456789"
+from .conftest import gateway_headers
+
 REGISTRATIONS = "/me/oab-registrations"
 EVIDENCE = ["--operator", "qa", "--evidence-kind", "cna_public_lookup", "--evidence", "consulta"]
 
 
 def _headers(user_id: int) -> dict[str, str]:
-    return {"X-Internal-Token": TOKEN, "X-User-Id": str(user_id), "X-User-Email": "a@b.com"}
+    return gateway_headers(user_id, "a@b.com")
 
 
 async def _lawyer(
@@ -190,7 +191,8 @@ async def test_auth_refuses_forged_user_id_without_internal_token(
     res = await client.request(
         method,
         REGISTRATIONS,
-        headers={"X-User-Id": str(ana), "X-User-Email": "a@b.com"},
+        # Só o token interno falta: o 401 não pode vir de outro header ausente
+        headers={k: v for k, v in _headers(ana).items() if k != "X-Internal-Token"},
         json=body if method == "POST" else None,
     )
 

@@ -24,6 +24,7 @@ from gateway_service.config import Settings
 from gateway_service.domain import InvalidTokenError, Principal, RateDecision, RateLimit
 from gateway_service.main import create_app
 from veriditi_common.logging import configure_logging
+from veriditi_common.tenancy import personal_context
 
 ISSUER = "veriditi-auth"
 AUDIENCE = "veriditi"
@@ -80,7 +81,7 @@ class FakeVerifier:
         self.tokens.append(token)
         if token != "valido":
             raise InvalidTokenError("signature")
-        return Principal(user_id=USER_ID, email=EMAIL)
+        return Principal(user_id=USER_ID, email=EMAIL, tenant=personal_context(USER_ID))
 
 
 class RecordingLimiter:

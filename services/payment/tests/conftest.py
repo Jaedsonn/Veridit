@@ -14,10 +14,31 @@ from payment_service.models import Base, CreditPackageRecord
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.notifications import InMemoryNotifier
-from veriditi_common.security import INTERNAL_TOKEN_HEADER, USER_EMAIL_HEADER, USER_ID_HEADER
+from veriditi_common.security import (
+    INTERNAL_TOKEN_HEADER,
+    TENANT_ID_HEADER,
+    TENANT_ROLE_HEADER,
+    USER_EMAIL_HEADER,
+    USER_ID_HEADER,
+)
 
 TOKEN = "test-internal-token-0123456789"
 START = datetime(2026, 11, 19, 12, 0, 0, tzinfo=UTC)
+
+
+def gateway_headers(
+    user_id: int, email: str = "pessoa@example.com", **extra: str
+) -> dict[str, str]:
+    """O que o gateway injeta depois de validar o JWT, na conta pessoal (tenant = usuário)"""
+    return {
+        INTERNAL_TOKEN_HEADER: TOKEN,
+        USER_ID_HEADER: str(user_id),
+        USER_EMAIL_HEADER: email,
+        TENANT_ID_HEADER: str(user_id),
+        TENANT_ROLE_HEADER: "admin",
+        **extra,
+    }
+
 
 # O mesmo seed da migration 0001 (D2)
 PACKAGES: list[dict[str, Any]] = [
@@ -127,13 +148,8 @@ def user_headers() -> UserHeaders:
     """Headers que o gateway injeta depois de validar o JWT"""
 
     def factory(user_id: int = 7, **extra: str) -> dict[str, str]:
-        return {
-            INTERNAL_TOKEN_HEADER: TOKEN,
-            USER_ID_HEADER: str(user_id),
-            USER_EMAIL_HEADER: f"user{user_id}@example.com",
-            "X-Forwarded-For": "203.0.113.9",
-            **extra,
-        }
+        email = f"user{user_id}@example.com"
+        return gateway_headers(user_id, email, **{"X-Forwarded-For": "203.0.113.9", **extra})
 
     return factory
 

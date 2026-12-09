@@ -9,6 +9,12 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from gateway_service.domain import InvalidTokenError, Principal
 from veriditi_common.logging import get_logger
+from veriditi_common.tenancy import (
+    InvalidTenantContext,
+    Role,
+    TenantContext,
+    build_tenant_context,
+)
 
 MAX_TOKEN_LENGTH: Final = 8192
 MIN_KEY_BITS: Final = 2048
@@ -68,6 +74,22 @@ def _valid_email(value: object) -> str | None:
     return value
 
 
+def _tenant(user_id: int, claims: dict[str, Any]) -> TenantContext:
+    """Claims tid/trole (ADR-026). Sem nenhuma das duas é token antigo: conta pessoal"""
+    tenant_id: object = user_id
+    role: object = Role.ADMIN
+    # Pela presença da chave: `null` ou só uma das duas não é token antigo
+    if "tid" in claims or "trole" in claims:
+        tenant_id, role = claims.get("tid"), claims.get("trole")
+    # type() e não isinstance: bool é subclasse de int
+    if type(tenant_id) is not int or not isinstance(role, str):
+        raise _reject("claims")
+    try:
+        return build_tenant_context(user_id, tenant_id, role)
+    except InvalidTenantContext:
+        raise _reject("claims") from None
+
+
 def _principal(claims: dict[str, Any]) -> Principal:
     sub = claims["sub"]
     if not isinstance(sub, str) or not _USER_ID.fullmatch(sub) or int(sub) > _MAX_BIGINT:
@@ -82,7 +104,10 @@ def _principal(claims: dict[str, Any]) -> Principal:
             session_id = str(uuid.UUID(sid))
         except (TypeError, ValueError, AttributeError):
             raise _reject("claims") from None
-    return Principal(user_id=int(sub), email=email, session_id=session_id)
+    user_id = int(sub)
+    return Principal(
+        user_id=user_id, email=email, session_id=session_id, tenant=_tenant(user_id, claims)
+    )
 
 
 class RS256JwtVerifier:

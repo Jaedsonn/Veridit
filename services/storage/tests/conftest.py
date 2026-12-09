@@ -12,9 +12,30 @@ from storage_service.main import create_app
 from storage_service.models import Base
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
+from veriditi_common.security import (
+    INTERNAL_TOKEN_HEADER,
+    TENANT_ID_HEADER,
+    TENANT_ROLE_HEADER,
+    USER_EMAIL_HEADER,
+    USER_ID_HEADER,
+)
 
 TOKEN = "test-internal-token-0123456789"
 START = datetime(2026, 12, 7, 12, 0, 0, tzinfo=UTC)
+
+
+def gateway_headers(
+    user_id: int, email: str = "pessoa@example.com", **extra: str
+) -> dict[str, str]:
+    """O que o gateway injeta depois de validar o JWT, na conta pessoal (tenant = usuário)"""
+    return {
+        INTERNAL_TOKEN_HEADER: TOKEN,
+        USER_ID_HEADER: str(user_id),
+        USER_EMAIL_HEADER: email,
+        TENANT_ID_HEADER: str(user_id),
+        TENANT_ROLE_HEADER: "admin",
+        **extra,
+    }
 
 
 class FakeClock:

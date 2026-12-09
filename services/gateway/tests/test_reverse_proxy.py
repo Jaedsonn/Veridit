@@ -31,6 +31,12 @@ from gateway_service.domain import (
 )
 from gateway_service.routes import ROUTES
 from gateway_service.routing import RouteTable
+from veriditi_common.tenancy import (
+    ORG_TENANT_ID_FLOOR,
+    Role,
+    TenantContext,
+    personal_context,
+)
 
 from .conftest import EMAIL, USER_ID
 
@@ -44,7 +50,7 @@ UPSTREAMS = {
 }
 TABLE = RouteTable(ROUTES, UPSTREAMS)
 IP = "203.0.113.7"
-PRINCIPAL = Principal(user_id=USER_ID, email=EMAIL)
+PRINCIPAL = Principal(user_id=USER_ID, email=EMAIL, tenant=personal_context(USER_ID))
 
 Handler = Callable[[httpx.Request], Awaitable[httpx.Response]]
 
@@ -203,10 +209,14 @@ async def test_only_allowlist_and_injected_headers_arrive(
         "x-forwarded-for",
         "x-user-id",
         "x-user-email",
+        "x-tenant-id",
+        "x-tenant-role",
     }
     assert sent["x-internal-token"] == TOKEN
     assert sent["x-user-id"] == str(USER_ID)
     assert sent["x-user-email"] == EMAIL
+    assert sent["x-tenant-id"] == str(USER_ID)
+    assert sent["x-tenant-role"] == "admin"
     assert sent["x-forwarded-for"] == IP
     assert sent["accept-encoding"] == "identity"
     assert sent["host"] == "auth.test"
@@ -222,6 +232,27 @@ async def test_httpx_defaults_are_not_sent(proxy: ReverseProxy, upstream: Record
     assert "connection" not in sent
     assert "x-forwarded-for" not in sent
     assert "x-user-id" not in sent
+    assert "x-tenant-id" not in sent
+    assert "x-tenant-role" not in sent
+
+
+async def test_forged_tenant_headers_are_replaced_by_the_principal(
+    proxy: ReverseProxy, upstream: Recorder
+) -> None:
+    forged = [
+        ("X-Tenant-Id", "1"),
+        ("x-tenant-id", "2"),
+        ("X-TENANT-ID", "3"),
+        ("X-Tenant-Role", "admin"),
+        ("x-tEnAnT-rOlE", "admin"),
+    ]
+    org = TenantContext(tenant_id=ORG_TENANT_ID_FLOOR + 7, role=Role.MEMBER)
+
+    await _forward(proxy, _request(headers=forged), principal=Principal(USER_ID, EMAIL, tenant=org))
+
+    sent = upstream.last.headers
+    assert sent.get_list("x-tenant-id") == [str(ORG_TENANT_ID_FLOOR + 7)]
+    assert sent.get_list("x-tenant-role") == ["member"]
 
 
 async def test_request_id_is_a_uuid(proxy: ReverseProxy, upstream: Recorder) -> None:
@@ -231,7 +262,7 @@ async def test_request_id_is_a_uuid(proxy: ReverseProxy, upstream: Recorder) -> 
 
 
 async def test_unicode_email_goes_as_utf8_bytes(proxy: ReverseProxy, upstream: Recorder) -> None:
-    principal = Principal(user_id=7, email="joão@exemplo.com")
+    principal = Principal(user_id=7, email="joão@exemplo.com", tenant=personal_context(7))
 
     await _forward(proxy, _request(), principal=principal)
 
@@ -243,7 +274,8 @@ async def test_session_id_only_with_sid(proxy: ReverseProxy, upstream: Recorder)
     sid = "3f2b8c1e-8a4e-4a39-9a2b-1f1e0c9d7a55"
 
     await _forward(proxy, _request())
-    await _forward(proxy, _request(), principal=Principal(1, "a@b.c", session_id=sid))
+    principal = Principal(1, "a@b.c", session_id=sid, tenant=personal_context(1))
+    await _forward(proxy, _request(), principal=principal)
 
     assert "x-session-id" not in upstream.requests[0].headers
     assert upstream.requests[1].headers["x-session-id"] == sid

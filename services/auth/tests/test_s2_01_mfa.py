@@ -21,6 +21,8 @@ from veriditi_common.audit import AuditOutcome, InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.notifications import InMemoryNotifier
 
+from .conftest import gateway_headers
+
 EMAIL = "mfa@example.com"
 PASSWORD = "SenhaForte123"
 
@@ -158,11 +160,7 @@ async def test_setup_and_confirm_enable_totp_and_open_the_session(
 
     me = await mfa_client.get(
         "/me",
-        headers={
-            "X-Internal-Token": "test-internal-token-0123456789",
-            "X-User-Id": str(mfa_row.user_id),
-            "X-User-Email": EMAIL,
-        },
+        headers=gateway_headers(mfa_row.user_id, EMAIL),
     )
     assert me.json()["mfa_enabled"] is True
 
@@ -487,8 +485,4 @@ async def test_me_mfa_routes_require_the_session(client: AsyncClient) -> None:
 
 
 def _internal(user_id: int) -> dict[str, str]:
-    return {
-        "X-Internal-Token": "test-internal-token-0123456789",
-        "X-User-Id": str(user_id),
-        "X-User-Email": EMAIL,
-    }
+    return gateway_headers(user_id, EMAIL)

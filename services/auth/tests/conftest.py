@@ -27,6 +27,13 @@ from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.logging import configure_logging
 from veriditi_common.notifications import InMemoryNotifier
+from veriditi_common.security import (
+    INTERNAL_TOKEN_HEADER,
+    TENANT_ID_HEADER,
+    TENANT_ROLE_HEADER,
+    USER_EMAIL_HEADER,
+    USER_ID_HEADER,
+)
 from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR
 
 # O --import-mode=importlib não põe a pasta dos testes no sys.path; o auth_test_data precisa
@@ -40,6 +47,20 @@ TEST_CPF_HMAC_KEY = base64.b64encode(os.urandom(32)).decode()
 TEST_MFA_KEY = Fernet.generate_key().decode()
 
 RenderedLogs = Callable[[], str]
+
+
+def gateway_headers(
+    user_id: int, email: str = "pessoa@example.com", **extra: str
+) -> dict[str, str]:
+    """O que o gateway injeta depois de validar o JWT, na conta pessoal (tenant = usuário)"""
+    return {
+        INTERNAL_TOKEN_HEADER: TOKEN,
+        USER_ID_HEADER: str(user_id),
+        USER_EMAIL_HEADER: email,
+        TENANT_ID_HEADER: str(user_id),
+        TENANT_ROLE_HEADER: "admin",
+        **extra,
+    }
 
 
 @pytest.fixture(scope="session")

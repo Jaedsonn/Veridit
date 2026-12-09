@@ -15,7 +15,9 @@ from storage_service.adapters.memory_store import InMemoryObjectStore
 from storage_service.adapters.memory_timeline import InMemoryTimeline
 from storage_service.ports import TimelineEntry
 from veriditi_common.audit import AuditOutcome, InMemoryAuditLogger
-from veriditi_common.security import INTERNAL_TOKEN_HEADER, USER_EMAIL_HEADER, USER_ID_HEADER
+from veriditi_common.security import INTERNAL_TOKEN_HEADER
+
+from .conftest import gateway_headers
 
 TOKEN = "test-internal-token-0123456789"
 INTERNAL = {INTERNAL_TOKEN_HEADER: TOKEN}
@@ -25,7 +27,7 @@ VIDEO = b"\x1aE\xdf\xa3" + b"quadro" * 300
 
 
 def _user(user_id: int) -> dict[str, str]:
-    return {**INTERNAL, USER_ID_HEADER: str(user_id), USER_EMAIL_HEADER: f"u{user_id}@x.com"}
+    return gateway_headers(user_id, f"u{user_id}@x.com")
 
 
 def _sha(data: bytes) -> str:

@@ -1,3 +1,4 @@
+import pytest
 import respx
 from httpx import AsyncClient
 
@@ -83,3 +84,13 @@ async def test_body_too_large_carries_cors(client: AsyncClient) -> None:
     assert resp.status_code == 413
     assert resp.headers["access-control-allow-origin"] == WEB
     assert "X-Request-ID" in resp.headers
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+async def test_preflight_allows_member_changes(client: AsyncClient, method: str) -> None:
+    headers = {**_preflight(WEB), "Access-Control-Request-Method": method}
+
+    resp = await client.options("/api/organizations/1/members/2", headers=headers)
+
+    assert resp.status_code == 200
+    assert method in resp.headers["access-control-allow-methods"]

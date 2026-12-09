@@ -22,7 +22,8 @@ from auth_service.models import (
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 
-TOKEN = "test-internal-token-0123456789"
+from .conftest import gateway_headers
+
 REGISTRATIONS = "/me/oab-registrations"
 EVIDENCE = [
     "--operator",
@@ -35,7 +36,7 @@ EVIDENCE = [
 
 
 def _headers(user_id: int) -> dict[str, str]:
-    return {"X-Internal-Token": TOKEN, "X-User-Id": str(user_id), "X-User-Email": "a@b.com"}
+    return gateway_headers(user_id, "a@b.com")
 
 
 async def _lawyer(client: AsyncClient, email: str, seed: int, number: str = "100") -> int:
