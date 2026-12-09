@@ -21,6 +21,9 @@ VERIFY_LIMIT: Final = RateLimit("verify", 30, 60.0)
 CAPTURE_LIMIT: Final = RateLimit("captures", 60, 60.0)
 # Cada pedido gera uma cobrança no provedor: limita rajadas de cliques e scripts (REQ05)
 ORDER_LIMIT: Final = RateLimit("orders", 10, 60.0)
+# Escrita em organizações (#106): freia quem testa e-mails no "adicionar membro"
+# (docs/banco-de-dados.md §15)
+ORGANIZATION_LIMIT: Final = RateLimit("organizations", 30, 60.0)
 
 ROUTES: Final[tuple[Route, ...]] = (
     Route(
@@ -102,6 +105,25 @@ ROUTES: Final[tuple[Route, ...]] = (
         "/me/mfa/totp/confirm",
         public=False,
         rate_limits=(MFA_LIMIT,),
+    ),
+    # Organizações e membros (RF23, #106). O prefixo repassa qualquer sufixo ao auth: toda rota
+    # nova sob /organizations lá já nasce exposta aqui. /api/auth/context entra com a #105
+    Route(
+        "/api/organizations",
+        "auth",
+        "/organizations",
+        public=False,
+        methods=frozenset({"GET"}),
+        prefix=True,
+    ),
+    Route(
+        "/api/organizations",
+        "auth",
+        "/organizations",
+        public=False,
+        methods=frozenset({"POST", "PATCH", "DELETE"}),
+        prefix=True,
+        rate_limits=(ORGANIZATION_LIMIT,),
     ),
     # Pagamento (REQ05): catálogo público; pedidos e carteira só com JWT
     Route("/api/packages", "payment", "/packages", public=True, methods=frozenset({"GET"})),

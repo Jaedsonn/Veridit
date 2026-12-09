@@ -17,6 +17,13 @@ from gateway_service.adapters.jwt_verifier import (
     load_rsa_public_key,
 )
 from gateway_service.domain import InvalidTokenError, Principal
+from veriditi_common.tenancy import (
+    MAX_TENANT_ID,
+    ORG_TENANT_ID_FLOOR,
+    Role,
+    TenantContext,
+    personal_context,
+)
 
 from .conftest import AUDIENCE, EMAIL, ISSUER, USER_ID, RsaKeys, TokenFactory
 
@@ -49,7 +56,9 @@ def _reason(verifier: RS256JwtVerifier, token: str) -> str:
 def test_valid_token(verifier: RS256JwtVerifier, make_token: TokenFactory) -> None:
     principal = verifier.verify(make_token())
 
-    assert principal == Principal(user_id=USER_ID, email=EMAIL, session_id=None)
+    assert principal == Principal(
+        user_id=USER_ID, email=EMAIL, session_id=None, tenant=personal_context(USER_ID)
+    )
     assert EMAIL not in repr(principal)
 
 
@@ -173,8 +182,77 @@ def test_invalid_sub(verifier: RS256JwtVerifier, make_token: TokenFactory, sub: 
     assert _reason(verifier, make_token(sub=sub)) == "claims"
 
 
-def test_max_bigint_sub_is_accepted(verifier: RS256JwtVerifier, make_token: TokenFactory) -> None:
-    assert verifier.verify(make_token(sub=str(2**63 - 1))).user_id == 2**63 - 1
+def test_largest_personal_sub_is_accepted(
+    verifier: RS256JwtVerifier, make_token: TokenFactory
+) -> None:
+    largest = ORG_TENANT_ID_FLOOR - 1
+
+    principal = verifier.verify(make_token(sub=str(largest)))
+
+    assert principal.tenant == personal_context(largest)
+
+
+ORG = ORG_TENANT_ID_FLOOR + 7
+
+
+@pytest.mark.parametrize("sub", [ORG_TENANT_ID_FLOOR, 2**63 - 1])
+def test_sub_in_organization_range_is_rejected(
+    verifier: RS256JwtVerifier, make_token: TokenFactory, sub: int
+) -> None:
+    # Com e sem as claims: o id de usuário nunca entra na faixa das organizações
+    assert _reason(verifier, make_token(sub=str(sub))) == "claims"
+    assert _reason(verifier, make_token(sub=str(sub), tid=ORG, trole="admin")) == "claims"
+
+
+@pytest.mark.parametrize(
+    ("tid", "trole"),
+    [(USER_ID, "admin"), (ORG, "admin"), (ORG, "member"), (MAX_TENANT_ID, "member")],
+)
+def test_tenant_claims_become_the_context(
+    verifier: RS256JwtVerifier, make_token: TokenFactory, tid: int, trole: str
+) -> None:
+    principal = verifier.verify(make_token(tid=tid, trole=trole))
+
+    assert principal.tenant == TenantContext(tenant_id=tid, role=Role(trole))
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"tid": ORG},
+        {"trole": "admin"},
+        {"tid": None},
+        {"trole": None},
+        {"tid": None, "trole": None},
+        {"tid": ORG, "trole": None},
+        {"tid": None, "trole": "admin"},
+        {"tid": str(ORG), "trole": "admin"},
+        {"tid": float(ORG), "trole": "admin"},
+        {"tid": [ORG], "trole": "admin"},
+        {"tid": 0, "trole": "admin"},
+        {"tid": -1, "trole": "admin"},
+        {"tid": MAX_TENANT_ID + 1, "trole": "admin"},
+        {"tid": ORG, "trole": "viewer"},
+        {"tid": ORG, "trole": "Admin"},
+        {"tid": ORG, "trole": "member\r\nX-User-Id: 1"},
+        {"tid": ORG, "trole": 1},
+        {"tid": ORG, "trole": ["admin"]},
+        {"tid": USER_ID + 1, "trole": "admin"},
+        {"tid": USER_ID, "trole": "member"},
+    ],
+    ids=repr,
+)
+def test_invalid_tenant_claims(
+    verifier: RS256JwtVerifier, make_token: TokenFactory, claims: dict[str, Any]
+) -> None:
+    assert _reason(verifier, make_token(**claims)) == "claims"
+
+
+def test_boolean_tid_is_not_the_integer_one(
+    verifier: RS256JwtVerifier, make_token: TokenFactory
+) -> None:
+    # True == 1: sem a checagem de tipo, o usuário 1 passaria com `"tid": true`
+    assert _reason(verifier, make_token(sub="1", tid=True, trole="admin")) == "claims"
 
 
 @pytest.mark.parametrize("email", [None, 7, "", "a" * 256, "ana@x.com\r\nX-User-Id: 1"])

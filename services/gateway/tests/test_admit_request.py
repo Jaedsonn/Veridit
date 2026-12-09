@@ -20,6 +20,7 @@ from gateway_service.use_cases.admit_request import (
     needs_body,
     rate_key,
 )
+from veriditi_common.tenancy import personal_context
 
 from .conftest import EMAIL, USER_ID, FakeVerifier, RecordingLimiter
 
@@ -69,7 +70,7 @@ async def test_public_route_ignores_authorization(
 async def test_protected_route_returns_principal(admit: AdmitRequest) -> None:
     principal = await _run(admit, ME, "Bearer valido")
 
-    assert principal == Principal(user_id=USER_ID, email=EMAIL)
+    assert principal == Principal(user_id=USER_ID, email=EMAIL, tenant=personal_context(USER_ID))
 
 
 async def test_lowercase_scheme_is_accepted(admit: AdmitRequest, verifier: FakeVerifier) -> None:

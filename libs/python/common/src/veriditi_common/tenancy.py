@@ -81,7 +81,7 @@ def personal_context(user_id: int) -> TenantContext:
 
 
 def build_tenant_context(user_id: int, tenant_id: int, role: str) -> TenantContext:
-    """Regra única de consistência (serviços e, na #106, o gateway com as claims tid/trole)"""
+    """Regra única de consistência (serviços com os headers, gateway com as claims tid/trole)"""
     if not 1 <= user_id < ORG_TENANT_ID_FLOOR:
         raise InvalidTenantContext("user_id_out_of_range")
     try:

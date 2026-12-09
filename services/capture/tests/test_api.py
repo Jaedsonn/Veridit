@@ -5,18 +5,15 @@ from typing import Any
 from httpx import AsyncClient
 
 from veriditi_common.audit import AuditOutcome, InMemoryAuditLogger
-from veriditi_common.security import INTERNAL_TOKEN_HEADER, USER_EMAIL_HEADER, USER_ID_HEADER
+from veriditi_common.security import INTERNAL_TOKEN_HEADER
+
+from .conftest import gateway_headers
 
 TOKEN = "test-internal-token-0123456789"
 
 
 def _user(user_id: int = 7, key: str | None = "chave-0001") -> dict[str, str]:
-    headers = {
-        INTERNAL_TOKEN_HEADER: TOKEN,
-        USER_ID_HEADER: str(user_id),
-        USER_EMAIL_HEADER: f"u{user_id}@x.com",
-        "X-Forwarded-For": "203.0.113.9",
-    }
+    headers = gateway_headers(user_id, f"u{user_id}@x.com", **{"X-Forwarded-For": "203.0.113.9"})
     if key:
         headers["Idempotency-Key"] = key
     return headers

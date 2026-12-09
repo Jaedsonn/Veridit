@@ -113,15 +113,10 @@ def _is_bigint_id(value: str | None) -> TypeGuard[str]:
 
 
 def _tenant_context(user_id: int, tenant_id: str | None, role: str | None) -> TenantContext:
-    """Os dois ausentes = o gateway não injetou (token sem `tid`): contexto pessoal"""
-    if not tenant_id and not role:
-        try:
-            return build_tenant_context(user_id, user_id, Role.ADMIN)
-        except InvalidTenantContext as exc:
-            log.warning("tenant_context_rejected", reason=str(exc))
-            raise UnauthorizedError() from None
+    """O gateway sempre injeta os dois (#106): a falta é 401, nunca a conta pessoal presumida"""
     if not tenant_id or not role:
-        log.warning("tenant_context_rejected", reason="partial_headers")
+        reason = "partial_headers" if tenant_id or role else "missing_headers"
+        log.warning("tenant_context_rejected", reason=reason)
         raise UnauthorizedError()
     if not _is_bigint_id(tenant_id):
         log.warning("tenant_context_rejected", reason="malformed_tenant_id")

@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from veriditi_common.tenancy import TenantContext
+
 
 class RateKey(StrEnum):
     IP = "ip"
@@ -56,6 +58,8 @@ class Principal:
     user_id: int
     email: str = field(repr=False)
     session_id: str | None = None
+    # Sem default: um Principal sem tenant não pode existir
+    tenant: TenantContext = field(kw_only=True)
 
 
 class InvalidTokenError(Exception):

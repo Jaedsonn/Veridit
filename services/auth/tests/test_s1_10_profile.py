@@ -12,25 +12,7 @@ from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.notifications import InMemoryNotifier
 
-from .conftest import RenderedLogs
-
-TEST_INTERNAL_TOKEN = "test-internal-token-0123456789"
-
-
-def gateway_headers(
-    user_id: int,
-    email: str = "perfil@example.com",
-    *,
-    session_id: str | None = None,
-) -> dict[str, str]:
-    headers = {
-        "X-Internal-Token": TEST_INTERNAL_TOKEN,
-        "X-User-Id": str(user_id),
-        "X-User-Email": email,
-    }
-    if session_id is not None:
-        headers["X-Session-Id"] = session_id
-    return headers
+from .conftest import RenderedLogs, gateway_headers
 
 
 async def _setup_active_user(
@@ -213,7 +195,7 @@ async def test_change_password_preserves_current_session_via_x_session_id_and_re
     # Senha atual incorreta -> 400
     wrong_current = await client.post(
         "/me/password",
-        headers=gateway_headers(user_id, "senha@example.com", session_id=session_id_a),
+        headers=gateway_headers(user_id, "senha@example.com", **{"X-Session-Id": session_id_a}),
         json={
             "current_password": "SenhaIncorreta999",
             "new_password": "NovaSenhaValida456",
@@ -225,7 +207,7 @@ async def test_change_password_preserves_current_session_via_x_session_id_and_re
     # Nova senha fraca -> 422
     weak_new = await client.post(
         "/me/password",
-        headers=gateway_headers(user_id, "senha@example.com", session_id=session_id_a),
+        headers=gateway_headers(user_id, "senha@example.com", **{"X-Session-Id": session_id_a}),
         json={
             "current_password": "SenhaForte123",
             "new_password": "curta",
@@ -237,7 +219,7 @@ async def test_change_password_preserves_current_session_via_x_session_id_and_re
     # injetado pelo Gateway a partir da claim `sid` do JWT -> preserva a sessão A e revoga a B
     changed = await client.post(
         "/me/password",
-        headers=gateway_headers(user_id, "senha@example.com", session_id=session_id_a),
+        headers=gateway_headers(user_id, "senha@example.com", **{"X-Session-Id": session_id_a}),
         json={
             "current_password": "SenhaForte123",
             "new_password": "NovaSenhaValida456",

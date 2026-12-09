@@ -11,20 +11,43 @@ from gateway_service.routes import ROUTES
 AUTH_ROUTES = tuple(route for route in ROUTES if route.upstream == "auth")
 
 
+def _declares(paths: Mapping[str, Any], route: Route, method: str) -> bool:
+    """Rota exata: o próprio caminho. Rota prefix: o caminho ou algum abaixo dele"""
+    return any(
+        method.lower() in operations
+        for path, operations in paths.items()
+        if path == route.upstream_path
+        or (route.prefix and path.startswith(route.upstream_path + "/"))
+    )
+
+
 def missing_operations(paths: Mapping[str, Any], routes: Iterable[Route]) -> list[str]:
     """Operações que o gateway encaminha e o OpenAPI não declara"""
     return sorted(
         f"{method} {route.upstream_path}"
         for route in routes
         for method in route.methods
-        if method.lower() not in paths.get(route.upstream_path, {})
+        if not _declares(paths, route, method)
     )
 
 
-def test_gateway_has_exact_auth_routes() -> None:
-    # Rota prefix não aparece como caminho único no OpenAPI
-    assert AUTH_ROUTES
-    assert not any(route.prefix for route in AUTH_ROUTES)
+def test_organizations_is_the_only_auth_prefix() -> None:
+    # O prefix repassa qualquer sufixo ao auth: um novo exige decisão consciente
+    assert {r.upstream_path for r in AUTH_ROUTES if r.prefix} == {"/organizations"}
+
+
+def test_prefix_route_is_satisfied_by_operations_below_it() -> None:
+    paths = {"/orgs": {"get": {}}, "/orgs/{id}/members": {"patch": {}}, "/orgsx": {"delete": {}}}
+    route = Route(
+        "/api/orgs",
+        "auth",
+        "/orgs",
+        public=False,
+        methods=frozenset({"GET", "PATCH", "DELETE"}),
+        prefix=True,
+    )
+
+    assert missing_operations(paths, (route,)) == ["DELETE /orgs"]
 
 
 def test_missing_operations_lists_path_and_method() -> None:

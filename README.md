@@ -37,7 +37,6 @@ flowchart LR
     RED --> WK["capture-worker"]
     WK --> STO
     CAP --> PAY
-    TENANT["Contexto do tenant: X-Tenant-Id, X-Tenant-Role"]:::s2 -.-> GW
     ORGS["Organizações, membros e papéis (ADR-026)"]:::s2 -.-> AUTH
     PART["Partição por tenant_id (ADR-027, #101)"]:::s2 -.-> DB1
 
@@ -46,7 +45,7 @@ flowchart LR
 
 Linhas tracejadas são a Sprint 2, ainda não implementadas. Na Sprint 2, o dono dos dados passa a ser o **tenant**: uma
 organização ou a conta pessoal do usuário
-([ADR-026](docs/adr/0026-bancos-de-dados-com-organizacoes.md)). O gateway valida o JWT e repassará
+([ADR-026](docs/adr/0026-bancos-de-dados-com-organizacoes.md)). O gateway valida o JWT e repassa
 aos serviços quem é o usuário (`X-User-Id`), em qual tenant ele está agindo (`X-Tenant-Id`) e com
 qual papel (`X-Tenant-Role`: `admin` ou `member`); o serviço confere o papel antes de agir.
 No MySQL, as tabelas de cliente serão particionadas por `tenant_id`, e a consulta de um tenant lê só a
@@ -829,6 +828,8 @@ ficam indisponíveis.
 | `/api/auth/password/reset` | POST | pública | 10 por IP por hora |
 | `/api/auth/logout` | POST | protegida | — |
 | `/api/me` | GET, PATCH | protegida | — |
+| `/api/organizations` (e `/{id}/members`, `/{id}/members/{user_id}`, `/{id}/leave`) | GET (prefixo) | protegida | — (upstream auth, #106) |
+| as mesmas | POST, PATCH, DELETE (prefixo) | protegida | 30 por IP por minuto, num bucket só para todas |
 | `/api/audit/me` | GET | protegida | — (upstream monitoring, #34) |
 | `/api/evidences` (e `/{id}`, `/download`, `/package`, `/audit`) | GET | protegida | — (upstream storage, #28) |
 | `/api/verify` | POST | pública | 30 por IP por minuto; corpo até 200 MB só aqui |
@@ -845,17 +846,28 @@ inválido). O casamento é exato; `prefix=True` casa também `path/...`, como em
 `/api/orders/{id}`. Um upstream novo entra em `Settings.upstreams` e
 passa a ser agregado no `/health/ready`.
 
+O prefixo de `/api/organizations` repassa **qualquer** sufixo ao auth: uma rota nova sob
+`/organizations` no auth já nasce exposta na internet. É o único prefixo para o auth, e o
+`services/auth/tests/test_gateway_contract.py` falha se aparecer outro. O `/api/auth/context`
+(troca de contexto) ainda responde 404: a rota entra com o endpoint, na #105.
+
 **JWT.** Só RS256 com `JWT_PUBLIC_KEY`, exigindo `exp`, `iat`, `iss`
 (`JWT_ISSUER`), `aud` (`JWT_AUDIENCE`) e `sub`, com `JWT_LEEWAY_SECONDS` (10 s).
 Qualquer falha dá `401 unauthorized` + `WWW-Authenticate: Bearer`; o motivo vai
 só para o log `jwt_rejected`.
+
+As claims `tid` (número inteiro) e `trole` (`admin` ou `member`) dizem o tenant ativo, com a
+mesma regra de consistência dos serviços (`build_tenant_context`). Um token **sem nenhuma das
+duas** (emitido antes da #105) vale como conta pessoal: `tenant_id = sub`, `admin`. Só uma delas,
+`null`, tipo errado, papel desconhecido, tenant pessoal alheio ou `sub` a partir de 10^15 dão 401.
 
 **Headers.** Do cliente só passam `Accept`, `Accept-Language`, `Content-Type`,
 `User-Agent`, `If-*` e `Range`, mais os que a rota declara em `extra_request_headers`
 (o `Idempotency-Key` dos pedidos); o resto cai, inclusive `Authorization`, `Cookie`,
 `X-Forwarded-*`, `Forwarded`, `X-Real-IP` e `X-Refresh-Token`. O gateway sempre
 injeta `X-Internal-Token`, `X-Request-ID` e `X-Forwarded-For` (um único IP, o
-real) e, nas rotas protegidas, `X-User-Id`, `X-User-Email` e `X-Session-Id`.
+real) e, nas rotas protegidas, `X-User-Id`, `X-User-Email`, `X-Session-Id`, `X-Tenant-Id` e
+`X-Tenant-Role`.
 O `X-Session-Id` vem da claim `sid` (o `family_id` da sessão, que o auth emite) e
 só vai quando a claim existe; o `get_current_user` do auth o lê, por exemplo para
 a troca de senha encerrar as outras sessões e manter a atual. `X-User-Email` vai em UTF-8: um upstream
@@ -865,20 +877,27 @@ Starlette lê em latin-1, então quem precisar do e-mail Unicode faz
 **Contexto do tenant (#102).** Os serviços leem o usuário e o tenant com `CurrentUserDep` ou
 `require_permission` de [`veriditi_common.security`](libs/python/common/src/veriditi_common/security.py),
 sempre **depois** do token interno. Os headers `X-Tenant-*` estão em `INTERNAL_HEADERS`: o gateway
-os apaga do cliente e da resposta. Até a #106 o gateway ainda não os injeta.
+os apaga do cliente e da resposta e, nas rotas protegidas, injeta os do token verificado (#106).
 
 | Header | Origem | Formato | Ausente | Inválido |
 |---|---|---|---|---|
 | `X-Internal-Token` | segredo do gateway | string | 401 | 401 |
 | `X-User-Id` | claim `sub` | BIGINT > 0, abaixo de 10^15 | 401 | 401 |
-| `X-Tenant-Id` | claim `tid` (#105/#106) | BIGINT > 0; < 10^15 pessoal (= `X-User-Id`), >= 10^15 organização | os dois ausentes → contexto pessoal (`tenant_id = user_id`, `admin`) | 401 |
-| `X-Tenant-Role` | claim `trole` | `admin` \| `member` (case-sensitive) | idem | 401 |
+| `X-Tenant-Id` | claim `tid`, ou `sub` sem as claims | BIGINT > 0; < 10^15 pessoal (= `X-User-Id`), >= 10^15 organização | 401 | 401 |
+| `X-Tenant-Role` | claim `trole`, ou `admin` sem as claims | `admin` \| `member` (case-sensitive) | 401 | 401 |
 
-Só um dos dois headers, papel desconhecido, tenant pessoal de outro usuário ou tenant pessoal com
-`member` dão 401. O log `tenant_context_rejected` leva só o motivo. A regra é
+Falta de um ou dos dois headers, papel desconhecido, tenant pessoal de outro usuário ou tenant
+pessoal com `member` dão 401. O log `tenant_context_rejected` leva só o motivo. A regra é
 `build_tenant_context`, em [`tenancy.py`](libs/python/common/src/veriditi_common/tenancy.py), que o
-gateway vai reutilizar na #106. Pelo mapeamento acima, esse 401 chega à web como
+gateway também usa nas claims. Pelo mapeamento acima, esse 401 chega à web como
 `502 upstream_auth_failed`, porque header inconsistente é erro de configuração da pilha.
+
+**Ordem de deploy (#106):** suba o **gateway antes** dos serviços. Um serviço novo atrás do
+gateway antigo não recebe `X-Tenant-*` e recusa toda rota com usuário (a web vê
+`502 upstream_auth_failed`, e o log do serviço traz `reason=missing_headers`) até o gateway ser
+trocado. O gateway novo com serviços antigos funciona. No compose o gateway depende dos serviços,
+então o `make up` os troca primeiro; para inverter a ordem, rode antes
+`docker compose up -d --build --no-deps gateway`.
 
 A matriz papel → permissão fica num lugar só (ADR-026), `ROLE_PERMISSIONS` em `tenancy.py`:
 

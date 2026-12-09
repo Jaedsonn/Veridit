@@ -15,7 +15,8 @@ from httpx import AsyncClient
 from gateway_service.adapters.reverse_proxy import build_http_client
 from gateway_service.config import Settings
 from gateway_service.main import create_app
-from gateway_service.routes import ROUTES
+from gateway_service.routes import ORGANIZATION_LIMIT, ROUTES
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR
 
 from .conftest import (
     AUTH,
@@ -97,7 +98,8 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 
 def test_routing_test_covers_the_whole_table() -> None:
-    assert sum(len(r.methods) for r in ROUTES) == 28
+    # Os 4 de /api/organizations são percorridos na seção 9
+    assert sum(len(r.methods) for r in ROUTES) == 32
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -1059,3 +1061,121 @@ async def test_capture_request_forwards_the_idempotency_key(
     sent = route.calls.last.request
     assert sent.headers["Idempotency-Key"] == "chave-0001"
     assert sent.headers["X-User-Email"] == EMAIL
+
+
+# 9. Organizações e contexto do tenant (#106)
+
+ORG = ORG_TENANT_ID_FLOOR + 7
+ORGANIZATION_OPERATIONS = [
+    ("GET", "/api/organizations"),
+    ("POST", "/api/organizations"),
+    ("GET", "/api/organizations/1/members"),
+    ("POST", "/api/organizations/1/members"),
+    ("PATCH", "/api/organizations/1/members/2"),
+    ("DELETE", "/api/organizations/1/members/2"),
+    ("POST", "/api/organizations/1/leave"),
+]
+FORGED_TENANT = {"X-Tenant-Id": str(ORG), "X-Tenant-Role": "admin"}
+
+
+@pytest.mark.parametrize(("method", "path"), ORGANIZATION_OPERATIONS)
+async def test_organization_routes_need_jwt_and_send_the_token_context(
+    client: AsyncClient,
+    auth_mock: respx.MockRouter,
+    make_token: TokenFactory,
+    method: str,
+    path: str,
+) -> None:
+    route = auth_mock.route(method=method, path=path.removeprefix("/api")).respond(200, json={})
+
+    anonymous = await client.request(method, path, headers=FORGED_TENANT)
+
+    assert anonymous.status_code == 401
+    assert not route.called
+
+    # Token sem `tid` (emitido antes da #105): conta pessoal, e o forjado não passa
+    headers = {**_bearer(make_token()), **FORGED_TENANT}
+    resp = await client.request(method, path, headers=headers)
+
+    assert resp.status_code == 200
+    sent = route.calls.last.request.headers
+    assert sent.get_list("x-tenant-id") == [str(USER_ID)]
+    assert sent.get_list("x-tenant-role") == ["admin"]
+
+
+async def test_organization_context_comes_from_the_claims(
+    client: AsyncClient, auth_mock: respx.MockRouter, make_token: TokenFactory
+) -> None:
+    route = auth_mock.get("/me").respond(200, json={})
+    headers = {**_bearer(make_token(tid=ORG, trole="member")), "X-Tenant-Role": "admin"}
+
+    await client.get("/api/me", headers=headers)
+
+    sent = route.calls.last.request.headers
+    assert sent.get_list("x-tenant-id") == [str(ORG)]
+    assert sent.get_list("x-tenant-role") == ["member"]
+
+
+@pytest.mark.parametrize("claims", [{"tid": ORG}, {"tid": ORG, "trole": "viewer"}])
+async def test_bad_tenant_claims_are_401_before_the_upstream(
+    client: AsyncClient,
+    auth_mock: respx.MockRouter,
+    make_token: TokenFactory,
+    claims: dict[str, Any],
+) -> None:
+    resp = await client.get("/api/organizations", headers=_bearer(make_token(**claims)))
+
+    assert resp.status_code == 401
+    assert resp.json() == UNAUTHORIZED
+    assert not auth_mock.calls
+
+
+async def test_forged_tenant_headers_are_dropped_on_public_route(
+    client: AsyncClient, auth_mock: respx.MockRouter
+) -> None:
+    route = auth_mock.post("/auth/refresh").respond(200, json={})
+
+    await client.post("/api/auth/refresh", headers=FORGED_TENANT, json={})
+
+    sent = route.calls.last.request.headers
+    assert "x-tenant-id" not in sent
+    assert "x-tenant-role" not in sent
+
+
+async def test_organization_writes_share_a_rate_limit_and_reads_do_not(
+    client: AsyncClient, auth_mock: respx.MockRouter, make_token: TokenFactory
+) -> None:
+    auth_mock.route().respond(200, json={})
+    headers = _bearer(make_token())
+    writes = [m for m in ORGANIZATION_OPERATIONS if m[0] != "GET"]
+
+    statuses = []
+    for i in range(ORGANIZATION_LIMIT.capacity):
+        method, path = writes[i % len(writes)]
+        statuses.append((await client.request(method, path, headers=headers)).status_code)
+    limited = await client.post("/api/organizations/1/members", headers=headers, json={})
+    read = await client.get("/api/organizations/1/members", headers=headers)
+
+    assert statuses == [200] * ORGANIZATION_LIMIT.capacity
+    assert limited.status_code == 429
+    assert read.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "raw_path",
+    [
+        b"/api/organizations/../internal/events",
+        b"/api/organizations/%2e%2e/internal/events",
+        b"/api/organizations/1%2Fmembers",
+        b"/api/organizations/",
+    ],
+)
+async def test_organization_prefix_refuses_unsafe_suffix(
+    app: FastAPI, auth_mock: respx.MockRouter, make_token: TokenFactory, raw_path: bytes
+) -> None:
+    headers = [(b"authorization", f"Bearer {make_token()}".encode())]
+
+    resp = await raw_request(app, "GET", raw_path, headers)
+
+    assert resp.status == 404
+    assert not auth_mock.calls

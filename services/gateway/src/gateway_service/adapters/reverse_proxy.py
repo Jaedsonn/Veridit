@@ -142,6 +142,8 @@ def upstream_headers(
         headers.append((b"x-user-email", principal.email.encode()))
         if principal.session_id is not None:
             headers.append((b"x-session-id", principal.session_id.encode()))
+        headers.append((b"x-tenant-id", str(principal.tenant.tenant_id).encode()))
+        headers.append((b"x-tenant-role", principal.tenant.role.value.encode()))
     return headers
 
 

@@ -15,9 +15,9 @@ from monitoring_service.chain import GENESIS, canonical_event, chain_hash
 from monitoring_service.use_cases.verify_chain import VerifyChain
 from veriditi_common.audit import AuditEvent, AuditOutcome
 from veriditi_common.db import Database
-from veriditi_common.security import INTERNAL_TOKEN_HEADER, USER_EMAIL_HEADER, USER_ID_HEADER
 
-TOKEN = "test-internal-token-0123456789"
+from .conftest import gateway_headers
+
 AT = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 VERIFY = "/internal/audit/verify-chain"
 Headers = dict[str, str]
@@ -171,7 +171,7 @@ async def test_my_activity_shows_only_my_events_in_plain_language(
     await _post(client, auth_headers, actor_id=7, action="auth.mfa.failed", outcome="failure")
     await _post(client, auth_headers, actor_id=8)
     await _post(client, auth_headers, actor_id=7, service="payment", action="payment.order.paid")
-    me = {INTERNAL_TOKEN_HEADER: TOKEN, USER_ID_HEADER: "7", USER_EMAIL_HEADER: "a@x.com"}
+    me = gateway_headers(7, "a@x.com")
 
     first = (await client.get("/audit/me?limit=2", headers=me)).json()
     rest = (await client.get(f"/audit/me?cursor={first['next_cursor']}", headers=me)).json()

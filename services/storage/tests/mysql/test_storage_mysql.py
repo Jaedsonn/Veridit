@@ -21,6 +21,8 @@ from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.security import INTERNAL_TOKEN_HEADER
 
+from ..conftest import gateway_headers
+
 pytestmark = pytest.mark.mysql
 
 ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
@@ -144,11 +146,7 @@ async def test_evidence_rows_and_one_evidence_per_capture(client: AsyncClient) -
 
 
 async def test_queries_on_mysql_keyset_and_hash_lookup(client: AsyncClient) -> None:
-    user = {
-        INTERNAL_TOKEN_HEADER: TOKEN,
-        "X-User-Id": "7",
-        "X-User-Email": "ana@exemplo.com",
-    }
+    user = gateway_headers(7, "ana@exemplo.com")
     ids = []
     for i in range(3):
         metadata = {

@@ -81,6 +81,8 @@ def _user_headers(**overrides: str | None) -> dict[str, str | bytes]:
         "X-User-Id": "42",
         "X-User-Email": "a@x.com",
         "X-Session-Id": SID,
+        "X-Tenant-Id": "42",
+        "X-Tenant-Role": "admin",
     }
     headers.update(overrides)
     return {k: v for k, v in headers.items() if v is not None}
@@ -173,7 +175,9 @@ async def test_invalid_user_id_is_401(user_id: str | None) -> None:
 
 async def test_largest_personal_user_id_is_accepted() -> None:
     # Desvio da #102: user_id >= 10^15 cairia na faixa de organizações; ver test abaixo
-    resp = await _get("/me", _user_headers(**{"X-User-Id": str(ORG_TENANT_ID_FLOOR - 1)}))
+    largest = str(ORG_TENANT_ID_FLOOR - 1)
+
+    resp = await _get("/me", _user_headers(**{"X-User-Id": largest, "X-Tenant-Id": largest}))
 
     assert resp.json()["id"] == ORG_TENANT_ID_FLOOR - 1
 
@@ -232,11 +236,13 @@ def _tenant(
     return _user_headers(**{"X-Tenant-Id": tenant_id, "X-Tenant-Role": role}, **overrides)
 
 
-async def test_without_tenant_headers_is_personal_admin() -> None:
-    resp = await _get("/me", _user_headers())
+async def test_without_tenant_headers_is_401(json_logs: JsonLogs) -> None:
+    resp = await _get("/me", _tenant(None, None))
 
-    assert resp.json()["tenant_id"] == 42
-    assert resp.json()["role"] == "admin"
+    assert resp.status_code == 401
+    assert resp.json() == UNAUTHORIZED
+    rejected = [e for e in json_logs() if e["event"] == "tenant_context_rejected"]
+    assert [e["reason"] for e in rejected] == ["missing_headers"]
 
 
 async def test_organization_context_from_headers() -> None:
@@ -277,8 +283,8 @@ async def test_invalid_tenant_headers_are_401(tenant_id: str | None, role: str |
 
 
 @pytest.mark.parametrize("user_id", [ORG, "9223372036854775807"])
-async def test_user_id_in_org_range_is_401_even_without_tenant_headers(user_id: str) -> None:
-    resp = await _get("/me", _user_headers(**{"X-User-Id": user_id}))
+async def test_user_id_in_org_range_is_401_as_its_own_tenant(user_id: str) -> None:
+    resp = await _get("/me", _tenant(user_id, "admin", **{"X-User-Id": user_id}))
 
     assert resp.status_code == 401
 

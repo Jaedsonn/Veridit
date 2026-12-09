@@ -16,7 +16,9 @@ from payment_service.config import Settings, get_settings
 from payment_service.main import create_app
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
-from veriditi_common.security import INTERNAL_TOKEN_HEADER, USER_EMAIL_HEADER, USER_ID_HEADER
+from veriditi_common.security import INTERNAL_TOKEN_HEADER
+
+from ..conftest import gateway_headers
 
 pytestmark = pytest.mark.mysql
 
@@ -141,7 +143,7 @@ async def client(migrated: Config) -> AsyncIterator[AsyncClient]:
         yield ac
 
 
-HEADERS = {INTERNAL_TOKEN_HEADER: TOKEN, USER_ID_HEADER: "11", USER_EMAIL_HEADER: "a@x.com"}
+HEADERS = gateway_headers(11, "a@x.com")
 
 
 async def test_concurrent_confirmations_credit_once(client: AsyncClient) -> None:
@@ -194,7 +196,7 @@ async def _buy_basico(client: AsyncClient, headers: dict[str, str], key: str) ->
 
 
 def _user(user_id: int) -> dict[str, str]:
-    return {**HEADERS, USER_ID_HEADER: str(user_id)}
+    return gateway_headers(user_id, "a@x.com")
 
 
 def _ledger_matches_wallet(user_id: int) -> tuple[int, int]:
