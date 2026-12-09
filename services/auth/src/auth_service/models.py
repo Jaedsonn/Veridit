@@ -140,6 +140,8 @@ class RevokeReason(enum.StrEnum):
     REUSE_DETECTED = "reuse_detected"
     # Só no fim: acrescentar ao ENUM do MySQL é ALTER instantâneo
     PASSWORD_RESET = "password_reset"
+    # Membro removido da organização ou que saiu dela (#104, migration 0011)
+    MEMBERSHIP_REMOVED = "membership_removed"
 
 
 class User(Base):

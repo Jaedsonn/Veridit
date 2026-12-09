@@ -293,8 +293,77 @@ class InvalidOabReviewError(DomainError):
 class AlreadyMemberError(DomainError):
     """A pessoa já tem vínculo com a organização (PK de `organization_memberships`, #103)
 
-    Pronto para o `409 already_member` da API de membros (#104).
+    Vira o `409 already_member` da API de membros (#104).
     """
 
     def __init__(self) -> None:
         super().__init__(code="already_member", message="Esta pessoa já é membro da organização.")
+
+
+class InvalidCnpjError(InvalidFieldError):
+    """CNPJ com formato ou dígitos verificadores inválidos; nunca carrega o valor"""
+
+    def __init__(self) -> None:
+        super().__init__(code="invalid_cnpj", message="CNPJ inválido.", field="cnpj")
+
+
+class OrganizationNotFoundError(DomainError):
+    """Organização inexistente ou de que a pessoa não é membro (`404`, a mesma resposta)"""
+
+    def __init__(self) -> None:
+        super().__init__(code="organization_not_found", message="Organização não encontrada.")
+
+
+class MemberNotFoundError(DomainError):
+    """A pessoa informada não é membro da organização (`404`)"""
+
+    def __init__(self) -> None:
+        super().__init__(code="member_not_found", message="Membro não encontrado.")
+
+
+class LastAdminError(DomainError):
+    """Remover, rebaixar ou sair deixaria a organização sem admin (`409`)"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="last_admin",
+            message="A organização precisa de ao menos um administrador.",
+        )
+
+
+class PersonalOrganizationError(DomainError):
+    """A conta pessoal não tem membros (`409`)"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="personal_organization",
+            message="A conta pessoal não aceita membros.",
+        )
+
+
+class CnpjAlreadyRegisteredError(DomainError):
+    """CNPJ já usado por outra organização (`409`); nunca carrega o CNPJ"""
+
+    def __init__(self) -> None:
+        super().__init__(code="cnpj_already_registered", message="Este CNPJ já está cadastrado.")
+
+
+class ForbiddenError(DomainError):
+    """Membro sem a permissão que a operação exige (`403`)"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="forbidden",
+            message="Você não tem permissão para gerenciar os membros desta organização.",
+        )
+
+
+class TransientConflictError(DomainError):
+    """Conflito passageiro no banco (deadlock): a unidade inteira pode ser repetida (`503`)"""
+
+    def __init__(self, db_errno: int | None = None) -> None:
+        super().__init__(
+            code="try_again",
+            message="Não foi possível concluir agora. Tente novamente em instantes.",
+        )
+        self.db_errno = db_errno

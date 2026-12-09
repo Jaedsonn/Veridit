@@ -74,6 +74,15 @@ from auth_service.use_cases.mfa import (
     TotpFactor,
     VerifyMfa,
 )
+from auth_service.use_cases.organizations import (
+    AddMember,
+    ChangeMemberRole,
+    CreateOrganization,
+    LeaveOrganization,
+    ListMembers,
+    ListMyOrganizations,
+    RemoveMember,
+)
 from veriditi_common.audit import AuditLoggerDep, get_audit_logger
 from veriditi_common.middleware import client_ip, current_request_id
 from veriditi_common.notifications import NotifierDep, get_notifier
@@ -472,6 +481,44 @@ def get_add_oab_registration_use_case(
     return AddOabRegistration(
         users=users, registrations=oab_registrations, audit=audit, clock=clock
     )
+
+
+def get_create_organization_use_case(
+    orgs: OrgRepoDep, audit: AuditLoggerDep, clock: ClockDep
+) -> CreateOrganization:
+    return CreateOrganization(orgs=orgs, audit=audit, clock=clock)
+
+
+def get_list_my_organizations_use_case(orgs: OrgRepoDep) -> ListMyOrganizations:
+    return ListMyOrganizations(orgs=orgs)
+
+
+def get_list_members_use_case(orgs: OrgRepoDep) -> ListMembers:
+    return ListMembers(orgs=orgs)
+
+
+def get_add_member_use_case(
+    orgs: OrgRepoDep, users: UserRepoDep, audit: AuditLoggerDep, clock: ClockDep
+) -> AddMember:
+    return AddMember(orgs=orgs, users=users, audit=audit, clock=clock)
+
+
+def get_change_member_role_use_case(
+    orgs: OrgRepoDep, audit: AuditLoggerDep, clock: ClockDep
+) -> ChangeMemberRole:
+    return ChangeMemberRole(orgs=orgs, audit=audit, clock=clock)
+
+
+def get_remove_member_use_case(
+    orgs: OrgRepoDep, refresh_tokens: RefreshRepoDep, audit: AuditLoggerDep, clock: ClockDep
+) -> RemoveMember:
+    return RemoveMember(orgs=orgs, refresh_tokens=refresh_tokens, audit=audit, clock=clock)
+
+
+def get_leave_organization_use_case(
+    orgs: OrgRepoDep, refresh_tokens: RefreshRepoDep, audit: AuditLoggerDep, clock: ClockDep
+) -> LeaveOrganization:
+    return LeaveOrganization(orgs=orgs, refresh_tokens=refresh_tokens, audit=audit, clock=clock)
 
 
 def get_change_password_use_case(

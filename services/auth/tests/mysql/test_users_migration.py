@@ -138,7 +138,9 @@ def test_revoke_reason_accepts_password_reset(migrated: Config) -> None:
         cur.execute("SHOW COLUMNS FROM refresh_tokens LIKE 'revoke_reason'")
         column_type = cur.fetchone()[1]  # type: ignore[index]
 
-    assert column_type == "enum('rotated','logout','reuse_detected','password_reset')"
+    assert column_type == (
+        "enum('rotated','logout','reuse_detected','password_reset','membership_removed')"
+    )
 
 
 def test_downgrade_of_0005_keeps_revoked_sessions(migrated: Config) -> None:

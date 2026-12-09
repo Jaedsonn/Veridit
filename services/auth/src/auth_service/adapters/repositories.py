@@ -2,12 +2,13 @@
 
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import date, datetime
 from typing import Final
 
-from sqlalchemy import Executable, Select, case, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Executable, Select, case, delete, func, select, update
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth_service.domain.entities import (
@@ -21,6 +22,7 @@ from auth_service.domain.entities import (
 from auth_service.domain.errors import (
     AlreadyMemberError,
     AlreadyRegisteredError,
+    CnpjAlreadyRegisteredError,
     CpfAlreadyRegisteredError,
     EmailAlreadyRegisteredError,
     OabActiveInUfError,
@@ -29,10 +31,12 @@ from auth_service.domain.errors import (
     OabRegistrationConflictError,
     OabRegistrationNotFoundError,
     OabVerifiedElsewhereError,
+    TransientConflictError,
     UserNotFoundError,
     VerificationCodeExpiredError,
 )
 from auth_service.domain.oab import Oab, OabRegistrationEntity
+from auth_service.domain.organization import MembershipEntity, MemberView, OrganizationEntity
 from auth_service.models import (
     EmailVerificationCode,
     MfaChallenge,
@@ -46,6 +50,7 @@ from auth_service.models import (
     OabSituationPeriod,
     OabUf,
     OabVerificationStatus,
+    Organization,
     OrganizationMembership,
     PasswordResetToken,
     PersonTenant,
@@ -91,9 +96,12 @@ _SQLITE_UNIQUES: Final = {
     "organization_memberships.organization_id, organization_memberships.user_id": (
         "pk_organization_memberships"
     ),
+    "organizations.cnpj": "uq_organizations_cnpj",
 }
 # No MySQL a PK aparece como `PRIMARY` (o InnoDB não guarda o nome `pk_*`)
 _MEMBERSHIP_PK: Final = frozenset({"PRIMARY", "pk_organization_memberships"})
+# Só deadlock: o InnoDB desfaz a vítima na hora. Repetir um 1205 seguraria a requisição mais 50 s
+MYSQL_DEADLOCK: Final = 1213
 
 
 def _violated_unique(exc: IntegrityError) -> str | None:
@@ -103,6 +111,23 @@ def _violated_unique(exc: IntegrityError) -> str | None:
     if match := _SQLITE_UNIQUE_COLUMNS.search(message):
         return _SQLITE_UNIQUES.get(match.group(1).strip())
     return None
+
+
+def _is_deadlock(exc: OperationalError) -> bool:
+    args: tuple[object, ...] = getattr(exc.orig, "args", ())
+    return bool(args) and args[0] == MYSQL_DEADLOCK
+
+
+@asynccontextmanager
+async def _deadlock_as_transient(session: AsyncSession) -> AsyncIterator[None]:
+    """Deadlock vira `TransientConflictError` com a transação desfeita; o resto sobe"""
+    try:
+        yield
+    except OperationalError as exc:
+        if not _is_deadlock(exc):
+            raise
+        await session.rollback()
+        raise TransientConflictError(MYSQL_DEADLOCK) from None
 
 
 def _to_oab(model: User) -> Oab | None:
@@ -604,6 +629,28 @@ class SqlAlchemyRefreshTokenRepository:
         await self._session.commit()
         return int(result.rowcount or 0)  # type: ignore[attr-defined]
 
+    async def revoke_for_tenant_member(
+        self,
+        *,
+        user_id: int,
+        tenant_id: int,
+        reason: RevokeReason,
+        revoked_at: datetime,
+    ) -> int:
+        # ix_refresh_tokens_tenant_id_user_id (0010)
+        stmt = (
+            update(RefreshToken)
+            .where(
+                RefreshToken.tenant_id == tenant_id,
+                RefreshToken.user_id == user_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=revoked_at, revoke_reason=reason)
+        )
+        async with _deadlock_as_transient(self._session):
+            result = await self._session.execute(stmt)
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
 
 class SqlAlchemyPasswordResetTokenRepository:
     """Implementação SQLAlchemy de `PasswordResetTokenRepository`"""
@@ -1060,7 +1107,7 @@ class SqlAlchemyOabRegistrationRepository:
 
 
 class SqlAlchemyOrganizationRepository:
-    """Implementação SQLAlchemy de `OrganizationRepository` (#103)"""
+    """Implementação SQLAlchemy de `OrganizationRepository` (#103, #104)"""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -1120,7 +1167,8 @@ class SqlAlchemyOrganizationRepository:
             )
         )
         try:
-            await self._session.flush()
+            async with _deadlock_as_transient(self._session):
+                await self._session.flush()
         except IntegrityError as exc:
             await self._session.rollback()
             if _violated_unique(exc) in _MEMBERSHIP_PK:
@@ -1128,3 +1176,149 @@ class SqlAlchemyOrganizationRepository:
             raise
         if commit:
             await self._session.commit()
+
+    async def create_organization(
+        self,
+        *,
+        cnpj: str,
+        legal_name: str,
+        trade_name: str | None,
+        created_by_user_id: int,
+        now: datetime,
+    ) -> OrganizationEntity:
+        # Todo tenant tem exatamente um subtipo (§5.14): os três INSERTs são uma transação só.
+        # A #101 ainda não pede rotina por organização; se escolher particionar, é aqui que entra
+        async with _deadlock_as_transient(self._session):
+            # Sem id: o AUTO_INCREMENT começa em 10^15, a faixa das organizações (0010)
+            tenant = Tenant(kind=TenantKind.LEGAL_ENTITY, created_at=now, updated_at=now)
+            self._session.add(tenant)
+            await self._session.flush()
+            self._session.add(
+                Organization(
+                    tenant_id=tenant.id,
+                    kind=TenantKind.LEGAL_ENTITY,
+                    cnpj=cnpj,
+                    legal_name=legal_name,
+                    trade_name=trade_name,
+                    created_by_user_id=created_by_user_id,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            try:
+                await self._session.flush()
+            except IntegrityError as exc:
+                await self._session.rollback()
+                if _violated_unique(exc) == "uq_organizations_cnpj":
+                    # from None: a mensagem do driver repete o CNPJ
+                    raise CnpjAlreadyRegisteredError() from None
+                raise
+            await self.add_member(
+                organization_id=tenant.id,
+                user_id=created_by_user_id,
+                role=Role.ADMIN,
+                added_by_user_id=created_by_user_id,
+                now=now,
+                commit=False,
+            )
+        return OrganizationEntity(
+            id=tenant.id,
+            cnpj=cnpj,
+            legal_name=legal_name,
+            trade_name=trade_name,
+            created_at=now,
+        )
+
+    async def list_for_user(self, user_id: int) -> list[tuple[OrganizationEntity, Role]]:
+        stmt = (
+            select(Organization, OrganizationMembership.role)
+            .join(
+                OrganizationMembership,
+                OrganizationMembership.organization_id == Organization.tenant_id,
+            )
+            .where(OrganizationMembership.user_id == user_id)
+            .order_by(Organization.legal_name, Organization.tenant_id)
+        )
+        rows = await self._session.execute(stmt)
+        return [
+            (
+                OrganizationEntity(
+                    id=model.tenant_id,
+                    cnpj=model.cnpj,
+                    legal_name=model.legal_name,
+                    trade_name=model.trade_name,
+                    created_at=model.created_at,
+                ),
+                role,
+            )
+            for model, role in rows
+        ]
+
+    async def lock_organization(self, organization_id: int) -> list[MembershipEntity] | None:
+        async with _deadlock_as_transient(self._session):
+            # 1) A linha da organização é a raiz do agregado: um lock de registro único põe em
+            # fila toda mudança de membros dela, sem depender de gap locks entre vizinhas
+            root = await self._session.scalar(
+                select(Organization.tenant_id)
+                .where(Organization.tenant_id == organization_id)
+                .with_for_update()
+            )
+            if root is None:
+                return None
+            # 2) Leitura travada: em REPEATABLE READ ela vê o último COMMIT, não o snapshot
+            rows = await self._session.execute(
+                select(OrganizationMembership.user_id, OrganizationMembership.role)
+                .where(OrganizationMembership.organization_id == organization_id)
+                .order_by(OrganizationMembership.user_id)
+                .with_for_update()
+            )
+        return [MembershipEntity(user_id=user_id, role=role) for user_id, role in rows]
+
+    async def members_with_users(self, organization_id: int) -> list[MemberView]:
+        stmt = (
+            select(
+                OrganizationMembership.user_id,
+                User.name,
+                User.email,
+                OrganizationMembership.role,
+                OrganizationMembership.created_at,
+            )
+            .join(User, User.id == OrganizationMembership.user_id)
+            .where(OrganizationMembership.organization_id == organization_id)
+            # No ENUM do MySQL e no texto do SQLite, `admin` vem antes de `member`
+            .order_by(OrganizationMembership.role, User.name, OrganizationMembership.user_id)
+        )
+        rows = await self._session.execute(stmt)
+        return [
+            MemberView(user_id=user_id, name=name, email=email, role=role, added_at=added_at)
+            for user_id, name, email, role, added_at in rows
+        ]
+
+    async def update_role(
+        self, organization_id: int, user_id: int, *, role: Role, now: datetime
+    ) -> None:
+        async with _deadlock_as_transient(self._session):
+            await self._session.execute(
+                update(OrganizationMembership)
+                .where(
+                    OrganizationMembership.organization_id == organization_id,
+                    OrganizationMembership.user_id == user_id,
+                )
+                .values(role=role, updated_at=now)
+            )
+
+    async def remove_member(self, organization_id: int, user_id: int) -> None:
+        async with _deadlock_as_transient(self._session):
+            await self._session.execute(
+                delete(OrganizationMembership).where(
+                    OrganizationMembership.organization_id == organization_id,
+                    OrganizationMembership.user_id == user_id,
+                )
+            )
+
+    async def commit(self) -> None:
+        async with _deadlock_as_transient(self._session):
+            await self._session.commit()
+
+    async def rollback(self) -> None:
+        await self._session.rollback()
