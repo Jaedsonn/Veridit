@@ -12,6 +12,7 @@ dois refreshes não se bloqueiam, e uma remoção concorrente vem inteira antes 
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
 from pydantic import JsonValue
 
@@ -402,6 +403,7 @@ class SwitchContext:
             {"from_tenant_id": cmd.from_tenant_id, "to_tenant_id": tenant.tenant_id},
             now,
             ctx,
+            tenant_id=tenant.tenant_id,
         )
         return AccessTokenResult(
             access_token=self._tokens.issue_access_token(
@@ -444,7 +446,11 @@ class SwitchContext:
         metadata: dict[str, JsonValue],
         now: datetime,
         ctx: RequestContext,
+        tenant_id: int | None = None,
     ) -> None:
+        # Sucesso: o tenant de destino. Recusa: o id veio do corpo e a pessoa não é membro, então
+        # não grava na trilha dele (nenhum valor aqui = herda o tenant ativo do ator)
+        tenant: dict[str, Any] = {} if tenant_id is None else {"tenant_id": tenant_id}
         await self._audit.record(
             AuditEvent(
                 occurred_at=now,
@@ -457,6 +463,7 @@ class SwitchContext:
                 resource_type="session",
                 resource_id=str(family_id),
                 metadata=metadata,
+                **tenant,
             )
         )
 

@@ -37,6 +37,9 @@ class AuditEventRecord(Base):
         Index(None, "actor_id", "id"),
         # Linha do tempo de um recurso, como a prova (#28)
         Index(None, "resource_type", "resource_id"),
+        # Trilha do tenant por período e paginada por id, mais recentes primeiro (RF20, #110)
+        Index(None, "tenant_id", "occurred_at"),
+        Index(None, "tenant_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
@@ -46,6 +49,8 @@ class AuditEventRecord(Base):
     service: Mapped[str] = mapped_column(String(40))
     action: Mapped[str] = mapped_column(String(80))
     outcome: Mapped[AuditOutcome] = mapped_column(str_enum(AuditOutcome, "outcome"))
+    # Em qual tenant a ação ocorreu (ref. lógica a tenants.id, sem FK: ADR-015); NULL = sem tenant
+    tenant_id: Mapped[int | None] = mapped_column(BigInteger())
     actor_id: Mapped[int | None] = mapped_column(BigInteger())
     actor_ip: Mapped[str | None] = mapped_column(String(45))
     request_id: Mapped[uuid.UUID | None] = mapped_column(UUIDStr())

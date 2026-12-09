@@ -460,7 +460,7 @@ internas, exigem `X-Internal-Token` e não passam pelo gateway:
 - o corpo vai até 64 KiB (acima, `413 payload_too_large`) e o `metadata` até 16 KiB em
   JSON e 8 níveis de aninhamento (acima, 422; com uns 10 mil níveis o `json.loads` desiste
   antes e a resposta é `400 http_error`);
-- `GET /internal/events` filtra por `actor_id`, `action` e `[from, to)` e pagina por
+- `GET /internal/events` filtra por `actor_id`, `tenant_id`, `action` e `[from, to)` e pagina por
   `after_id` (`limit` até 200, `next_cursor` nulo na última página). No fuso, use `Z` ou
   `%2B00:00`: um `+` cru na URL vira espaço e dá 422. O cursor pagina eventos já
   gravados; não use `after_id` para acompanhar a cauda, porque um `id` menor pode ser
@@ -498,6 +498,11 @@ sumiu. Os INSERTs são serializados pelo `SELECT ... FOR UPDATE` na cabeça.
 - `GET /api/audit/me?cursor=&action=` (pelo gateway, com sessão) lista os eventos do
   próprio usuário, mais recentes primeiro, com a ação em linguagem amigável (`label`) e sem
   o `metadata`. A tela é a #36.
+- `GET /api/audit/tenant?cursor=&action=` (pelo gateway, com sessão) lista os eventos do
+  tenant ativo (a organização), mais recentes primeiro, no mesmo formato mais o `actor_id`
+  de cada um, sem e-mail nem nome (#110). Só `admin` (`members:manage`); `member` recebe 403.
+  O tenant vem do token, e um `tenant_id` na query é ignorado. Eventos anteriores à migration
+  `0003` e os de trabalho fora de requisição (captura, webhook do PIX) não têm tenant.
 - `GET /internal/events` também filtra por `resource_type` e `resource_id`: é a base da
   linha do tempo da prova, que o armazenamento expõe na #28.
 
@@ -833,6 +838,7 @@ ficam indisponíveis.
 | `/api/organizations` (e `/{id}/members`, `/{id}/members/{user_id}`, `/{id}/leave`) | GET (prefixo) | protegida | — (upstream auth, #106) |
 | as mesmas | POST, PATCH, DELETE (prefixo) | protegida | 30 por IP por minuto, num bucket só para todas |
 | `/api/audit/me` | GET | protegida | — (upstream monitoring, #34) |
+| `/api/audit/tenant` | GET | protegida | — (upstream monitoring, #110; só `admin` do tenant ativo) |
 | `/api/evidences` (e `/{id}`, `/download`, `/package`, `/audit`) | GET | protegida | — (upstream storage, #28) |
 | `/api/verify` | POST | pública | 30 por IP por minuto; corpo até 200 MB só aqui |
 | `/api/captures` (e `/{id}`, `/prices`) | GET, POST | protegida | 60 por IP por minuto; repassa o `Idempotency-Key` |

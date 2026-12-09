@@ -155,8 +155,19 @@ def test_concurrent_events_form_a_single_chain(alembic_cfg: Config) -> None:
         ("UPDATE audit_events SET actor_id = 99 WHERE id = 2", 2, "hash"),
         ("DELETE FROM audit_events WHERE id = 2", 3, "prev_hash"),
         ("DELETE FROM audit_events WHERE id = 3", 3, "head"),
+        # Tenant (#110): pôr, trocar e tirar mudam o hash do evento certo
+        ("UPDATE audit_events SET tenant_id = 1000000000000009 WHERE id = 2", 2, "hash"),
+        ("UPDATE audit_events SET tenant_id = 1000000000000009 WHERE id = 3", 3, "hash"),
+        ("UPDATE audit_events SET tenant_id = NULL WHERE id = 3", 3, "hash"),
     ],
-    ids=["root-altera", "root-apaga-no-meio", "root-corta-o-fim"],
+    ids=[
+        "root-altera",
+        "root-apaga-no-meio",
+        "root-corta-o-fim",
+        "root-poe-tenant",
+        "root-troca-tenant",
+        "root-tira-tenant",
+    ],
 )
 def test_root_tampering_breaks_the_verification(
     alembic_cfg: Config, statement: str, broken_id: int, reason: str
@@ -164,8 +175,9 @@ def test_root_tampering_breaks_the_verification(
     command.upgrade(alembic_cfg, "head")
 
     async def scenario(client: AsyncClient) -> dict[str, Any]:
-        for _ in range(3):
-            await client.post("/internal/events", content=_body(), headers=HEADERS)
+        # O 3º evento tem tenant; o 1º e o 2º não
+        for tenant in (None, None, 1_000_000_000_000_007):
+            await client.post("/internal/events", content=_body(tenant_id=tenant), headers=HEADERS)
         assert (await _verify(client))["valid"] is True
         with _root() as conn, conn.cursor() as cur:
             cur.execute(statement)
@@ -186,3 +198,34 @@ def test_writer_cannot_insert_or_delete_the_chain_head(alembic_cfg: Config) -> N
             with pytest.raises(pymysql.err.OperationalError) as exc:
                 cur.execute(statement)
             assert exc.value.args[0] == TABLE_ACCESS_DENIED, statement
+
+
+def test_tenant_trail_on_mysql_is_isolated_per_organization(alembic_cfg: Config) -> None:
+    command.upgrade(alembic_cfg, "head")
+    org_a, org_b = 1_000_000_000_000_001, 1_000_000_000_000_002
+
+    def gateway(tenant: int) -> dict[str, str]:
+        return HEADERS | {
+            "X-User-Id": "7",
+            "X-User-Email": "a@example.com",
+            "X-Tenant-Id": str(tenant),
+            "X-Tenant-Role": "admin",
+        }
+
+    async def scenario(client: AsyncClient) -> tuple[Any, Any, Any]:
+        for tenant in (org_a, org_b, org_a, None):
+            body = _body(tenant_id=tenant)
+            assert (await client.post("/internal/events", content=body, headers=HEADERS)).is_success
+        first = await client.get("/audit/tenant?limit=1", headers=gateway(org_a))
+        rest = await client.get(
+            f"/audit/tenant?cursor={first.json()['next_cursor']}", headers=gateway(org_a)
+        )
+        # tenant_id na query é ignorado: quem manda é o header injetado
+        forged = await client.get(f"/audit/tenant?tenant_id={org_b}", headers=gateway(org_a))
+        return first.json(), rest.json(), forged.json()
+
+    first, rest, forged = asyncio.run(_with_client(scenario))
+
+    assert [i["id"] for i in first["items"]] == [3]
+    assert [i["id"] for i in rest["items"]] == [1]
+    assert [i["id"] for i in forged["items"]] == [3, 1]

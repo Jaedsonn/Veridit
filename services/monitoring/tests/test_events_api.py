@@ -289,6 +289,7 @@ async def test_get_returns_the_stored_event(
                 "service": "auth",
                 "action": "auth.user.registered",
                 "outcome": "success",
+                "tenant_id": None,
                 "actor_id": 42,
                 "actor_ip": "203.0.113.7",
                 "request_id": "3f2b8c1e-8a4e-4a39-9a2b-1f1e0c9d7a55",

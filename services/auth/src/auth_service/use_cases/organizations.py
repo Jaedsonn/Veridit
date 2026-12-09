@@ -15,7 +15,7 @@ durante I/O. Ela nunca leva e-mail, CNPJ nem nome, só ids e papéis.
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
 from pydantic import JsonValue
 
@@ -138,7 +138,14 @@ class _AuditedUseCase:
         metadata: dict[str, JsonValue],
         now: datetime,
         ctx: RequestContext,
+        in_tenant: bool = True,
     ) -> None:
+        # O tenant do evento é a organização, não o tenant ativo do ator (que pode ser o pessoal).
+        # Sem organização (criação recusada) ou de quem não é membro (`in_tenant=False`), o id vem
+        # da URL ou do corpo e qualquer um poderia gravar na trilha alheia: herda o tenant do ator
+        tenant: dict[str, Any] = {}
+        if in_tenant and organization_id is not None:
+            tenant["tenant_id"] = organization_id
         await self._audit.record(
             AuditEvent(
                 occurred_at=now,
@@ -151,6 +158,7 @@ class _AuditedUseCase:
                 resource_type="organization",
                 resource_id=None if organization_id is None else str(organization_id),
                 metadata=metadata,
+                **tenant,
             )
         )
 
@@ -254,8 +262,10 @@ class _MembershipMutation(_AuditedUseCase):
             # Solta os locks antes de auditar
             await self._orgs.rollback()
             metadata: dict[str, JsonValue]
+            in_tenant = True
             if isinstance(exc, OrganizationNotFoundError):
                 action, metadata = ACCESS_DENIED, {"reason": "not_member"}
+                in_tenant = False
             elif isinstance(exc, _AUDITED_REFUSALS):
                 metadata = {"reason": exc.code, **refusal_metadata}
             else:
@@ -268,6 +278,7 @@ class _MembershipMutation(_AuditedUseCase):
                 metadata=metadata,
                 now=now,
                 ctx=ctx,
+                in_tenant=in_tenant,
             )
             raise
 

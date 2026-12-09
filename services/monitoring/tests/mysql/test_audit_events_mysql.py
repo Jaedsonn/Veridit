@@ -99,6 +99,9 @@ def migrated(monkeypatch: pytest.MonkeyPatch) -> Iterator[Config]:
         "UNIQUE KEY `uq_audit_events_hash` (`hash`)",
         "KEY `ix_audit_events_actor_id_id` (`actor_id`,`id`)",
         "KEY `ix_audit_events_resource_type_resource_id` (`resource_type`,`resource_id`)",
+        "`tenant_id` bigint DEFAULT NULL",
+        "KEY `ix_audit_events_tenant_id_occurred_at` (`tenant_id`,`occurred_at`)",
+        "KEY `ix_audit_events_tenant_id_id` (`tenant_id`,`id`)",
         "ENGINE=InnoDB",
     ],
 )
@@ -336,3 +339,65 @@ def test_resends_waiting_on_a_rolled_back_insert_survive_the_deadlock(migrated: 
 
     assert results == [False, False, True]
     assert count == 1
+
+
+def test_tenant_column_is_readable_by_the_writer_and_still_append_only(migrated: Config) -> None:
+    """O GRANT da 0001 é por tabela: a coluna nova entra no SELECT e no INSERT, sem UPDATE"""
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(INSERT_EVENT)
+        cur.execute("SELECT tenant_id FROM audit_events")
+        assert cur.fetchone() == (None,)
+        cur.execute(
+            "INSERT INTO audit_events (event_id, occurred_at, service, action, outcome, tenant_id,"
+            " prev_hash, hash) VALUES (UUID(), NOW(6), 'auth', 'auth.membership.added', 'success',"
+            " 1000000000000007, REPEAT('0', 64), REPEAT('b', 64))"
+        )
+        cur.execute("SELECT tenant_id FROM audit_events WHERE tenant_id IS NOT NULL")
+        assert cur.fetchone() == (1000000000000007,)
+        with pytest.raises(pymysql.err.OperationalError) as exc:
+            cur.execute("UPDATE audit_events SET tenant_id = 1")
+        assert exc.value.args[0] == TABLE_ACCESS_DENIED
+
+
+def test_tenant_trail_cursor_query_is_served_by_the_id_index(migrated: Config) -> None:
+    """O índice (tenant_id, id) atende a página com cursor por varredura reversa, sem filesort
+
+    FORCE INDEX porque a escolha do otimizador depende das estatísticas (tenant pequeno prefere
+    o (tenant_id, occurred_at) com filesort de poucas linhas): aqui se prova o que o índice entrega
+    """
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("SET SESSION cte_max_recursion_depth = 5000")
+        cur.execute(
+            "INSERT INTO audit_events (event_id, occurred_at, service, action, outcome, tenant_id,"
+            " prev_hash, hash) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n"
+            " WHERE i < 5000) SELECT UUID(), NOW(6) - INTERVAL i SECOND, 'auth',"
+            " 'auth.membership.added', 'success', 1000000000000000 + (i % 50), REPEAT('0', 64),"
+            " SHA2(i, 256) FROM n"
+        )
+        cur.execute("ANALYZE TABLE audit_events")
+        cur.fetchall()
+        cur.execute(
+            "EXPLAIN SELECT * FROM audit_events FORCE INDEX (ix_audit_events_tenant_id_id)"
+            " WHERE tenant_id = 1000000000000007"
+            " AND id < 4000 ORDER BY id DESC LIMIT 51"
+        )
+        row = cur.fetchone()
+        assert row is not None
+        explain = " ".join(str(c) for c in row)
+
+    assert "ix_audit_events_tenant_id_id" in explain
+    assert "filesort" not in explain.lower()
+
+
+def test_downgrade_to_0002_drops_the_tenant_column_and_indexes(migrated: Config) -> None:
+    command.downgrade(migrated, "0002")
+
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("SHOW CREATE TABLE audit_events")
+        ddl = cur.fetchone()[1]  # type: ignore[index]
+
+    assert "tenant_id" not in ddl
+    # A cadeia do #34 continua de pé
+    assert "uq_audit_events_hash" in ddl
+    assert "ix_audit_events_actor_id_id" in ddl
+    command.upgrade(migrated, "head")

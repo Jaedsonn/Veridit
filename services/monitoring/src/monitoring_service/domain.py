@@ -18,6 +18,7 @@ class StoredAuditEvent:
     service: str
     action: str
     outcome: AuditOutcome
+    tenant_id: int | None
     actor_id: int | None
     actor_ip: str | None
     request_id: UUID | None
@@ -50,6 +51,7 @@ class AuditEventFilter:
     """Janela semiaberta [occurred_from, occurred_to) para janelas vizinhas não repetirem evento"""
 
     actor_id: int | None = None
+    tenant_id: int | None = None
     action: str | None = None
     resource_type: str | None = None
     resource_id: str | None = None

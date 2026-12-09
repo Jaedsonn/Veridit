@@ -167,6 +167,15 @@ ROUTES: Final[tuple[Route, ...]] = (
     Route("/api/verify", "storage", "/verify", public=True, rate_limits=(VERIFY_LIMIT,)),
     # Histórico do próprio usuário (RF20, #34); o monitoring filtra pelo X-User-Id
     Route("/api/audit/me", "monitoring", "/audit/me", public=False, methods=frozenset({"GET"})),
+    # Trilha da organização ativa (RF20, #110): o monitoring exige members:manage (admin) e usa o
+    # tenant injetado pelo gateway, nunca um da query
+    Route(
+        "/api/audit/tenant",
+        "monitoring",
+        "/audit/tenant",
+        public=False,
+        methods=frozenset({"GET"}),
+    ),
     Route(
         "/api/credits",
         "payment",

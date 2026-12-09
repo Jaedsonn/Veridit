@@ -311,7 +311,7 @@ erDiagram
   }
 ```
 
-`audit_events.tenant_id` diz em qual tenant a ação aconteceu e `actor_id`, quem agiu. Fica nulo nos eventos sem tenant (cadastro, login antes de escolher o contexto). Como as duas colunas são referências lógicas a outro banco, não há FK (ADR-015).
+`audit_events.tenant_id` diz em qual tenant a ação aconteceu e `actor_id`, quem agiu. Fica nulo nos eventos sem tenant (cadastro, login, falhas sem sessão) e nos produzidos fora de uma requisição (§15). Nos eventos de organização e de membros, o `tenant_id` é a **organização** (o tenant ativo do ator ainda pode ser o pessoal); no `auth.session.context_switched`, o tenant de destino. Como as duas colunas são referências lógicas a outro banco, não há FK (ADR-015).
 
 ## 5. Modelo físico da Sprint 1 (DDL final)
 
@@ -521,13 +521,16 @@ CREATE TABLE audit_events (
   metadata      JSON        NULL,
   prev_hash     CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   hash          CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  tenant_id     BIGINT      NULL,   -- 0003 (#110): última coluna, ADD COLUMN ... ALGORITHM=INSTANT
   CONSTRAINT pk_audit_events PRIMARY KEY (id),
   CONSTRAINT uq_audit_events_event_id UNIQUE (event_id),
   CONSTRAINT uq_audit_events_hash UNIQUE (hash),
   INDEX ix_audit_events_actor_id_occurred_at (actor_id, occurred_at),
   INDEX ix_audit_events_action_occurred_at (action, occurred_at),
   INDEX ix_audit_events_actor_id_id (actor_id, id),
-  INDEX ix_audit_events_resource_type_resource_id (resource_type, resource_id)
+  INDEX ix_audit_events_resource_type_resource_id (resource_type, resource_id),
+  INDEX ix_audit_events_tenant_id_occurred_at (tenant_id, occurred_at),   -- 0003 (#110)
+  INDEX ix_audit_events_tenant_id_id (tenant_id, id)                       -- 0003 (#110)
 );
 
 -- Cabeça da cadeia (#34): uma linha só, criada pela migration 0002
@@ -550,10 +553,13 @@ CREATE TABLE audit_chain_head (
 | `actor_id` | BIGINT | sim | — | `veriditi.users.id` lógico; `NULL` = anônimo ou sistema | não |
 | `actor_ip` | VARCHAR(45) | sim | — | IP de origem | **sim** |
 | `request_id` | CHAR(36) ascii | sim | — | Correlação com os logs da aplicação (`X-Request-ID`) | não |
+| `tenant_id` | BIGINT | sim | — | Em qual tenant a ação ocorreu (`tenants.id` lógico, sem FK: ADR-015); `NULL` = sem tenant (migration `0003`, #110). O `AuditEvent` da lib o herda do tenant ativo da requisição (`get_current_user`); o produtor que age sobre outro tenant o passa explícito. Nunca vem do corpo de uma rota de leitura | não |
 | `metadata` | JSON | sim | — | Nunca guarda senha, token ou código: o valor de toda chave sensível, em qualquer nível, vira `[redacted]` pelo `veriditi_common.logging.redact` (a mesma regra `is_sensitive_key` dos logs) e a chave fica. `{}` é gravado como NULL e NULL volta como `{}` na API. No model, o atributo Python se chama `metadata_`, porque `metadata` é reservado no SQLAlchemy declarativo | depende |
 
 **Cadeia de hash (#34, migration `0002`).** `hash = SHA-256(prev_hash || JSON canônico)`, com o primeiro evento encadeado em 64 zeros. O JSON canônico (`monitoring_service/chain.py`) tem todas as colunas menos o `id`, chaves ordenadas, datas em UTC com microssegundos, `{}` igual a NULL e números com ponto flutuante em 15 dígitos significativos (o JSON do MySQL devolve o double com 16, e a cadeia sã não pode quebrar por arredondamento).
 
+- **`tenant_id` no hash (#110).** O JSON canônico inclui `tenant_id` **só quando não é nulo**: com tenant nulo a chave é omitida. Assim os eventos gravados antes da `0003` (e os sem tenant) mantêm o mesmo JSON e o mesmo hash, e continuam verificando sem reencadear; já pôr, tirar ou trocar o tenant de um evento muda o JSON e quebra o hash dele, apontado pelo `verify-chain` no `id` certo (testes em SQLite e no MySQL, `test_root_tampering_breaks_the_verification`). Gravar `"tenant_id": null` mudaria o hash de toda a trilha antiga.
+- **Trilha do tenant (#110).** `GET /audit/tenant` (pelo gateway, `GET /api/audit/tenant`) exige `members:manage` (só `admin`; `member` recebe 403) e lista os eventos do tenant do contexto injetado pelo gateway, mais recentes primeiro, com cursor por `id` (`ix_audit_events_tenant_id_id`) e `actor_id` em cada item, sem `metadata`, e-mail nem nome. Um `tenant_id` na query é ignorado (IDOR). `GET /internal/events` ganha o filtro `tenant_id`. `GET /audit/me` não mudou: eventos do usuário em qualquer tenant.
 - **Inserção serializada**: na mesma transação, `SELECT … FROM audit_chain_head WHERE id = 1 FOR UPDATE`, `INSERT` com `prev_hash = last_hash` e `UPDATE audit_chain_head SET last_event_id, last_hash`. Travar o último evento não bastaria: duas transações esperando a mesma linha encadeariam no mesmo hash. Teste com 20 eventos simultâneos em `services/monitoring/tests/mysql/test_hash_chain_mysql.py`.
 - **Verificação**: percorre por `id` em lotes de 500. `prev_hash` diferente do hash anterior aponta evento alterado ou apagado antes dele; hash recalculado diferente aponta o próprio evento alterado; a cabeça diferente do último evento aponta o fim cortado. Os três casos são provados com o `root` do MySQL.
 - **Âncora**: o `make audit-anchor` publica o hash do último evento fora do banco (log e e-mail). Quem reescrever a trilha inteira recalculando os hashes ainda diverge das âncoras já enviadas.
@@ -1072,7 +1078,7 @@ evidences:      + tenant_id BIGINT NOT NULL, + created_by_user_id BIGINT NOT NUL
 evidence_files: sem tenant_id: herda o tenant da prova pelo evidence_id (FK para evidences)
                 INDEX ix_evidence_files_sha256 (sha256)   -- EXCEÇÃO: verificação pública sem tenant (RF17)
 -- monitoring (#110), sobre §5.5: monitoring 0003
-audit_events:   + tenant_id BIGINT NULL, INDEX ix_audit_events_tenant_id_occurred_at (tenant_id, occurred_at)
+audit_events:   + tenant_id BIGINT NULL, INDEX ix_audit_events_tenant_id_occurred_at (tenant_id, occurred_at), INDEX ix_audit_events_tenant_id_id (tenant_id, id)
 ```
 
 Exceções à regra, justificadas:
@@ -1120,7 +1126,8 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | PK `(organization_id, user_id)` de `organization_memberships` | Lock da organização antes de mudar membros: `SELECT … WHERE organization_id = :o ORDER BY user_id FOR UPDATE` (§5.14); também a lista de membros | #104 |
 | `ix_refresh_tokens_tenant_id_user_id` | Remover membro revoga as sessões dele no tenant: `UPDATE refresh_tokens … WHERE tenant_id = :t AND user_id = :u AND revoked_at IS NULL`; também serve à FK | #104, #105 |
 | `uq_organizations_cnpj` | Criar organização: o INSERT; a violação vira `409 cnpj_already_registered` sem SELECT prévio | #103, #104 |
-| `ix_audit_events_tenant_id_occurred_at` | Trilha do tenant: `WHERE tenant_id = :t AND occurred_at >= :from AND occurred_at < :to` | #110 |
+| `ix_audit_events_tenant_id_occurred_at` | Trilha do tenant por período: `GET /internal/events?tenant_id=&from=&to=`: `WHERE tenant_id = :t AND occurred_at >= :from AND occurred_at < :to` | #110 |
+| `ix_audit_events_tenant_id_id` | Trilha do tenant paginada (`GET /api/audit/tenant`): `WHERE tenant_id = :t [AND id < :cursor] ORDER BY id DESC LIMIT :n`: o índice atende a página com cursor por varredura reversa, sem filesort (provado no MySQL com `FORCE INDEX`, `test_tenant_trail_cursor_query_is_served_by_the_id_index`). O otimizador escolhe por estatística: com tenant pequeno (centenas de linhas), com ou sem cursor, pode preferir o `(tenant_id, occurred_at)` com filesort das linhas dele (poucas); num tenant grande ele varre a PK ou este índice para trás, medido com 100 mil linhas. Existe ao lado do `(tenant_id, occurred_at)` porque a ordem e o cursor são por `id` (a mesma razão do `ix_audit_events_actor_id_id`, #34); o outro serve ao filtro por janela | #110 |
 | `uq_evidences_capture_id` | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27 |
 | `uq_captures_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :u AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada (e estorna o 2º débito) | #29 |
 | `ix_captures_user_id_requested_at_id` | Capturas do usuário, mais recentes primeiro, com cursor `(requested_at, id)` | #29 |
@@ -1309,7 +1316,7 @@ Demanda de organizações (ADR-026, ADR-027; plano do #100):
 | auth | `0012` | `0011` | #105 | contract: cria o tenant pessoal de quem tem token sem tenant, preenche `tenant_id = user_id` e torna `refresh_tokens.tenant_id` `NOT NULL`, sem DELETE nem DROP. O `ALTER` roda com `foreign_key_checks = 0` só na sessão da migration (o MySQL recusa o `MODIFY` de coluna com FK, erro 1832). Downgrade volta a aceitar NULL. Exige o código da #103 ou mais novo no ar, que já grava o tenant |
 | payment | `0004` | `0003` | #107 | `tenant_id` NULL → backfill `tenant_id = user_id` → NOT NULL; `credit_ledger.user_id` → `actor_user_id`; troca de PK, UNIQUE e índices (§5.15); FKs que saem; teste de contagem de linhas e de saldo |
 | payment | `0005` | `0004` | #101/#107 | `PARTITION BY` (se o #101 separar) |
-| monitoring | `0003` | `0002` | #110 | `audit_events.tenant_id` NULL + índice (a `0002` é a cadeia de hash do #34) |
+| monitoring | `0003` | `0002` | #110 | `audit_events.tenant_id` BIGINT NULL (`ALGORITHM=INSTANT`, sem default) + `ix_audit_events_tenant_id_occurred_at` e `ix_audit_events_tenant_id_id`; sem GRANT novo (o de tabela já cobre a coluna). O downgrade remove os índices e a coluna. A `0002` é a cadeia de hash do #34 |
 | capture | `0004` | `0003` | #109 | `captures`: `tenant_id` e `created_by_user_id` NULL → backfill `= user_id` → NOT NULL; troca de UNIQUE e índice (§5.15) |
 | storage | `0003` | `0002` | #109 | `evidences`: `tenant_id` e `created_by_user_id` NULL → backfill `= user_id` → NOT NULL; troca de índice (§5.15) |
 
@@ -1439,6 +1446,12 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
   - **Papéis e autoria:** só `admin` e `member` (ADR-026, decisão de 2026-12-06; ENUM de dois valores na §5.14). Quem não é membro aparece como `created_by_user_id` sem erro no banco: o papel e o vínculo são conferidos no código (#102, #109).
   - **Faturamento da PJ:** `orders` só guarda `billing_cpf_masked` (14 caracteres, máscara de CPF). A compra de uma organização precisa do CNPJ e da razão social no documento fiscal. **Adiado** para #107/#108.
   - **Sem cliente e processo:** não há entidade para o cliente do advogado nem para o número do processo (CNJ), e toda prova do tenant fica visível a todos os membros, mesmo com o sigilo profissional entre clientes de um escritório. Decisão de produto: vale uma `matters` por tenant, com visibilidade por prova?
+- **Tenant nos eventos de auditoria (#110):**
+  - **Rollout:** um produtor novo que envia `tenant_id` a um monitoring ainda antigo recebe `422` (`extra="forbid"`) e o evento cai no log de fallback (`audit_fallback=true`) durante o deploy. Aceito; subir o monitoring (migration `0003`) antes dos produtores evita a janela.
+  - **Fora de requisição:** o worker de captura e o webhook do PIX não têm `CurrentUser`, então os eventos deles saem com `tenant_id` nulo até as #108 e #109 passarem o tenant explicitamente. Até lá, a trilha do tenant não mostra esses eventos.
+  - **Recusas não entram na trilha alheia:** `auth.organization.access_denied` e a recusa do `auth.session.context_switched` (`not_a_member`) usam um id vindo da URL ou do corpo de quem não é membro; gravá-lo como tenant deixaria qualquer pessoa escrever na trilha de outra organização. Esses eventos herdam o tenant ativo do ator. Consequência: o admin não vê as tentativas de acesso de estranhos.
+  - **Eventos antigos:** ficam com `tenant_id` nulo e não aparecem na trilha de nenhuma organização (não há backfill: mudaria o hash).
+  - **Defasagem do token:** o tenant do evento vem do access token (até 900 s), como o papel (#104, #105).
 - **Revisão do modelo**: o #41 pede revisão de pelo menos 1 pessoa de backend e 1 da equipe arquiteta. O desvio "banco central compartilhado" está na ADR-020.
 
 ## Como verificar

@@ -269,6 +269,8 @@ async def test_switches_to_the_organization_and_back(
     _assert_personal(token_issuer, bruno.access, world.bruno.id)
     assert await _tokens(db, world.bruno.id) == [(world.bruno.id, None)]
     events = _events(audit, SWITCHED)
+    # O tenant do evento é o de destino
+    assert [e.tenant_id for e in events] == [world.org, world.bruno.id]
     assert [(e.outcome.value, e.actor_id, e.resource_id, e.metadata) for e in events] == [
         (
             "success",
@@ -319,6 +321,8 @@ async def test_not_a_member_answers_the_same_for_every_target(
     assert [(e.outcome.value, e.metadata) for e in events] == [
         ("failure", {"reason": "not_a_member"})
     ] * 4
+    # A recusa não grava no tenant pedido (o id veio do corpo): fica no tenant ativo da pessoa
+    assert {e.tenant_id for e in events} == {carla.id}
 
 
 @pytest.mark.parametrize(

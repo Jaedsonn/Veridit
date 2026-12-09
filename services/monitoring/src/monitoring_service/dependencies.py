@@ -9,6 +9,7 @@ from monitoring_service.ports import AuditEventRepository
 from monitoring_service.use_cases.ingest_event import IngestAuditEvent
 from monitoring_service.use_cases.list_events import ListAuditEvents
 from monitoring_service.use_cases.my_activity import ListMyActivity
+from monitoring_service.use_cases.tenant_activity import ListTenantActivity
 from monitoring_service.use_cases.verify_chain import VerifyChain
 
 
@@ -54,3 +55,10 @@ def get_list_my_activity(events: AuditEventRepositoryDep) -> ListMyActivity:
 
 
 MyActivityDep = Annotated[ListMyActivity, Depends(get_list_my_activity)]
+
+
+def get_list_tenant_activity(events: AuditEventRepositoryDep) -> ListTenantActivity:
+    return ListTenantActivity(events)
+
+
+TenantActivityDep = Annotated[ListTenantActivity, Depends(get_list_tenant_activity)]

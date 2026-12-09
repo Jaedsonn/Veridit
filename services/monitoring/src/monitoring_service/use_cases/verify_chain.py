@@ -25,6 +25,7 @@ def recompute(event: StoredAuditEvent) -> str:
             resource_type=event.resource_type,
             resource_id=event.resource_id,
             metadata=event.metadata,
+            tenant_id=event.tenant_id,
         ),
     )
 

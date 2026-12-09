@@ -6,6 +6,7 @@ from pydantic import (
     AwareDatetime,
     BaseModel,
     ConfigDict,
+    Field,
     JsonValue,
 )
 
@@ -18,6 +19,8 @@ class AuditEventIn(AuditEvent):
     event_id: UUID
     occurred_at: AwareDatetime
     request_id: UUID | None
+    # Nulo explícito: sem isto herdaria o tenant da requisição do próprio POST /internal/events
+    tenant_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
 
 
 class AcceptedResponse(BaseModel):
@@ -36,6 +39,7 @@ class AuditEventOut(BaseModel):
     service: str
     action: str
     outcome: AuditOutcome
+    tenant_id: int | None
     actor_id: int | None
     actor_ip: str | None
     request_id: UUID | None
@@ -75,6 +79,17 @@ class ActivityOut(BaseModel):
     resource_id: str | None
 
 
+class TenantActivityOut(ActivityOut):
+    """Trilha da organização: quem agiu vem só como id (sem e-mail nem nome), o resto é igual"""
+
+    actor_id: int | None
+
+
 class ActivityPageOut(BaseModel):
     items: list[ActivityOut]
+    next_cursor: int | None
+
+
+class TenantActivityPageOut(BaseModel):
+    items: list[TenantActivityOut]
     next_cursor: int | None

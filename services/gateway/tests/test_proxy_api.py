@@ -101,7 +101,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 def test_routing_test_covers_the_whole_table() -> None:
     # Os 4 de /api/organizations são percorridos na seção 9
-    assert sum(len(r.methods) for r in ROUTES) == 33
+    assert sum(len(r.methods) for r in ROUTES) == 34
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -1002,6 +1002,34 @@ async def test_audit_me_reaches_monitoring_with_the_user(
 
 async def test_audit_me_requires_the_session(client: AsyncClient) -> None:
     assert (await client.get("/api/audit/me")).status_code == 401
+
+
+async def test_audit_tenant_sends_the_token_tenant_not_the_forged_one(
+    client: AsyncClient, monitoring_mock: respx.MockRouter, make_token: TokenFactory
+) -> None:
+    route = monitoring_mock.get("/audit/tenant").respond(
+        200, json={"items": [], "next_cursor": None}
+    )
+
+    resp = await client.get(
+        "/api/audit/tenant?cursor=10&tenant_id=1",
+        headers={**_bearer(make_token(tid=ORG, trole="admin")), "X-Tenant-Id": "1"},
+    )
+
+    assert resp.status_code == 200
+    sent = route.calls.last.request
+    assert sent.headers.get_list("x-tenant-id") == [str(ORG)]
+    assert sent.headers.get_list("x-tenant-role") == ["admin"]
+    assert sent.headers["X-Internal-Token"] == TOKEN
+
+
+async def test_audit_tenant_requires_the_session(
+    client: AsyncClient, monitoring_mock: respx.MockRouter
+) -> None:
+    route = monitoring_mock.get("/audit/tenant").respond(200, json={})
+
+    assert (await client.get("/api/audit/tenant", headers=FORGED_TENANT)).status_code == 401
+    assert not route.called
 
 
 async def test_evidence_download_streams_with_integrity_headers(

@@ -123,6 +123,7 @@ def test_public_and_protected_routes() -> None:
         "/api/orders",
         "/api/credits",
         "/api/audit/me",
+        "/api/audit/tenant",
         "/api/evidences",
         "/api/captures",
         "/api/organizations",
@@ -135,9 +136,10 @@ def test_table_does_not_reach_internal_services() -> None:
         assert "notification" not in route.path
         assert "monitoring" not in route.path
         assert "internal" not in route.upstream_path
-    # Do monitoring, só o histórico do próprio usuário e com sessão
+    # Do monitoring, só o histórico do usuário e a trilha do tenant, ambos com sessão
     assert [(r.path, r.public) for r in ROUTES if r.upstream == "monitoring"] == [
-        ("/api/audit/me", False)
+        ("/api/audit/me", False),
+        ("/api/audit/tenant", False),
     ]
 
 
