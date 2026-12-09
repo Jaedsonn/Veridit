@@ -275,8 +275,9 @@ ambiente implantado com dados a preservar (#17).
 Migrations que mudam o cadastro (ex.: a `0010` do auth, tenants da #103): rode
 `docker compose stop auth` antes do `auth-migrate` e suba o auth novo depois. Um
 cadastro feito pelo código antigo durante a migration fica sem tenant pessoal; o
-login e o refresh reparam isso sozinhos (auditoria `auth.tenant.personal_repaired`),
-mas parar o auth evita a janela.
+login repara isso sozinho (auditoria `auth.tenant.personal_repaired`), mas parar o
+auth evita a janela. A `0012` (#105) exige o auth da #103 ou mais novo, que já grava
+o tenant em cada sessão.
 
 `make down`, `make reset` e `make logs` funcionam mesmo com o `.env` antigo
 (o `.env.example` preenche só as senhas que faltam), para dar para derrubar o
@@ -827,6 +828,7 @@ ficam indisponíveis.
 | `/api/auth/password/forgot` | POST | pública | 10 por IP e 3 por e-mail (qualquer IP), por hora; o de IP vem antes e conta também o pedido que o de e-mail nega |
 | `/api/auth/password/reset` | POST | pública | 10 por IP por hora |
 | `/api/auth/logout` | POST | protegida | — |
+| `/api/auth/context` | POST | protegida | 30 por IP por minuto (troca de contexto, #105) |
 | `/api/me` | GET, PATCH | protegida | — |
 | `/api/organizations` (e `/{id}/members`, `/{id}/members/{user_id}`, `/{id}/leave`) | GET (prefixo) | protegida | — (upstream auth, #106) |
 | as mesmas | POST, PATCH, DELETE (prefixo) | protegida | 30 por IP por minuto, num bucket só para todas |
@@ -848,8 +850,7 @@ passa a ser agregado no `/health/ready`.
 
 O prefixo de `/api/organizations` repassa **qualquer** sufixo ao auth: uma rota nova sob
 `/organizations` no auth já nasce exposta na internet. É o único prefixo para o auth, e o
-`services/auth/tests/test_gateway_contract.py` falha se aparecer outro. O `/api/auth/context`
-(troca de contexto) ainda responde 404: a rota entra com o endpoint, na #105.
+`services/auth/tests/test_gateway_contract.py` falha se aparecer outro.
 
 **JWT.** Só RS256 com `JWT_PUBLIC_KEY`, exigindo `exp`, `iat`, `iss`
 (`JWT_ISSUER`), `aud` (`JWT_AUDIENCE`) e `sub`, com `JWT_LEEWAY_SECONDS` (10 s).
@@ -860,6 +861,18 @@ As claims `tid` (número inteiro) e `trole` (`admin` ou `member`) dizem o tenant
 mesma regra de consistência dos serviços (`build_tenant_context`). Um token **sem nenhuma das
 duas** (emitido antes da #105) vale como conta pessoal: `tenant_id = sub`, `admin`. Só uma delas,
 `null`, tipo errado, papel desconhecido, tenant pessoal alheio ou `sub` a partir de 10^15 dão 401.
+
+**Contexto ativo (#105).** O login abre a sessão na conta pessoal. Para trocar,
+`POST /api/auth/context` com `{"organization_id": <id>, "refresh_token": "<token>"}` (o próprio
+id do usuário volta à conta pessoal) responde `{access_token, token_type, expires_in}`. O
+`refresh_token` é obrigatório (sem ele, `422`): precisa ser da pessoa, da mesma sessão do access
+token (`sid`), estar vivo e no prazo, senão `401` igual para qualquer falha; ele não é rotacionado,
+então quem só tem o access token não o renova. Os refreshes seguintes ficam no tenant escolhido,
+com o papel atual do vínculo. Sem vínculo → `403 not_a_member`; sessão encerrada → `401`. Não chame
+o refresh e a troca ao mesmo tempo: depois que o refresh rotaciona, a troca com o token antigo dá
+`401`. Quem é removido da organização recebe `401` no
+próximo refresh daquela sessão. O `GET /api/me` traz `active_tenant` (`id`, `kind`, `role`) e
+`organizations`. O access token anterior vale até expirar (900 s).
 
 **Headers.** Do cliente só passam `Accept`, `Accept-Language`, `Content-Type`,
 `User-Agent`, `If-*` e `Range`, mais os que a rota declara em `extra_request_headers`

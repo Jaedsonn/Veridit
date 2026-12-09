@@ -38,7 +38,7 @@ from auth_service.models import (
     UserStatus,
     UserType,
 )
-from veriditi_common.tenancy import Role
+from veriditi_common.tenancy import MAX_TENANT_ID, Role, TenantScope
 
 _EMAIL_ADAPTER = TypeAdapter(EmailStr)
 _DIGITS_6_RE = re.compile(r"^\d{6}$")
@@ -336,6 +336,27 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=1)
 
 
+class SwitchContextRequest(BaseModel):
+    """`POST /auth/context` (#105): o próprio id volta à conta pessoal
+
+    O refresh token da sessão vai junto: só o access token não basta para renovar o access token.
+    """
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    # Estrito: número JSON, nunca "7" nem true
+    organization_id: Annotated[int, Field(strict=True, ge=1, le=MAX_TENANT_ID)]
+    refresh_token: str = Field(min_length=1, repr=False)
+
+
+class AccessTokenResponse(BaseModel):
+    """Só o access token: a troca de contexto não rotaciona o refresh (#105)"""
+
+    access_token: str
+    token_type: Literal["Bearer"] = "Bearer"
+    expires_in: int
+
+
 class LogoutRequest(BaseModel):
     """Contrato de entrada de `POST /auth/logout` ([S1-09], REQ 04)"""
 
@@ -398,6 +419,27 @@ class OabRegistrationRead(OabRead):
     verified_at: datetime | None
 
 
+class ActiveTenantRead(BaseModel):
+    """Tenant do access token da requisição (#105)"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: TenantScope
+    role: Role
+
+
+class ProfileOrganizationRead(BaseModel):
+    """Organização de que a pessoa é membro; sem CNPJ"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    legal_name: str
+    trade_name: str | None
+    role: Role
+
+
 class ProfileRead(BaseModel):
     """Contrato de saída de `GET /me` e `PATCH /me` ([S1-10], RF06; tipo, CPF e OAB na #60)"""
 
@@ -414,6 +456,8 @@ class ProfileRead(BaseModel):
     oab: OabRead | None
     mfa_enabled: bool
     oab_registrations: list[OabRegistrationRead]
+    active_tenant: ActiveTenantRead
+    organizations: list[ProfileOrganizationRead]
 
 
 class ProfileUpdate(BaseModel):

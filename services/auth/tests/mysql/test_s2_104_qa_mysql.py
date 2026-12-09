@@ -21,8 +21,8 @@ from auth_service.adapters.token_issuer import PyJwtTokenIssuer
 from auth_service.domain.errors import (
     CnpjAlreadyRegisteredError,
     DomainError,
+    InvalidRefreshTokenError,
     OrganizationNotFoundError,
-    RefreshTokenReuseDetectedError,
     TransientConflictError,
 )
 from auth_service.models import OrganizationMembership, RefreshToken, RevokeReason
@@ -390,26 +390,28 @@ async def test_refresh_after_removal_is_a_plain_401(
     assert "auth.session.refresh_reuse_detected" not in [e.action for e in h.audit.events]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RefreshTokenReuseDetectedError,
-    reason="remoção entre a leitura e a rotação do refresh vira reuso (latente até a #105)",
-)
 async def test_removal_during_refresh_is_not_reported_as_reuse(
     db: Database, token_issuer: PyJwtTokenIssuer
 ) -> None:
+    """A remoção entra logo depois da leitura do token. Desde a #105 ela não cabe mais entre o
+    lock do vínculo e a rotação: ali ela espera o refresh (test_s2_105_context_mysql.py)"""
     h = Harness(db)
-    x, y, org, raw, _, personal = await _sessions(h, token_issuer)
+    x, y, org, raw, org_token, personal = await _sessions(h, token_issuer)
 
     class RemovedMidway(SqlAlchemyRefreshTokenRepository):
-        async def rotate_token(self, **kwargs: Any) -> Any:
-            await h.remove(x, org, y)
-            return await super().rotate_token(**kwargs)
+        async def get_by_hash(self, token_hash: str) -> Any:
+            stored = await super().get_by_hash(token_hash)
+            if stored is not None and stored.revoked_at is None:
+                await h.remove(x, org, y)
+            return stored
 
-    try:
+    with pytest.raises(InvalidRefreshTokenError):
         await _refresh(h, token_issuer, raw, RemovedMidway)
-    finally:
-        print(f"\nsessão pessoal: {(await _reasons(h))[personal][1]}")
+
+    reasons = await _reasons(h)
+    assert reasons[org_token][1] is RevokeReason.MEMBERSHIP_REMOVED
+    assert reasons[personal][1] is None
+    assert "auth.session.refresh_reuse_detected" not in [e.action for e in h.audit.events]
 
 
 async def test_refresh_and_removal_in_parallel_leave_no_live_org_session(

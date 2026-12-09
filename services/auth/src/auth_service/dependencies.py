@@ -58,6 +58,7 @@ from auth_service.use_cases import (
     RequestPasswordReset,
     ResendVerificationCode,
     ResetPassword,
+    SwitchContext,
     UpdateProfile,
     VerifyEmail,
 )
@@ -425,6 +426,24 @@ def get_refresh_session_use_case(
     )
 
 
+def get_switch_context_use_case(
+    users: UserRepoDep,
+    refresh_tokens: RefreshRepoDep,
+    orgs: OrgRepoDep,
+    tokens: TokenIssuerDep,
+    audit: AuditLoggerDep,
+    clock: ClockDep,
+) -> SwitchContext:
+    return SwitchContext(
+        users=users,
+        refresh_tokens=refresh_tokens,
+        orgs=orgs,
+        tokens=tokens,
+        audit=audit,
+        clock=clock,
+    )
+
+
 def get_logout_user_use_case(
     refresh_tokens: RefreshRepoDep,
     tokens: TokenIssuerDep,
@@ -444,9 +463,14 @@ def get_profile_use_case(
     cpf_protector: CpfProtectorDep,
     mfa: MfaRepoDep,
     oab_registrations: OabRepoDep,
+    orgs: OrgRepoDep,
 ) -> GetProfile:
     return GetProfile(
-        users=users, cpf_protector=cpf_protector, mfa=mfa, oab_registrations=oab_registrations
+        users=users,
+        cpf_protector=cpf_protector,
+        mfa=mfa,
+        oab_registrations=oab_registrations,
+        orgs=orgs,
     )
 
 
@@ -457,6 +481,7 @@ def get_update_profile_use_case(
     cpf_protector: CpfProtectorDep,
     mfa: MfaRepoDep,
     oab_registrations: OabRepoDep,
+    orgs: OrgRepoDep,
 ) -> UpdateProfile:
     return UpdateProfile(
         users=users,
@@ -465,6 +490,7 @@ def get_update_profile_use_case(
         cpf_protector=cpf_protector,
         mfa=mfa,
         oab_registrations=oab_registrations,
+        orgs=orgs,
     )
 
 
@@ -623,6 +649,7 @@ __all__ = [
     "get_resend_code_use_case",
     "get_reset_password_use_case",
     "get_session",
+    "get_switch_context_use_case",
     "get_update_profile_use_case",
     "get_verify_email_use_case",
 ]

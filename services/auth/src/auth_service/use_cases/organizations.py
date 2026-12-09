@@ -60,12 +60,12 @@ MEMBER_REMOVED: Final = "auth.membership.removed"
 _AUDITED_REFUSALS: Final = (ForbiddenError, LastAdminError, UserNotFoundError, AlreadyMemberError)
 
 
-async def _retry_once[T](unit: Callable[[], Awaitable[T]]) -> T:
+async def retry_once[T](unit: Callable[[], Awaitable[T]]) -> T:
     """Repete a unidade inteira (a partir do lock) uma vez; o segundo deadlock sobe como `503`"""
     try:
         return await unit()
     except TransientConflictError as exc:
-        log.warning("organization_mutation_retried", db_errno=exc.db_errno)
+        log.warning("transaction_retried", db_errno=exc.db_errno)
         return await unit()
 
 
@@ -175,7 +175,7 @@ class CreateOrganization(_AuditedUseCase):
             return organization
 
         try:
-            organization = await _retry_once(unit)
+            organization = await retry_once(unit)
         except CnpjAlreadyRegisteredError:
             await self._record(
                 ORGANIZATION_CREATED,
@@ -249,7 +249,7 @@ class _MembershipMutation(_AuditedUseCase):
         ctx: RequestContext,
     ) -> T:
         try:
-            return await _retry_once(unit)
+            return await retry_once(unit)
         except DomainError as exc:
             # Solta os locks antes de auditar
             await self._orgs.rollback()
@@ -335,7 +335,7 @@ class AddMember(_MembershipMutation):
 
 
 class ChangeMemberRole(_MembershipMutation):
-    """Não revoga sessões: a #105 reconfere o papel no refresh. Mesmo papel não escreve"""
+    """Não revoga sessões: o refresh relê o papel do vínculo. Mesmo papel não escreve"""
 
     async def execute(self, cmd: ChangeMemberRoleCommand, ctx: RequestContext) -> MemberView:
         now = self._clock.now()

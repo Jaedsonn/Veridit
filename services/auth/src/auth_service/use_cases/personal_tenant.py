@@ -1,7 +1,7 @@
-"""Tenant pessoal da sessão (#103): lido no login e no refresh, reparado se faltar
+"""Tenant pessoal da sessão (#103): lido no login e reparado se faltar
 
-Módulo próprio porque o `SessionIssuer` (`use_cases/mfa.py`) e o `RefreshSession`
-(`use_cases/authenticate_user.py`) usam a mesma regra, e `authenticate_user` já importa `mfa`.
+O refresh não passa mais por aqui: com `refresh_tokens.tenant_id` NOT NULL (0012, #105), toda
+sessão já aponta para um tenant que existe.
 """
 
 from datetime import datetime

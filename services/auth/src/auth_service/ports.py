@@ -30,7 +30,7 @@ from auth_service.models import (
     UserType,
     VerificationPurpose,
 )
-from veriditi_common.tenancy import Role
+from veriditi_common.tenancy import Role, TenantContext
 
 
 @runtime_checkable
@@ -73,6 +73,7 @@ class TokenIssuer(Protocol):
         user_id: int,
         email: str,
         now: datetime,
+        tenant: TenantContext,
         session_id: uuid.UUID | None = None,
     ) -> str:
         """Emite um JWT RS256 assinado com as claims exigidas pelo API Gateway (#9)"""
@@ -256,7 +257,19 @@ class RefreshTokenRepository(Protocol):
         user_agent: str | None,
         now: datetime,
     ) -> RefreshTokenEntity | None:
-        """Revoga condicionalmente o token atual (`rotated`) e cria o sucessor na transação"""
+        """Revoga condicionalmente o token atual (`rotated`) e cria o sucessor na transação
+
+        `tenant_id` é o do sucessor e também a condição: se a sessão mudou de tenant depois da
+        leitura, nada é escrito. `None` = nada escrito, com a transação desfeita.
+        """
+
+    async def switch_tenant(
+        self, *, user_id: int, family_id: uuid.UUID, tenant_id: int, now: datetime
+    ) -> bool:
+        """Grava o tenant no refresh token vivo da sessão; **sem COMMIT** (#105)
+
+        `False` se a sessão não tem token vivo.
+        """
 
     async def revoke(
         self,
@@ -266,6 +279,12 @@ class RefreshTokenRepository(Protocol):
         revoked_at: datetime,
     ) -> None:
         """Revoga um refresh token específico"""
+
+    async def revoke_in_tenant(
+        self, token_id: int, *, tenant_id: int, reason: RevokeReason, revoked_at: datetime
+    ) -> bool:
+        """Revoga o token só se está vivo e ainda no `tenant_id` lido (COMMIT); `False` = não
+        revogou nada (#105)"""
 
     async def revoke_all_for_user(
         self,
@@ -513,6 +532,13 @@ class OrganizationRepository(Protocol):
 
         Devolve os vínculos atuais, ou `None` se a organização não existe. Toda decisão sobre
         papéis sai desta lista, nunca de uma leitura anterior.
+        """
+
+    async def lock_membership_shared(self, organization_id: int, user_id: int) -> Role | None:
+        """Trava a organização e o vínculo em modo compartilhado (`FOR SHARE`) até o fim da
+        transação e devolve o papel; `None` se a pessoa não é membro (#105)
+
+        Refreshes não se bloqueiam entre si; as mutações de membros (`lock_organization`) esperam.
         """
 
     async def members_with_users(self, organization_id: int) -> list[MemberView]:

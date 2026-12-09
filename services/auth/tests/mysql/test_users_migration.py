@@ -146,11 +146,13 @@ def test_revoke_reason_accepts_password_reset(migrated: Config) -> None:
 def test_downgrade_of_0005_keeps_revoked_sessions(migrated: Config) -> None:
     with _connect("auth_svc", AUTH_PASSWORD) as conn, conn.cursor() as cur:
         user_id = _insert_user(cur, "dg@example.com")
+        # Em head toda sessão tem tenant (0012)
+        cur.execute("INSERT INTO tenants (id, kind) VALUES (%s, 'person')", (user_id,))
         cur.execute(
-            "INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at, "
-            "revoked_at, revoke_reason) VALUES (%s, %s, %s, UTC_TIMESTAMP(6), "
+            "INSERT INTO refresh_tokens (user_id, tenant_id, token_hash, family_id, expires_at, "
+            "revoked_at, revoke_reason) VALUES (%s, %s, %s, %s, UTC_TIMESTAMP(6), "
             "UTC_TIMESTAMP(6), 'password_reset')",
-            (user_id, "b" * 64, "0" * 8 + "-0000-0000-0000-" + "0" * 12),
+            (user_id, user_id, "b" * 64, "0" * 8 + "-0000-0000-0000-" + "0" * 12),
         )
 
     command.downgrade(migrated, "0004")

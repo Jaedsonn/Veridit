@@ -7,6 +7,8 @@ from auth_service.use_cases.authenticate_user import (
     LogoutUser,
     RefreshCommand,
     RefreshSession,
+    SwitchContext,
+    SwitchContextCommand,
 )
 from auth_service.use_cases.oab_registrations import (
     AddOabRegistration,
@@ -65,6 +67,8 @@ __all__ = [
     "LogoutUser",
     "RefreshCommand",
     "RefreshSession",
+    "SwitchContext",
+    "SwitchContextCommand",
     "RegisterCommand",
     "RegisterUser",
     "RequestPasswordReset",

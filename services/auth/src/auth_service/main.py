@@ -41,6 +41,7 @@ from auth_service.domain.errors import (
     MfaAlreadyEnabledError,
     MfaLockedError,
     MfaSetupNotStartedError,
+    NotAMemberError,
     OabRegistrationConflictError,
     OrganizationNotFoundError,
     PersonalOrganizationError,
@@ -199,7 +200,8 @@ def _register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(ForbiddenError)
-    async def handle_forbidden_membership(_request: Request, exc: ForbiddenError) -> JSONResponse:
+    @app.exception_handler(NotAMemberError)
+    async def handle_forbidden_membership(_request: Request, exc: DomainError) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
             content={"detail": {"code": exc.code, "message": exc.message}},

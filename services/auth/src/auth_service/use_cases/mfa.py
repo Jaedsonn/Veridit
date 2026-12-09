@@ -49,6 +49,7 @@ from auth_service.ports import (
 from auth_service.use_cases.personal_tenant import personal_tenant
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 from veriditi_common.notifications import NotificationRequest, NotificationTemplate, Notifier
+from veriditi_common.tenancy import personal_context
 
 METHOD_TOTP: Final = "totp"
 METHOD_EMAIL: Final = "email"
@@ -84,11 +85,15 @@ class SessionIssuer:
         now: datetime,
         mfa_method: str | None = None,
     ) -> TokenPairResult:
-        # Sem troca de tenant ainda (#105): a sessão abre na conta pessoal
+        # Todo login abre na conta pessoal; trocar de tenant é o `SwitchContext` (#105)
         tenant_id = await personal_tenant(self._orgs, self._audit, user.id, now, ctx)
         family_id = uuid.uuid4()
         access_token = self._tokens.issue_access_token(
-            user_id=user.id, email=user.email, now=now, session_id=family_id
+            user_id=user.id,
+            email=user.email,
+            now=now,
+            tenant=personal_context(user.id),
+            session_id=family_id,
         )
         raw_refresh, refresh_hash = self._tokens.generate_refresh_token()
         await self._refresh_tokens.create(

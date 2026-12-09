@@ -11,7 +11,7 @@ import pyotp
 import pytest
 from auth_test_data import common_identity
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select
 
 from auth_service.adapters.clock import FakeClock
 from auth_service.adapters.cpf_protector import AesGcmCpfProtector
@@ -123,24 +123,6 @@ async def test_login_and_refresh_keep_the_session_tenant(
     assert refreshed.status_code == 200
     tenant_id = await _personal_tenant(db, user_id)
     assert await _session_tenants(db, user_id) == [tenant_id, tenant_id]
-
-
-async def test_refresh_of_a_token_without_tenant_falls_back_to_the_personal_one(
-    client: AsyncClient, notifier: InMemoryNotifier, db: Database
-) -> None:
-    """Token emitido entre a 0010 e o deploy do código (NULL até o contract da #105)"""
-    user_id = await _active_user(client, notifier, "ana@example.com")
-    tokens = await _login(client, "ana@example.com")
-    async with db.session_factory() as session:
-        stored = await session.scalar(select(RefreshToken).where(RefreshToken.user_id == user_id))
-        assert stored is not None
-        stored.tenant_id = None
-        await session.commit()
-
-    refreshed = await client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
-
-    assert refreshed.status_code == 200
-    assert await _session_tenants(db, user_id) == [None, await _personal_tenant(db, user_id)]
 
 
 async def test_login_repairs_a_missing_personal_tenant_and_audits(
@@ -362,11 +344,9 @@ async def _enroll_totp(client: AsyncClient, email: str, clock: FakeClock) -> str
 
 
 async def _drop_personal_tenant(db: Database, user_id: int) -> None:
-    """Simula o cadastro na janela do deploy da 0010: sem tenant pessoal e sessões sem tenant"""
+    """Simula o cadastro na janela do deploy da 0010: sem tenant pessoal e sem sessão"""
     async with db.session_factory() as session:
-        await session.execute(
-            update(RefreshToken).where(RefreshToken.user_id == user_id).values(tenant_id=None)
-        )
+        await session.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
         await session.execute(delete(PersonTenant).where(PersonTenant.user_id == user_id))
         await session.execute(delete(Tenant).where(Tenant.id == user_id))
         await session.commit()

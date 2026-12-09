@@ -38,6 +38,7 @@ PROTECTED = [
     ("GET", "/api/me"),
     ("POST", "/api/me/password"),
     ("POST", "/api/auth/logout"),
+    ("POST", "/api/auth/context"),
     ("POST", "/api/me/mfa/totp/setup"),
     ("POST", "/api/me/oab-registrations"),
 ]
@@ -69,6 +70,7 @@ def _login(email: str = "ana@exemplo.com") -> dict[str, Any]:
         ("POST", "/api/auth/password/forgot", "/auth/password/forgot", 202),
         ("POST", "/api/auth/password/reset", "/auth/password/reset", 204),
         ("POST", "/api/auth/logout", "/auth/logout", 204),
+        ("POST", "/api/auth/context", "/auth/context", 200),
         ("GET", "/api/me", "/me", 200),
         ("PATCH", "/api/me", "/me", 200),
         ("POST", "/api/me/password", "/me/password", 204),
@@ -99,7 +101,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 def test_routing_test_covers_the_whole_table() -> None:
     # Os 4 de /api/organizations são percorridos na seção 9
-    assert sum(len(r.methods) for r in ROUTES) == 32
+    assert sum(len(r.methods) for r in ROUTES) == 33
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])

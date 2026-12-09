@@ -82,8 +82,8 @@ class RefreshTokenEntity:
 
     id: int
     user_id: int
-    # Tenant da sessão (#103); NULL só em token anterior à migration 0010, até o contract (#105)
-    tenant_id: int | None
+    # Tenant ativo da sessão (#103, #105)
+    tenant_id: int
     token_hash: str
     family_id: uuid.UUID
     expires_at: datetime
@@ -140,6 +140,14 @@ class TokenPairResult:
 
     access_token: str
     refresh_token: str
+    expires_in: int
+
+
+@dataclass(frozen=True, slots=True)
+class AccessTokenResult:
+    """Access token novo sem rotacionar o refresh (troca de contexto, #105)"""
+
+    access_token: str
     expires_in: int
 
 

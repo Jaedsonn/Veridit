@@ -39,7 +39,7 @@ async def read_profile(
     current_user: CurrentUserDep,
     use_case: Annotated[GetProfile, Depends(get_profile_use_case)],
 ) -> ProfileRead:
-    user = await use_case.execute(current_user.id)
+    user = await use_case.execute(current_user.id, current_user.tenant)
     return ProfileRead.model_validate(user)
 
 
@@ -53,6 +53,7 @@ async def update_profile(
     user = await use_case.execute(
         UpdateProfileCommand(user_id=current_user.id, name=payload.name),
         ctx,
+        current_user.tenant,
     )
     return ProfileRead.model_validate(user)
 

@@ -35,7 +35,7 @@ from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.notifications import InMemoryNotifier
 from veriditi_common.security import get_current_user
-from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR
+from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR, personal_context
 
 from .conftest import TOKEN, gateway_headers
 
@@ -111,8 +111,9 @@ async def _user(db: Database, email: str) -> int:
 
 
 def _bearer(issuer: PyJwtTokenIssuer, user_id: int, email: str) -> dict[str, str]:
-    # O token de hoje, sem tid/trole (as claims só vêm na #105)
-    token = issuer.issue_access_token(user_id=user_id, email=email, now=datetime.now(UTC))
+    token = issuer.issue_access_token(
+        user_id=user_id, email=email, now=datetime.now(UTC), tenant=personal_context(user_id)
+    )
     return {"Authorization": f"Bearer {token}"}
 
 

@@ -4,6 +4,7 @@ from starlette.exceptions import HTTPException
 from gateway_service.domain import RateLimit, Route, Upstream
 from gateway_service.routes import (
     CAPTURE_LIMIT,
+    CONTEXT_LIMIT,
     FORGOT_EMAIL_LIMIT,
     FORGOT_IP_LIMIT,
     LOGIN_LIMIT,
@@ -113,6 +114,7 @@ def test_public_and_protected_routes() -> None:
 
     assert protected == {
         "/api/auth/logout",
+        "/api/auth/context",
         "/api/me",
         "/api/me/password",
         "/api/me/oab-registrations",
@@ -290,6 +292,15 @@ def test_organization_routes_reach_auth(
     assert match.route.rate_limits == limits
 
 
+def test_context_switch_reaches_auth_with_session_and_limit(table: RouteTable) -> None:
+    match = table.match("POST", "/api/auth/context")
+
+    assert (match.route.upstream, match.route.public) == ("auth", False)
+    assert match.upstream_path == "/auth/context"
+    assert match.route.rate_limits == (CONTEXT_LIMIT,)
+    assert _status(table, "GET", "/api/auth/context") == 405
+
+
 @pytest.mark.parametrize("path", ["/api/organizations", "/api/organizations/1/members/2"])
 def test_organizations_do_not_accept_put(table: RouteTable, path: str) -> None:
     with pytest.raises(HTTPException) as exc:
@@ -301,5 +312,3 @@ def test_organizations_do_not_accept_put(table: RouteTable, path: str) -> None:
 
 def test_organizations_prefix_stops_at_the_segment(table: RouteTable) -> None:
     assert _status(table, "GET", "/api/organizationsx") == 404
-    # O endpoint ainda não existe no auth (#105)
-    assert _status(table, "POST", "/api/auth/context") == 404

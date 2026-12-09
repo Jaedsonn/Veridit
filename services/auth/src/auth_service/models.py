@@ -256,9 +256,9 @@ class RefreshToken(Base):
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    # Tenant da sessão (#103): NULL só até o contract da #105
-    tenant_id: Mapped[int | None] = mapped_column(
-        BigInteger(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=True
+    # Tenant ativo da sessão (#103, #105); NOT NULL desde a 0012
+    tenant_id: Mapped[int] = mapped_column(
+        BigInteger(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
     )
     token_hash: Mapped[str] = mapped_column(HashHex(), unique=True, nullable=False)
     family_id: Mapped[uuid.UUID] = mapped_column(UUIDStr(), nullable=False)

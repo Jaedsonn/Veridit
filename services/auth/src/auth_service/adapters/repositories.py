@@ -557,12 +557,14 @@ class SqlAlchemyRefreshTokenRepository:
             update(RefreshToken)
             .where(
                 RefreshToken.id == current_token_id,
+                RefreshToken.tenant_id == tenant_id,
                 RefreshToken.revoked_at.is_(None),
                 RefreshToken.expires_at > now,
             )
             .values(revoked_at=now, revoke_reason=RevokeReason.ROTATED)
         )
-        result = await self._session.execute(revoke_stmt)
+        async with _deadlock_as_transient(self._session):
+            result = await self._session.execute(revoke_stmt)
         if int(result.rowcount or 0) != 1:  # type: ignore[attr-defined]
             await self._session.rollback()
             return None
@@ -580,9 +582,29 @@ class SqlAlchemyRefreshTokenRepository:
             created_at=now,
         )
         self._session.add(successor)
-        await self._session.commit()
+        async with _deadlock_as_transient(self._session):
+            await self._session.commit()
         await self._session.refresh(successor)
         return _to_refresh_entity(successor)
+
+    async def switch_tenant(
+        self, *, user_id: int, family_id: uuid.UUID, tenant_id: int, now: datetime
+    ) -> bool:
+        # ix_refresh_tokens_user_id_revoked_at: só as sessões vivas da pessoa são varridas
+        stmt = (
+            update(RefreshToken)
+            .where(
+                RefreshToken.user_id == user_id,
+                RefreshToken.family_id == family_id,
+                RefreshToken.revoked_at.is_(None),
+                RefreshToken.expires_at > now,
+            )
+            .values(tenant_id=tenant_id)
+        )
+        # rowcount = linhas casadas (CLIENT_FOUND_ROWS): repetir o mesmo tenant não vira 0
+        async with _deadlock_as_transient(self._session):
+            result = await self._session.execute(stmt)
+        return int(result.rowcount or 0) > 0  # type: ignore[attr-defined]
 
     async def revoke(
         self,
@@ -599,8 +621,26 @@ class SqlAlchemyRefreshTokenRepository:
             )
             .values(revoked_at=revoked_at, revoke_reason=reason)
         )
-        await self._session.execute(stmt)
-        await self._session.commit()
+        async with _deadlock_as_transient(self._session):
+            await self._session.execute(stmt)
+            await self._session.commit()
+
+    async def revoke_in_tenant(
+        self, token_id: int, *, tenant_id: int, reason: RevokeReason, revoked_at: datetime
+    ) -> bool:
+        stmt = (
+            update(RefreshToken)
+            .where(
+                RefreshToken.id == token_id,
+                RefreshToken.tenant_id == tenant_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=revoked_at, revoke_reason=reason)
+        )
+        async with _deadlock_as_transient(self._session):
+            result = await self._session.execute(stmt)
+            await self._session.commit()
+        return int(result.rowcount or 0) > 0  # type: ignore[attr-defined]
 
     async def revoke_all_for_user(
         self,
@@ -1273,6 +1313,26 @@ class SqlAlchemyOrganizationRepository:
                 .with_for_update()
             )
         return [MembershipEntity(user_id=user_id, role=role) for user_id, role in rows]
+
+    async def lock_membership_shared(self, organization_id: int, user_id: int) -> Role | None:
+        # Mesma ordem do lock_organization (raiz, depois vínculo): sem ciclo com as mutações
+        async with _deadlock_as_transient(self._session):
+            root = await self._session.scalar(
+                select(Organization.tenant_id)
+                .where(Organization.tenant_id == organization_id)
+                .with_for_update(read=True)
+            )
+            if root is None:
+                return None
+            # Só a coluna, em leitura travada: vê o último COMMIT, não o snapshot
+            return await self._session.scalar(
+                select(OrganizationMembership.role)
+                .where(
+                    OrganizationMembership.organization_id == organization_id,
+                    OrganizationMembership.user_id == user_id,
+                )
+                .with_for_update(read=True)
+            )
 
     async def members_with_users(self, organization_id: int) -> list[MemberView]:
         stmt = (
