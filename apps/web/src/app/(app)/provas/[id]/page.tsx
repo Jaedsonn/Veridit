@@ -1,0 +1,112 @@
+import { notFound, redirect } from "next/navigation";
+import { Suspense } from "react";
+
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { buttonClasses } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
+import { Spinner } from "@/components/ui/spinner";
+import { UUID, evidenceDate, evidenceFile, evidenceTitle, fileLabel, type EvidenceDetail } from "@/lib/evidence";
+import { getEvidence } from "@/lib/evidence-api";
+import { gatewayFetch } from "@/lib/gateway";
+import type { Member } from "@/lib/organizations";
+import { getCurrentUser, type Profile } from "@/lib/user";
+
+import { CopyHash } from "./copy-hash";
+
+function Preview({ proof }: { proof: EvidenceDetail }) {
+  if (proof.kinds.includes("video")) {
+    return (
+      <video controls preload="metadata" className="w-full rounded-2 border border-border-1"
+        src={evidenceFile(proof.evidence_id, "video", true)} aria-label="Gravação da página" />
+    );
+  }
+  if (proof.kinds.includes("screenshot")) {
+    // eslint-disable-next-line @next/next/no-img-element -- o BFF exige o cookie da pessoa
+    return <img src={evidenceFile(proof.evidence_id, "screenshot", true)} alt={`Captura de ${proof.url}`}
+      className="max-h-[32rem] w-full rounded-2 border border-border-1 object-contain object-top" />;
+  }
+  return null;
+}
+
+async function authorName(proof: EvidenceDetail, user: Profile): Promise<string> {
+  if (user.id === proof.created_by_user_id) return user.name;
+  if (user.active_tenant.kind === "organization") {
+    const members = await gatewayFetch<Member[]>(`/api/organizations/${user.active_tenant.id}/members`);
+    if (members.ok) {
+      const author = members.data.find((member) => member.user_id === proof.created_by_user_id);
+      if (author) return author.name;
+    }
+  }
+  return `Usuário #${proof.created_by_user_id}`;
+}
+
+async function EvidenceDetailContent({ params }: {
+  params: PageProps<"/provas/[id]">["params"];
+}) {
+  const { id } = await params;
+  if (!UUID.test(id)) notFound();
+  const [result, user] = await Promise.all([getEvidence(id), getCurrentUser()]);
+  if (!result.ok) {
+    if (result.error.status === 401) redirect("/sessao/expirada");
+    if (result.error.status === 404) notFound();
+    return <Alert tone="error">{result.error.message}</Alert>;
+  }
+  const proof = result.data;
+  const author = await authorName(proof, user);
+
+  return (
+    <>
+      <PageHeader
+        title={evidenceTitle(proof)}
+        description={<span className="break-all">{proof.url}</span>}
+        meta={<Badge variant="success">Concluída</Badge>}
+        back={{ href: "/provas", label: "Minhas provas" }}
+        actions={<a className={buttonClasses()} href={evidenceFile(id, "package")}>Baixar pacote (.zip)</a>}
+      />
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
+        <Card className="flex flex-col gap-4">
+          <CardHeader title="Prévia" />
+          <Preview proof={proof} />
+          <div className="flex flex-wrap gap-2">
+            {proof.files.map((file) => (
+              <a key={file.kind} href={evidenceFile(id, file.kind)} className={buttonClasses("secondary")}>
+                Baixar {fileLabel[file.kind].toLowerCase()}
+              </a>
+            ))}
+          </div>
+        </Card>
+        <Card className="flex flex-col gap-5">
+          <CardHeader title="Dados do registro" />
+          <dl className="grid gap-3 text-sm">
+            {Object.entries({
+              Identificador: id,
+              Responsável: author,
+              Início: evidenceDate(proof.started_at),
+              Fim: evidenceDate(proof.finished_at),
+              "Retenção até": evidenceDate(proof.retention_until),
+              Imagens: proof.images,
+              Vídeos: proof.videos,
+              Tipos: proof.kinds.map((kind) => fileLabel[kind]).join(", "),
+            }).map(([label, value]) => (
+              <div key={label}><dt className="font-semibold">{label}</dt><dd className="break-words text-body-sm">{value}</dd></div>
+            ))}
+          </dl>
+          <div className="flex flex-col gap-2">
+            <h3 className="font-bold">SHA-256 da prova</h3>
+            <CopyHash hash={proof.manifest_sha256} />
+          </div>
+        </Card>
+      </div>
+    </>
+  );
+}
+
+export default function ProvaPage(props: PageProps<"/provas/[id]">) {
+  return (
+    <div className="flex flex-col gap-6">
+      <Suspense fallback={<Spinner label="Carregando prova" />}><EvidenceDetailContent {...props} /></Suspense>
+    </div>
+  );
+}
