@@ -8,7 +8,7 @@ const copiedHeaders = ["content-type", "content-disposition", "x-content-sha256"
 
 export async function GET(request: NextRequest, context: RouteContext<"/provas/[id]/arquivos/[item]">) {
   const { id, item } = await context.params;
-  if (!UUID.test(id) || (!files.has(item) && item !== "package")) {
+  if (!UUID.test(id) || (!files.has(item) && item !== "package" && item !== "report")) {
     return new Response("Arquivo não encontrado.", { status: 404 });
   }
 

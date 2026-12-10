@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from storage_service.adapters.monitoring_timeline import MonitoringTimeline
+from storage_service.adapters.report import AuthReportProfile
 from storage_service.adapters.s3_store import S3ObjectStore, s3_client
 from storage_service.api import evidences, queries
 from storage_service.config import Settings, get_settings
@@ -22,11 +23,12 @@ from storage_service.domain import (
     IntegrityViolationError,
     InvalidEvidenceError,
     ObjectStoreUnavailableError,
+    ReportProfileUnavailableError,
     StorageError,
     UnsupportedMediaTypeError,
 )
 from storage_service.models import OUTBOX
-from storage_service.ports import Clock, ObjectStore, Timeline, system_clock
+from storage_service.ports import Clock, ObjectStore, ReportProfile, Timeline, system_clock
 from veriditi_common.audit import AuditLogger, HttpAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.errors import error_body, install_error_handlers
@@ -46,6 +48,7 @@ _STATUS: Final[dict[type[StorageError], int]] = {
     EvidenceNotFoundError: status.HTTP_404_NOT_FOUND,
     FileNotInEvidenceError: status.HTTP_404_NOT_FOUND,
     IntegrityViolationError: status.HTTP_409_CONFLICT,
+    ReportProfileUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 
@@ -57,6 +60,7 @@ def create_app(
     object_store: ObjectStore | None = None,
     clock: Clock | None = None,
     timeline: Timeline | None = None,
+    report_profile: ReportProfile | None = None,
 ) -> FastAPI:
     """App factory: os testes injetam config, banco, auditoria, Object Storage e relógio"""
     resolved = settings or get_settings()
@@ -80,6 +84,9 @@ def create_app(
             )
             stack.push_async_callback(events.stop)
             app.state.audit_logger = events.audit
+            app.state.report_profile = report_profile or AuthReportProfile(
+                app.state.http, resolved.auth_url, token
+            )
             app.state.timeline = timeline or MonitoringTimeline(
                 app.state.http, resolved.monitoring_url, token
             )

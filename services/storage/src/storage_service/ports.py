@@ -1,7 +1,7 @@
 """Portas do armazenamento: os casos de uso só conhecem estas interfaces (DIP)"""
 
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -92,3 +92,13 @@ class Timeline(Protocol):
     """Eventos de auditoria de um recurso, lidos do monitoring (#34)"""
 
     async def events_for(self, resource_type: str, resource_id: str) -> list[TimelineEntry]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ReportAuthor:
+    name: str
+    cpf_masked: str
+
+
+ReportProfile = Callable[[int, str], Awaitable[ReportAuthor]]
+ReportRenderer = Callable[[Evidence, str, ReportAuthor | None, bytes | None], Awaitable[bytes]]

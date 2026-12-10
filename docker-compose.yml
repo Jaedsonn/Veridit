@@ -395,6 +395,7 @@ services:
       # Outbox + Redis Streams (ADR-031); EVENTS_TRANSPORT=http volta ao HTTP da ADR-016
       REDIS_URL: redis://redis:6379/0
       EVENTS_TRANSPORT: ${EVENTS_TRANSPORT:-outbox}
+      AUTH_URL: http://auth:8000
       MONITORING_URL: http://monitoring:8000
       STORAGE_S3_ENDPOINT: http://minio:9000
       STORAGE_S3_ACCESS_KEY: ${STORAGE_S3_ACCESS_KEY:-storage-svc}

@@ -63,7 +63,14 @@ async function EvidenceDetailContent({ params }: {
         description={<span className="break-all">{proof.url}</span>}
         meta={<Badge variant="success">Concluída</Badge>}
         back={{ href: "/provas", label: "Minhas provas" }}
-        actions={<a className={buttonClasses()} href={evidenceFile(id, "package")}>Baixar pacote (.zip)</a>}
+        actions={
+          <>
+            {user.id === proof.created_by_user_id && (
+              <a className={buttonClasses("secondary")} href={evidenceFile(id, "report")}>Gerar relatório (PDF)</a>
+            )}
+            <a className={buttonClasses()} href={evidenceFile(id, "package")}>Baixar pacote (.zip)</a>
+          </>
+        }
       />
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
         <Card className="flex flex-col gap-4">

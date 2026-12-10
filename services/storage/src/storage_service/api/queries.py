@@ -11,7 +11,7 @@ from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 
@@ -47,7 +47,7 @@ ViewerDep = Annotated[CurrentUser, Depends(require_permission(Permission.EVIDENC
 
 
 def _actor(request: Request, user: CurrentUser) -> Actor:
-    return Actor(user_id=user.id, tenant_id=user.tenant_id, ip=client_ip(request))
+    return Actor(user_id=user.id, tenant_id=user.tenant_id, ip=client_ip(request), email=user.email)
 
 
 def _stream(verified: VerifiedFile, content_type: str) -> StreamingResponse:
@@ -59,6 +59,7 @@ def _stream(verified: VerifiedFile, content_type: str) -> StreamingResponse:
     if verified.file is not None:
         headers["X-Content-SHA256"] = verified.file.sha256
         headers["Content-Length"] = str(verified.file.size_bytes)
+    headers["Cache-Control"] = "private, no-store"
     return StreamingResponse(
         chunks(),
         media_type=content_type,
@@ -116,6 +117,22 @@ async def download_package(
     """.zip com os arquivos conferidos, manifest.json, README.txt e linha-do-tempo.json"""
     verified = await queries.package(_actor(request, user), evidence_id)
     return _stream(verified, "application/zip")
+
+
+@router.get("/{evidence_id}/report")
+async def download_report(
+    evidence_id: uuid.UUID, request: Request, user: ViewerDep, queries: EvidenceQueriesDep
+) -> Response:
+    report = await queries.report(_actor(request, user), evidence_id)
+    return Response(
+        report.content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="veriditi-{evidence_id}-relatorio.pdf"',
+            "X-Content-SHA256": report.sha256,
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get("/{evidence_id}/audit", response_model=list[TimelineEventOut])

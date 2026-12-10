@@ -58,6 +58,6 @@ export function evidenceTitle(evidence: Evidence): string {
   return evidence.title ?? evidence.url;
 }
 
-export function evidenceFile(id: string, file: FileKind | "package", inline = false): string {
+export function evidenceFile(id: string, file: FileKind | "package" | "report", inline = false): string {
   return `/provas/${id}/arquivos/${file}${inline ? "?visualizar=1" : ""}`;
 }

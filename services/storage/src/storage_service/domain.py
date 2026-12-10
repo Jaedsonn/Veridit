@@ -165,3 +165,8 @@ class IntegrityViolationError(StorageError):
 
     code = "integrity_violation"
     message = "O arquivo não passou na verificação de integridade e não foi entregue."
+
+
+class ReportProfileUnavailableError(StorageError):
+    code = "report_profile_unavailable"
+    message = "O cadastro do autor está indisponível. Tente novamente em instantes."
