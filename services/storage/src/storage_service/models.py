@@ -7,7 +7,7 @@ from typing import Final
 from sqlalchemy import BigInteger, CheckConstraint, Index, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from storage_service.domain import EvidenceKind
+from storage_service.domain import CaptureSource, EvidenceKind
 from veriditi_common.db import make_metadata
 from veriditi_common.db_types import (
     BigIntPK,
@@ -58,6 +58,9 @@ class EvidenceRecord(Base):
     retention_until: Mapped[datetime] = mapped_column(UTCDateTime())
     # Da captura (também no manifest), para listar sem abrir o bucket (REQ12, REQ13)
     title: Mapped[str | None] = mapped_column(String(200))
+    capture_source: Mapped[CaptureSource] = mapped_column(
+        str_enum(CaptureSource, "capture_source"), server_default=CaptureSource.AUTOMATIC.value
+    )
     url: Mapped[str] = mapped_column(String(2048))
     started_at: Mapped[datetime] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime] = mapped_column(UTCDateTime())

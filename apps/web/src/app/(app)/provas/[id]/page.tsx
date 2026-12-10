@@ -68,7 +68,9 @@ async function EvidenceDetailContent({ params }: {
     <>
       <PageHeader
         title={evidenceTitle(proof)}
-        description={<span className="break-all">{proof.url}</span>}
+        description={<span className="break-all">
+          {proof.capture_source === "interactive" && "URL inicial declarada · "}{proof.url}
+        </span>}
         meta={<Badge variant="success">Concluída</Badge>}
         back={{ href: "/provas", label: "Minhas provas" }}
         actions={
@@ -98,8 +100,14 @@ async function EvidenceDetailContent({ params }: {
             {Object.entries({
               Identificador: id,
               Responsável: author,
-              Início: evidenceDate(proof.started_at),
-              Fim: evidenceDate(proof.finished_at),
+              ...(proof.capture_source === "interactive"
+                ? {
+                    Origem: "Aba compartilhada pela pessoa",
+                    "Início informado": evidenceDate(proof.started_at),
+                    "Fim informado": evidenceDate(proof.finished_at),
+                    "Armazenada em": evidenceDate(proof.created_at),
+                  }
+                : { Início: evidenceDate(proof.started_at), Fim: evidenceDate(proof.finished_at) }),
               "Retenção até": evidenceDate(proof.retention_until),
               Imagens: proof.images,
               Vídeos: proof.videos,

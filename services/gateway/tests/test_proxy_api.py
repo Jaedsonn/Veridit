@@ -101,7 +101,7 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 def test_routing_test_covers_the_whole_table() -> None:
     # Os 4 de /api/organizations são percorridos na seção 9; o webhook, em test_payment_webhook_*
-    assert sum(len(r.methods) for r in ROUTES) == 35
+    assert sum(len(r.methods) for r in ROUTES) == 36
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -1253,3 +1253,22 @@ async def test_organization_prefix_refuses_unsafe_suffix(
 
     assert resp.status == 404
     assert not auth_mock.calls
+
+
+async def test_interactive_capture_allows_upload_and_forwards_idempotency_key(
+    client: AsyncClient, capture_mock: respx.MockRouter, make_token: TokenFactory
+) -> None:
+    route = capture_mock.post("/captures/interactive").respond(201, json={"evidence_id": "e1"})
+    content = b"x" * (2 * 1024 * 1024)
+    headers = {
+        "Idempotency-Key": "171a8820-8901-44e2-93f5-f54d66cba2f9",
+        "Content-Type": "multipart/form-data; boundary=interactive-test",
+    }
+    response = await client.post(
+        "/api/captures/interactive", headers=headers | _bearer(make_token()), content=content
+    )
+    assert response.status_code == 201
+    request = route.calls.last.request
+    assert request.content == content
+    assert request.headers["Idempotency-Key"] == headers["Idempotency-Key"]
+    assert request.headers["Content-Type"] == headers["Content-Type"]

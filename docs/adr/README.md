@@ -56,6 +56,7 @@ Nenhuma ADR de desvio pode ser marcada como **Aceita** sem o registro do aceite.
 | [029](0029-dois-caminhos-de-pagamento-req06.md) | Dois caminhos de pagamento: PIX na plataforma e redirecionamento para o Mercado Pago (REQ06) | Proposta | 013, 025 | Planejada (Sprint 2) | #70, #115, #116 |
 | [030](0030-verificacao-da-oab.md) | Verificação da inscrição na OAB por conferência manual no CNA | Proposta | 001, 002, 024 | Em uso: CLI `auth_service.cli` e `oab_registrations.status` | #64 |
 | [031](0031-outbox-e-redis-streams.md) | Outbox transacional e Redis Streams para auditoria e e-mails | Proposta | 001, 003, 016 | Em uso: relay nos produtores e consumidores no monitoring e no notification | #37 |
+| [032](0032-captura-interativa.md) | Captura interativa de uma aba | Proposta | 001, 003 | Implementada na branch | #31 |
 
 ## Numeração
 

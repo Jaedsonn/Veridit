@@ -11,6 +11,8 @@ export type ApiResult<T> = { ok: true; status: number; data: T } | { ok: false; 
 type GatewayInit = {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  upload?: Blob;
+  timeoutMs?: number;
   /** Envia `Authorization: Bearer` a partir do cookie (padrão: true). */
   auth?: boolean;
   signal?: AbortSignal;
@@ -37,12 +39,12 @@ async function send(path: string, init: GatewayInit, token: string | undefined, 
   if (token) reqHeaders.Authorization = `Bearer ${token}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GATEWAY_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? GATEWAY_TIMEOUT_MS);
   try {
     return await fetch(new URL(path, GATEWAY_URL), {
       method: init.method ?? "GET",
       headers: reqHeaders,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body: init.upload ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
       signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
       cache: "no-store",
       redirect: "manual",

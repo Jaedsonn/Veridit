@@ -158,6 +158,15 @@ ROUTES: Final[tuple[Route, ...]] = (
         # assinado e segue com outro nome
         renamed_request_headers=(("x-request-id", "x-provider-request-id"),),
     ),
+    Route(
+        "/api/captures/interactive",
+        "capture",
+        "/captures/interactive",
+        public=False,
+        rate_limits=(CAPTURE_LIMIT,),
+        extra_request_headers=frozenset({"idempotency-key"}),
+        read_timeout=150.0,
+    ),
     # Capturas (#29): POST cria (com Idempotency-Key), GET lista; /{id} e /prices pelo prefixo
     Route(
         "/api/captures",

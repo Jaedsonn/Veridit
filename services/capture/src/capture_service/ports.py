@@ -113,11 +113,12 @@ class CapturedFile:
 class CaptureResult:
     files: list[CapturedFile]
     user_agent: str
-    egress_ip: str
+    egress_ip: str | None
     started_at: datetime
     finished_at: datetime
     # Vai para o manifest: URL final, status, título, TLS, requisições (#30)
     details: dict[str, Any] = field(default_factory=dict)
+    interactive: bool = False
 
 
 @dataclass(frozen=True, slots=True)

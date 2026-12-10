@@ -14,7 +14,7 @@ from capture_service.adapters.arq_queue import ArqCaptureQueue
 from capture_service.adapters.payment_client import HttpCredits
 from capture_service.adapters.sqlalchemy_repo import InvalidCursorError
 from capture_service.adapters.url_guard import DnsUrlGuard
-from capture_service.api import captures
+from capture_service.api import captures, interactive
 from capture_service.config import Settings, get_settings
 from capture_service.dependencies import get_session
 from capture_service.domain import (
@@ -31,6 +31,7 @@ from veriditi_common.audit import AuditLogger, HttpAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.errors import error_body, install_error_handlers
 from veriditi_common.health import build_health_router
+from veriditi_common.interactive_capture import MAX_INTERACTIVE_BODY_BYTES
 from veriditi_common.logging import configure_logging
 from veriditi_common.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
 from veriditi_common.outbox import compose_events
@@ -107,6 +108,11 @@ def create_app(
 
     app.include_router(build_health_router(get_session))
     app.include_router(captures.router)
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_BODY_BYTES)
+    app.include_router(interactive.router)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=MAX_BODY_BYTES,
+        path_limits={"/captures/interactive": MAX_INTERACTIVE_BODY_BYTES},
+    )
     app.add_middleware(RequestContextMiddleware)
     return app

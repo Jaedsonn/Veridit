@@ -22,7 +22,12 @@ from reportlab.platypus import (  # type: ignore[import-untyped]
 from reportlab.platypus import Image as PdfImage
 from starlette.concurrency import run_in_threadpool
 
-from storage_service.domain import Evidence, EvidenceKind, ReportProfileUnavailableError
+from storage_service.domain import (
+    CaptureSource,
+    Evidence,
+    EvidenceKind,
+    ReportProfileUnavailableError,
+)
 from storage_service.ports import ReportAuthor
 from veriditi_common.security import (
     INTERNAL_TOKEN_HEADER,
@@ -162,8 +167,19 @@ def _render_pdf(
         ("Início (UTC)", _instant(evidence.started_at)),
         ("Fim (UTC)", _instant(evidence.finished_at)),
         ("Duração", f"{duration:.3f} s"),
-        ("Site da imagem", evidence.url if screenshot_file else "Sem imagem no registro"),
-        ("URL navegada", final_url),
+        *(
+            [
+                ("Origem da mídia", "Aba compartilhada pela pessoa"),
+                ("URL inicial declarada", evidence.url),
+                ("Horários da captura", "Informados pelo navegador da pessoa"),
+                ("Armazenamento no Veridit (UTC)", _instant(evidence.created_at)),
+            ]
+            if evidence.capture_source is CaptureSource.INTERACTIVE
+            else [
+                ("Site da imagem", evidence.url if screenshot_file else "Sem imagem no registro"),
+                ("URL navegada", final_url),
+            ]
+        ),
     ]
     flow: list[Flowable] = [Paragraph("Relatório do registro de prova", TITLE)]
     for label, value in fields:

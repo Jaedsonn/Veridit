@@ -34,11 +34,13 @@ export type Evidence = {
   started_at: string;
   finished_at: string;
   kinds: FileKind[];
+  capture_source?: "automatic" | "interactive";
   manifest_sha256: string;
   created_by_user_id: number;
 };
 
 export type EvidenceDetail = Evidence & {
+  created_at: string;
   retention_until: string;
   images: number;
   videos: number;
