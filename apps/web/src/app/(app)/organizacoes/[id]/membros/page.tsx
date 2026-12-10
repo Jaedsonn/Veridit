@@ -10,6 +10,7 @@ import { getMembers, getOrganization } from "@/lib/organizations";
 import { can } from "@/lib/permissions";
 
 import { AddMemberForm } from "./add-member-form";
+import { LeaveOrganization } from "./leave-organization";
 import { MembersTable } from "./members-table";
 
 export const metadata: Metadata = { title: "Membros · Veriditi" };
@@ -32,6 +33,16 @@ async function MembersSection({ organizationId }: { organizationId: number }) {
           divider
         />
         <MembersTable organizationId={organizationId} members={members} canManage={canManage} />
+      </Card>
+
+      <Card aria-labelledby="sair-title" className="flex flex-col gap-4">
+        <CardHeader
+          titleId="sair-title"
+          title="Sair da organização"
+          description="Você deixa de ver os créditos e as provas desta organização. Sua conta pessoal não muda."
+          divider
+        />
+        <LeaveOrganization organizationId={organizationId} name={organization.trade_name ?? organization.legal_name} />
       </Card>
 
       {canManage && (
