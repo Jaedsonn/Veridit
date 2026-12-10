@@ -11,7 +11,8 @@ import { FileCheckIcon } from "@/components/ui/icons";
 import { PageHeader } from "@/components/ui/page-header";
 import { Spinner } from "@/components/ui/spinner";
 import { captureLabel, captureStatusLabel, evidenceDate, evidenceFile, evidenceTitle, type CaptureType } from "@/lib/evidence";
-import { getCaptures, getEvidencePage } from "@/lib/evidence-api";
+import { getAuthorNames, getCaptures, getEvidencePage } from "@/lib/evidence-api";
+import { getCurrentUser } from "@/lib/user";
 
 async function RecentCaptures() {
   const captures = await getCaptures(10);
@@ -47,12 +48,14 @@ async function EvidenceList({ searchParams }: { searchParams: PageProps<"/provas
   const query = await searchParams;
   const kind = query.tipo === "screenshot" || query.tipo === "video" ? query.tipo : undefined;
   const cursor = typeof query.cursor === "string" && query.cursor.length <= 200 ? query.cursor : undefined;
-  const result = await getEvidencePage({ limit: 12, kind, cursor });
+  const [result, user] = await Promise.all([getEvidencePage({ limit: 12, kind, cursor }), getCurrentUser()]);
   if (!result.ok) {
     if (result.error.status === 401) redirect("/sessao/expirada");
     return <Alert tone="error">{result.error.message}</Alert>;
   }
   const proofs = result.data;
+  // Na organização a lista mistura as provas de todos os membros: mostra quem pediu cada uma.
+  const authors = await getAuthorNames(user.active_tenant);
 
   return (
     <Card className="flex flex-col gap-5">
@@ -90,6 +93,9 @@ async function EvidenceList({ searchParams }: { searchParams: PageProps<"/provas
                 <p className="break-all text-body-sm">{proof.url}</p>
                 <p className="text-body-sm">{proof.kinds.includes("video") ? captureLabel.video : captureLabel.screenshot}</p>
                 <p className="text-body-sm">Início {evidenceDate(proof.started_at)} · Fim {evidenceDate(proof.finished_at)}</p>
+                {user.active_tenant.kind === "organization" && (
+                  <p className="text-body-sm">Por {authors.get(proof.created_by_user_id) ?? "ex-membro"}</p>
+                )}
               </div>
               <Badge variant="success">Concluída</Badge>
             </li>
