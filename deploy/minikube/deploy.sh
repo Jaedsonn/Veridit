@@ -26,7 +26,12 @@ render() { sed -e "s/__IMAGE_TAG__/$TAG/g" -e "s/__MINIO_TAG__/$MINIO_TAG/g" "$1
 apply_dir() { for f in "$1"/*.yaml; do render "$f" | kubectl apply -f -; done; }
 
 [ -f "$ENV_FILE" ] || { echo "$ENV_FILE não existe: rode deploy/minikube/setup-host.sh" >&2; exit 1; }
-minikube status >/dev/null || { echo "minikube parado: minikube start" >&2; exit 1; }
+free_gb=$(df -BG --output=avail /var/lib/docker 2>/dev/null | tail -1 | tr -dc 0-9)
+if [ "${free_gb:-99}" -lt 5 ]; then
+  echo "Disco quase cheio (${free_gb}G livres): docker builder prune -f && docker image prune -f" >&2
+  exit 1
+fi
+minikube status || { echo "minikube não está saudável (saída acima): minikube start" >&2; exit 1; }
 RUNTIME=$(kubectl get node -o jsonpath='{.items[0].status.nodeInfo.containerRuntimeVersion}')
 echo "Deploy da tag $TAG (MinIO $MINIO_TAG)"
 
@@ -135,6 +140,9 @@ if [ $LOAD = 1 ]; then
   minikube image ls --format short | grep '/veriditi-' | grep -vE "$keep" \
     | xargs -r minikube image rm >/dev/null 2>&1 || true
 fi
+# Cache de build cresce a cada deploy (GBs) e enche o disco que o nó do minikube divide com o
+# notebook; guarda só o das últimas 48h, o bastante para o próximo build ser rápido
+docker builder prune -f --filter until=48h >/dev/null 2>&1 || true
 
 kubectl -n $NS get pods
 echo
