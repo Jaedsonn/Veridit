@@ -193,3 +193,20 @@ export const SearchIcon = icon(
   </>,
   "SearchIcon",
 );
+
+export const EyeIcon = icon(
+  <>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+    <circle cx="12" cy="12" r="3" />
+  </>,
+  "EyeIcon",
+);
+
+export const EyeOffIcon = icon(
+  <>
+    <path d="M3.5 3.5l17 17" />
+    <path d="M10.6 5.7A10 10 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-3.6 4.3M6.4 6.9A16 16 0 0 0 2.5 12S6 18.5 12 18.5a9.8 9.8 0 0 0 3.2-.5" />
+    <path d="M9.9 10.1a3 3 0 0 0 4 4" />
+  </>,
+  "EyeOffIcon",
+);
