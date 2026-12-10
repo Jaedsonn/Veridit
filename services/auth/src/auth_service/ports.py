@@ -264,11 +264,11 @@ class RefreshTokenRepository(Protocol):
         """
 
     async def switch_tenant(
-        self, *, token_id: int, user_id: int, family_id: uuid.UUID, tenant_id: int, now: datetime
+        self, *, user_id: int, family_id: uuid.UUID, tenant_id: int, now: datetime
     ) -> bool:
-        """Grava o tenant no refresh token apresentado, se ainda vivo; **sem COMMIT** (#105)
+        """Grava o tenant no refresh token vivo da sessão; **sem COMMIT** (#105)
 
-        `False` se esse token já foi rotacionado, revogado ou venceu.
+        `False` se a sessão não tem token vivo.
         """
 
     async def revoke(

@@ -369,18 +369,14 @@ class SwitchContext:
         user = await self._users.get_by_id(cmd.user_id)
         if user is None or user.status != UserStatus.ACTIVE:
             raise InvalidRefreshTokenError()
-        token_id = await self._ensure_own_live_session(cmd.refresh_token, user.id, family_id, now)
+        await self._ensure_own_live_session(cmd.refresh_token, user.id, family_id, now)
 
         async def unit() -> TenantContext | None:
             tenant = await _locked_context(self._orgs, user.id, cmd.organization_id)
             if tenant is None:
                 raise NotAMemberError()
             switched = await self._refresh_tokens.switch_tenant(
-                token_id=token_id,
-                user_id=user.id,
-                family_id=family_id,
-                tenant_id=tenant.tenant_id,
-                now=now,
+                user_id=user.id, family_id=family_id, tenant_id=tenant.tenant_id, now=now
             )
             if not switched:
                 await self._orgs.rollback()
@@ -422,8 +418,8 @@ class SwitchContext:
 
     async def _ensure_own_live_session(
         self, raw_token: str, user_id: int, family_id: uuid.UUID, now: datetime
-    ) -> int:
-        """O refresh token é da pessoa, da mesma sessão (`sid`), está vivo e no prazo; devolve o id
+    ) -> None:
+        """O refresh token é da pessoa, da mesma sessão (`sid`), está vivo e no prazo
 
         Qualquer falha dá o mesmo `401`; o token não é rotacionado nem conta como reuso.
         """
@@ -441,7 +437,6 @@ class SwitchContext:
             or stored.expires_at <= now
         ):
             raise InvalidRefreshTokenError()
-        return stored.id
 
     async def _record(
         self,

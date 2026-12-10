@@ -588,14 +588,17 @@ class SqlAlchemyRefreshTokenRepository:
         return _to_refresh_entity(successor)
 
     async def switch_tenant(
-        self, *, token_id: int, user_id: int, family_id: uuid.UUID, tenant_id: int, now: datetime
+        self, *, user_id: int, family_id: uuid.UUID, tenant_id: int, now: datetime
     ) -> bool:
-        # Só o token apresentado (PK): se ele foi rotacionado depois da validação, está revogado
-        # e nada muda; casar pela família trocaria o tenant do sucessor (refresh já usado → 200)
+        # ix_refresh_tokens_user_id_revoked_at: só as sessões vivas da pessoa são varridas.
+        # Casa pela família, não pelo id do token, de propósito: se um refresh do mesmo cliente
+        # rotaciona o token entre a validação e este UPDATE, a troca espera o lock e cai no
+        # sucessor, que já sai com o contexto novo, em vez de um 401 que deslogaria a web.
+        # Token já rotacionado antes da troca é recusado na validação (#105;
+        # test_switch_during_a_rotation_reaches_the_successor)
         stmt = (
             update(RefreshToken)
             .where(
-                RefreshToken.id == token_id,
                 RefreshToken.user_id == user_id,
                 RefreshToken.family_id == family_id,
                 RefreshToken.revoked_at.is_(None),
