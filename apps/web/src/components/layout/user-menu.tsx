@@ -1,6 +1,8 @@
 import { LogOutIcon } from "@/components/ui/icons";
 import { getCurrentUser } from "@/lib/user";
 
+import { TenantSwitcher } from "./tenant-switcher";
+
 function initials(name: string) {
   const parts = name.trim().split(/\s+/);
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase();
@@ -23,6 +25,12 @@ export async function UserMenu() {
           <span className="block truncate text-xs text-on-surface-2">{user.email}</span>
         </span>
       </div>
+      <TenantSwitcher
+        userId={user.id}
+        userName={user.name}
+        activeTenant={user.active_tenant}
+        organizations={user.organizations}
+      />
       {/* Form nativo (sem Server Action): o logout recarrega o documento e zera o estado React. */}
       <form method="post" action="/sair">
         <button

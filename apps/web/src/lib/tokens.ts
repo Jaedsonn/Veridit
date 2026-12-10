@@ -55,6 +55,24 @@ export function sessionCookies(tokens: TokenPair): CookieSpec[] {
   ];
 }
 
+/** Resposta de `POST /api/auth/context` (#105): sem refresh, que não é rotacionado na troca. */
+export type AccessTokenResult = { access_token: string; expires_in: number };
+
+/** Mesma especificação do cookie de access token, sem mexer no refresh (#111). */
+export function accessCookie(tokens: AccessTokenResult): CookieSpec {
+  return {
+    name: ACCESS_COOKIE,
+    value: tokens.access_token,
+    options: {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: Math.max(tokens.expires_in - 10, 1),
+    },
+  };
+}
+
 function isTokenPair(value: unknown): value is TokenPair {
   const v = value as Partial<TokenPair> | null;
   return (
