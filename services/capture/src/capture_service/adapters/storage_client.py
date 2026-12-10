@@ -22,6 +22,21 @@ class HttpEvidenceStore:
         self._url = f"{base_url.rstrip('/')}/internal/evidences"
         self._token = token
 
+    async def find(self, capture: Capture) -> StoredEvidence | None:
+        try:
+            res = await self._client.get(
+                f"{self._url}/by-capture/{capture.tenant_id}/{capture.id}",
+                headers={INTERNAL_TOKEN_HEADER: self._token.get_secret_value()},
+                timeout=5.0,
+            )
+        except httpx.HTTPError as exc:
+            raise DependencyUnavailableError() from exc
+        if res.status_code == 404:
+            return None
+        if res.status_code != 200:
+            raise DependencyUnavailableError()
+        return self._receipt(res)
+
     async def store(self, capture: Capture, result: CaptureResult) -> StoredEvidence:
         metadata = {
             "capture_id": str(capture.id),
@@ -33,8 +48,14 @@ class HttpEvidenceStore:
             "finished_at": result.finished_at.astimezone(UTC).isoformat(),
             "user_agent": result.user_agent,
             "egress_ip": result.egress_ip,
-            "details": {"device": capture.device.value, **result.details},
+            "details": (
+                {"device": capture.device.value, **result.details}
+                if not result.interactive
+                else result.details
+            ),
         }
+        if result.interactive:
+            metadata["capture_source"] = "interactive"
         with ExitStack() as stack:
             # Arquivos abertos: o httpx envia em streaming, sem o vídeo inteiro em memória
             files = [
@@ -52,8 +73,14 @@ class HttpEvidenceStore:
             except httpx.HTTPError as exc:
                 raise DependencyUnavailableError() from exc
         if res.status_code != 201:
-            log.error("capture_store_rejected", status_code=res.status_code, body=res.text[:300])
+            log.error(
+                "capture_store_rejected", status_code=res.status_code, capture_id=str(capture.id)
+            )
             raise DependencyUnavailableError()
+        return self._receipt(res)
+
+    @staticmethod
+    def _receipt(res: httpx.Response) -> StoredEvidence:
         body = res.json()
         return StoredEvidence(
             evidence_id=uuid.UUID(body["evidence_id"]), manifest_sha256=body["manifest_sha256"]

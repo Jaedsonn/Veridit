@@ -43,6 +43,15 @@ class SqlAlchemyEvidenceRepository:
         )
         return bool(await self._session.scalar(stmt))
 
+    async def get_receipt(
+        self, tenant_id: int, capture_id: uuid.UUID
+    ) -> tuple[uuid.UUID, str] | None:
+        stmt = select(EvidenceRecord.id, EvidenceRecord.manifest_sha256).where(
+            EvidenceRecord.tenant_id == tenant_id, EvidenceRecord.capture_id == capture_id
+        )
+        row = (await self._session.execute(stmt)).one_or_none()
+        return (row.id, row.manifest_sha256) if row is not None else None
+
     async def save(self, evidence: Evidence) -> None:
         self._session.add(
             EvidenceRecord(
@@ -54,6 +63,7 @@ class SqlAlchemyEvidenceRepository:
                 retention_until=evidence.retention_until,
                 created_at=evidence.created_at,
                 title=evidence.title,
+                capture_source=evidence.capture_source,
                 url=evidence.url,
                 started_at=evidence.started_at,
                 finished_at=evidence.finished_at,
@@ -161,6 +171,7 @@ class SqlAlchemyEvidenceRepository:
                 started_at=r.started_at,
                 finished_at=r.finished_at,
                 title=r.title,
+                capture_source=r.capture_source,
             )
             for r in records
         ]

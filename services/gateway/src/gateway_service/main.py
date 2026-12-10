@@ -15,6 +15,7 @@ from gateway_service.errors import install_gateway_error_handlers
 from gateway_service.health import build_health_router
 from gateway_service.ports import RateLimiter
 from veriditi_common.errors import install_error_handlers
+from veriditi_common.interactive_capture import MAX_INTERACTIVE_BODY_BYTES
 from veriditi_common.logging import configure_logging
 from veriditi_common.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
 
@@ -70,7 +71,10 @@ def create_app(
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_bytes=settings.max_body_bytes,
-        path_limits={"/api/verify": settings.verify_max_body_bytes},
+        path_limits={
+            "/api/verify": settings.verify_max_body_bytes,
+            "/api/captures/interactive": MAX_INTERACTIVE_BODY_BYTES,
+        },
     )
     # Bearer e não cookie: sem credenciais; o BFF chama server-to-server e nem manda Origin
     app.add_middleware(

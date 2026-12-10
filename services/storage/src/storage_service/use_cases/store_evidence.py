@@ -224,6 +224,7 @@ class EvidenceUpload:
             started_at=capture.started_at,
             finished_at=capture.finished_at,
             title=capture.title,
+            capture_source=capture.capture_source,
         )
         try:
             await self._owner.repository.save(evidence)
@@ -295,7 +296,11 @@ class EvidenceUpload:
             "user_agent": capture.user_agent,
             "egress_ip": capture.egress_ip,
             "system_version": self._owner.system_version,
-            "details": capture.details,
+            "details": (
+                {**capture.details, "capture_source": capture.capture_source.value}
+                if capture.capture_source.value == "interactive"
+                else capture.details
+            ),
             "files": [
                 {
                     "kind": f.kind.value,

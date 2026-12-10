@@ -800,12 +800,24 @@ ela é tirada do HTML antes de salvá-lo. No fim saem também uma imagem de capa
 tela) e o HTML, e o manifest leva a duração pedida, os segundos gravados (um pouco acima, pela
 capa e pelo fechamento do vídeo), o tamanho em bytes e os mesmos metadados da captura de
 tela. Vídeo acima de `MAX_VIDEO_MB` (100) termina com `error_code = "video_too_large"` e
-estorno. A gravação conduzida pela própria pessoa (fase 2 da issue) não foi feita.
+estorno.
 
 ```bash
 make dev s=capture   # API na 8006
 make dev-worker      # worker, com o Redis do compose (make up ou docker compose up -d redis)
 ```
+
+#### Captura interativa
+
+Em **Minhas provas → Novo registro → Captura interativa**, informe a URL inicial, abra o site
+e compartilhe a aba pelo seletor do navegador. Você pode navegar, tirar prints em PNG
+e gravar vídeos WebM de até 60 segundos sem áudio. O registro aceita arquivos de até
+16 MiB e cobra créditos ao salvar cada mídia na conta ativa.
+
+A página precisa ser servida por HTTPS fora do ambiente local. Use um navegador desktop
+compatível com compartilhamento de aba e gravação WebM. Em navegadores com suporte a
+Document Picture-in-Picture, os controles podem flutuar sobre a navegação.
+A [ADR 032](docs/adr/0032-captura-interativa.md) descreve a origem e o armazenamento das mídias.
 
 ### Armazenamento das provas
 

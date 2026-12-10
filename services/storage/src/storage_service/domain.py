@@ -7,6 +7,11 @@ from datetime import datetime
 from typing import Any, Final
 
 
+class CaptureSource(enum.StrEnum):
+    AUTOMATIC = "automatic"
+    INTERACTIVE = "interactive"
+
+
 class EvidenceKind(enum.StrEnum):
     SCREENSHOT = "screenshot"
     VIDEO = "video"
@@ -57,11 +62,12 @@ class CaptureMetadata:
     started_at: datetime
     finished_at: datetime
     user_agent: str
-    egress_ip: str
+    egress_ip: str | None
     # Título do registro (REQ08); opcional para quem chama sem ele
     title: str | None = None
     # Metadados do navegador (#30), copiados para o manifest
     details: dict[str, Any] = field(default_factory=dict)
+    capture_source: CaptureSource = CaptureSource.AUTOMATIC
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +95,8 @@ class Evidence:
     started_at: datetime
     finished_at: datetime
     title: str | None = None
+
+    capture_source: CaptureSource = CaptureSource.AUTOMATIC
 
     def file(self, kind: EvidenceKind) -> StoredFile | None:
         return next((f for f in self.files if f.kind is kind), None)

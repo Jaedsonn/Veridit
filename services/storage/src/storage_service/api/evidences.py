@@ -1,9 +1,14 @@
 """POST /internal/evidences (#27): só a captura chama; não existe rota no gateway"""
 
-from fastapi import Request, status
+import uuid
 
+from fastapi import Request, status
+from pydantic import BaseModel
+
+from storage_service.adapters.sqlalchemy_repo import SqlAlchemyEvidenceRepository
 from storage_service.api.multipart import store_from_multipart
-from storage_service.dependencies import StoreEvidenceDep
+from storage_service.dependencies import SessionDep, StoreEvidenceDep
+from storage_service.domain import EvidenceNotFoundError
 from storage_service.schemas import EvidenceOut
 from veriditi_common.security import internal_router
 
@@ -31,3 +36,18 @@ async def store_evidence(request: Request, use_case: StoreEvidenceDep) -> Eviden
         request.stream(), request.headers.get("content-type"), use_case.start
     )
     return EvidenceOut.of(evidence)
+
+
+class CaptureReceipt(BaseModel):
+    evidence_id: uuid.UUID
+    manifest_sha256: str
+
+
+@router.get("/evidences/by-capture/{tenant_id}/{capture_id}")
+async def get_capture_receipt(
+    tenant_id: int, capture_id: uuid.UUID, session: SessionDep
+) -> CaptureReceipt:
+    receipt = await SqlAlchemyEvidenceRepository(session).get_receipt(tenant_id, capture_id)
+    if receipt is None:
+        raise EvidenceNotFoundError()
+    return CaptureReceipt(evidence_id=receipt[0], manifest_sha256=receipt[1])

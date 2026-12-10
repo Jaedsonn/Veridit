@@ -284,6 +284,8 @@ class ReverseProxy:
         upstream_request = self._client.build_request(
             request.method, url, headers=headers, content=content
         )
+        if route.read_timeout is not None:
+            upstream_request.extensions["timeout"]["read"] = route.read_timeout
         keep = {name.lower() for name, _ in headers} | _BUILT_HEADERS
         for name in [n for n in upstream_request.headers if n.lower().encode() not in keep]:
             del upstream_request.headers[name]

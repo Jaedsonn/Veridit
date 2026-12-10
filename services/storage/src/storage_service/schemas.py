@@ -18,7 +18,13 @@ from pydantic import (
     model_validator,
 )
 
-from storage_service.domain import CaptureMetadata, Evidence, EvidenceKind, StoredFile
+from storage_service.domain import (
+    CaptureMetadata,
+    CaptureSource,
+    Evidence,
+    EvidenceKind,
+    StoredFile,
+)
 
 MAX_DETAILS_BYTES: Final = 64 * 1024
 
@@ -38,7 +44,8 @@ class CaptureMetadataIn(BaseModel):
     started_at: AwareDatetime
     finished_at: AwareDatetime
     user_agent: Annotated[str, StringConstraints(min_length=1, max_length=512)]
-    egress_ip: IPvAnyAddress
+    egress_ip: IPvAnyAddress | None
+    capture_source: CaptureSource = CaptureSource.AUTOMATIC
     # Do navegador (#30): URL final, status, título, TLS, requisições; vai inteiro ao manifest
     details: dict[str, JsonValue] | None = None
     # Título do registro (REQ08), que a captura (#29) recebe da pessoa
@@ -55,6 +62,8 @@ class CaptureMetadataIn(BaseModel):
             self.tenant_id = self.created_by_user_id = self.user_id
         if self.tenant_id is None or self.created_by_user_id is None:
             raise ValueError("tenant_id e created_by_user_id são obrigatórios")
+        if self.capture_source is CaptureSource.AUTOMATIC and self.egress_ip is None:
+            raise ValueError("egress_ip é obrigatório na captura automática")
         if self.finished_at < self.started_at:
             raise ValueError("finished_at antes de started_at")
         if len(str(self.url)) > 2048:
@@ -77,7 +86,8 @@ class CaptureMetadataIn(BaseModel):
             started_at=self.started_at,
             finished_at=self.finished_at,
             user_agent=self.user_agent,
-            egress_ip=str(self.egress_ip),
+            egress_ip=str(self.egress_ip) if self.egress_ip is not None else None,
+            capture_source=self.capture_source,
             title=self.title,
             details=self.details or {},
         )
@@ -132,6 +142,7 @@ class EvidenceSummaryOut(BaseModel):
     started_at: datetime
     finished_at: datetime
     kinds: list[EvidenceKind]
+    capture_source: CaptureSource
     manifest_sha256: str
     created_at: datetime
     # Quem pediu: a lista do tenant mistura provas de todos os membros (#109)
@@ -146,6 +157,7 @@ class EvidenceSummaryOut(BaseModel):
             url=evidence.url,
             started_at=evidence.started_at,
             finished_at=evidence.finished_at,
+            capture_source=evidence.capture_source,
             kinds=[f.kind for f in evidence.files if f.kind is not EvidenceKind.MANIFEST],
             manifest_sha256=evidence.manifest_sha256,
             created_at=evidence.created_at,

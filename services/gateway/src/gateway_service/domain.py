@@ -47,6 +47,7 @@ class Route:
     # (header do cliente, header para o upstream): repassa com outro nome o que o gateway
     # sobrescreve (ex.: o x-request-id do provedor, que entra no manifesto assinado do webhook)
     renamed_request_headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
+    read_timeout: float | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,6 +1,8 @@
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { Alert } from "@/components/ui/alert";
+import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Spinner } from "@/components/ui/spinner";
@@ -18,7 +20,11 @@ async function NewCapture() {
 export default function NovaCapturaPage() {
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Novo registro" back={{ href: "/provas", label: "Minhas provas" }} />
+      <PageHeader
+        title="Novo registro"
+        back={{ href: "/provas", label: "Minhas provas" }}
+        actions={<Link href="/capturas/interativa" className={buttonClasses("secondary")}>Captura interativa</Link>}
+      />
       <Card className="w-full max-w-3xl">
         <Suspense fallback={<Spinner label="Carregando formulário de registro" />}>
           <NewCapture />

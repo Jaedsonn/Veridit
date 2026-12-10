@@ -126,6 +126,7 @@ def test_public_and_protected_routes() -> None:
         "/api/audit/tenant",
         "/api/evidences",
         "/api/captures",
+        "/api/captures/interactive",
         "/api/organizations",
     }
 
