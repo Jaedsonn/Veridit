@@ -7,8 +7,16 @@ import { buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Spinner } from "@/components/ui/spinner";
-import { UUID, evidenceDate, evidenceFile, evidenceTitle, fileLabel, type EvidenceDetail } from "@/lib/evidence";
-import { getEvidence } from "@/lib/evidence-api";
+import {
+  UUID,
+  evidenceDate,
+  evidenceFile,
+  evidenceTitle,
+  fileLabel,
+  timelineLabel,
+  type EvidenceDetail,
+} from "@/lib/evidence";
+import { getEvidence, getTimeline } from "@/lib/evidence-api";
 import { gatewayFetch } from "@/lib/gateway";
 import type { Member } from "@/lib/organizations";
 import { getCurrentUser, type Profile } from "@/lib/user";
@@ -47,7 +55,7 @@ async function EvidenceDetailContent({ params }: {
 }) {
   const { id } = await params;
   if (!UUID.test(id)) notFound();
-  const [result, user] = await Promise.all([getEvidence(id), getCurrentUser()]);
+  const [result, user, timeline] = await Promise.all([getEvidence(id), getCurrentUser(), getTimeline(id)]);
   if (!result.ok) {
     if (result.error.status === 401) redirect("/sessao/expirada");
     if (result.error.status === 404) notFound();
@@ -106,6 +114,32 @@ async function EvidenceDetailContent({ params }: {
           </div>
         </Card>
       </div>
+      <Card aria-labelledby="linha-do-tempo" className="flex flex-col gap-4">
+        <CardHeader
+          titleId="linha-do-tempo"
+          title="Linha do tempo"
+          description="Pedido, armazenamento, visualizações e downloads desta prova."
+        />
+        {timeline === null ? (
+          <p className="text-body-sm">A linha do tempo está indisponível no momento.</p>
+        ) : timeline.length === 0 ? (
+          <p className="text-body-sm">Nenhum evento registrado ainda.</p>
+        ) : (
+          <ol className="flex flex-col gap-2 text-sm">
+            {timeline.map((event, index) => (
+              <li key={`${event.occurred_at}-${index}`} className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
+                <time dateTime={event.occurred_at} className="tabular-nums text-body-sm sm:w-40 sm:shrink-0">
+                  {evidenceDate(event.occurred_at)}
+                </time>
+                <span className="font-medium">
+                  {timelineLabel(event.action)}
+                  {event.outcome === "failure" && " (sem sucesso)"}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Card>
     </>
   );
 }

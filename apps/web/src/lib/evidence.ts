@@ -61,3 +61,24 @@ export function evidenceTitle(evidence: Evidence): string {
 export function evidenceFile(id: string, file: FileKind | "package" | "report", inline = false): string {
   return `/provas/${id}/arquivos/${file}${inline ? "?visualizar=1" : ""}`;
 }
+
+/** Evento de `GET /api/evidences/{id}/audit` (RF20): pedido, armazenamento, visualizações e downloads. */
+export type TimelineEvent = { occurred_at: string; service: string; action: string; outcome: string };
+
+const ACTION_LABELS: Record<string, string> = {
+  "capture.capture.requested": "Captura solicitada",
+  "capture.capture.started": "Captura iniciada",
+  "capture.capture.completed": "Captura concluída",
+  "capture.capture.failed": "Captura falhou",
+  "payment.credits.debited": "Créditos debitados",
+  "payment.credits.refunded": "Créditos devolvidos",
+  "storage.evidence.stored": "Prova armazenada",
+  "storage.evidence.viewed": "Prova visualizada",
+  "storage.evidence.downloaded": "Arquivo baixado",
+  "storage.evidence.report_generated": "Relatório gerado",
+  "storage.evidence.integrity_violation": "Falha na conferência de integridade",
+};
+
+export function timelineLabel(action: string): string {
+  return ACTION_LABELS[action] ?? action;
+}
