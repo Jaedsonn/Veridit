@@ -23,7 +23,7 @@ export const passwordSchema = z
   .refine((v) => /\p{L}/u.test(v), "A senha deve conter pelo menos 1 letra.")
   .refine((v) => /\d/.test(v), "A senha deve conter pelo menos 1 número.");
 
-const emailSchema = z
+export const emailSchema = z
   .string()
   .trim()
   .toLowerCase()

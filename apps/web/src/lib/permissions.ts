@@ -5,6 +5,8 @@
  */
 export type Role = "admin" | "member";
 
+export const ROLES: readonly Role[] = ["admin", "member"];
+
 export type Permission =
   | "members:manage"
   | "credits:purchase"
