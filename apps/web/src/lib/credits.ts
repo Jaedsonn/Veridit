@@ -55,6 +55,9 @@ export type LedgerEntry = {
   reference_id: string;
   balance_after: number;
   created_at: string;
+  /** Quem realizou o movimento na organização; ainda não devolvido pelo backend (#111). */
+  actor_name?: string | null;
+  actor_id?: number | null;
 };
 
 export type Statement = { balance: number; entries: LedgerEntry[] };

@@ -82,7 +82,19 @@ async function BuyCreditsAction() {
 }
 
 async function Statement() {
-  const { balance, entries } = await getStatement();
+  const [{ balance, entries }, user] = await Promise.all([getStatement(), getCurrentUser()]);
+  // Coluna só faz sentido com mais de uma pessoa movimentando a carteira.
+  const columns =
+    user.active_tenant.kind === "organization"
+      ? [
+          ...COLUMNS,
+          {
+            key: "actor",
+            header: "Quem",
+            cell: (e: LedgerEntry) => e.actor_name ?? "—",
+          },
+        ]
+      : COLUMNS;
   return (
     <>
       <Card aria-labelledby="saldo-title" className="flex items-center gap-4">
@@ -113,7 +125,7 @@ async function Statement() {
       ) : (
         <DataTable
           caption="Movimentos da carteira de créditos, do mais recente ao mais antigo"
-          columns={COLUMNS}
+          columns={columns}
           rows={entries}
           getRowKey={(e) => String(e.id)}
         />

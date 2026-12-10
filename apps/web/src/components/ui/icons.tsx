@@ -202,6 +202,25 @@ export const EyeIcon = icon(
   "EyeIcon",
 );
 
+export const BuildingIcon = icon(
+  <>
+    <rect x="4.5" y="3.5" width="10" height="17" rx="1" />
+    <rect x="14.5" y="9.5" width="5" height="11" rx="1" />
+    <path d="M7.5 7h1M11 7h1M7.5 11h1M11 11h1M7.5 15h1M11 15h1" />
+  </>,
+  "BuildingIcon",
+);
+
+export const UsersIcon = icon(
+  <>
+    <circle cx="9" cy="8" r="3.2" />
+    <path d="M3.3 20c.9-3.1 3-4.9 5.7-4.9s4.8 1.8 5.7 4.9" />
+    <path d="M14.8 6.3a3 3 0 0 1 0 5.8" />
+    <path d="M16.2 15.4c2 .4 3.5 1.9 4.2 4.3" />
+  </>,
+  "UsersIcon",
+);
+
 export const EyeOffIcon = icon(
   <>
     <path d="M3.5 3.5l17 17" />
