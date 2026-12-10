@@ -28,6 +28,9 @@ export type Order = {
   amount_cents: number;
   currency: string;
   provider: string;
+  payment_method: "pix" | "mercadopago";
+  /** Só no Checkout Pro; a web só segue para domínios conhecidos (`safeCheckoutRedirect`). */
+  checkout_url: string | null;
   pix_copy_paste: string | null;
   pix_qr_svg: string | null;
   billing: {

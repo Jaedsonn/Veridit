@@ -11,6 +11,7 @@ import { FormField } from "@/components/ui/form-field";
 import { CheckIcon, ClockIcon, CoinsIcon, CopyIcon } from "@/components/ui/icons";
 import { ResultState } from "@/components/ui/result-state";
 import { Textarea } from "@/components/ui/textarea";
+import { safeCheckoutRedirect } from "@/lib/checkout-url";
 import type { Order } from "@/lib/credits";
 import { creditsLabel, formatBRL } from "@/lib/money";
 
@@ -128,6 +129,7 @@ export function OrderPanel({ initialOrder, initialBalance }: { initialOrder: Ord
 
   if (order.status !== "pending") {
     const expired = order.status === "expired";
+    const viaMercadoPago = order.payment_method === "mercadopago";
     return (
       <>
         <PurchaseStepper current={3} />
@@ -135,11 +137,11 @@ export function OrderPanel({ initialOrder, initialBalance }: { initialOrder: Ord
           <ResultState
             tone={expired ? "warning" : "error"}
             icon={expired ? <ClockIcon /> : undefined}
-            title={expired ? "Este PIX expirou" : "Não foi possível iniciar o pagamento"}
+            title={expired ? (viaMercadoPago ? "Este pagamento expirou" : "Este PIX expirou") : "Não foi possível iniciar o pagamento"}
             actions={
               <>
                 <Link href={`/creditos/comprar/${order.package.code}`} className={buttonClasses("primary")}>
-                  Gerar novo PIX
+                  {viaMercadoPago ? "Fazer novo pedido" : "Gerar novo PIX"}
                 </Link>
                 <Link href="/creditos" className={buttonClasses("secondary")}>
                   Ver pacotes
@@ -155,6 +157,46 @@ export function OrderPanel({ initialOrder, initialBalance }: { initialOrder: Ord
             <OrderSummary order={order} />
           </div>
         </Card>
+      </>
+    );
+  }
+
+  if (order.payment_method === "mercadopago") {
+    const checkoutTarget = safeCheckoutRedirect(order.checkout_url);
+    return (
+      <>
+        <PurchaseStepper current={3} />
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <Card aria-labelledby="mp-title" className="flex flex-col gap-6">
+            <CardHeader
+              titleId="mp-title"
+              title="Aguardando a confirmação do Mercado Pago"
+              description="Conclua o pagamento no Mercado Pago. Esta tela atualiza sozinha quando ele confirmar."
+              divider
+            />
+            <div className="flex flex-wrap items-center gap-3" aria-live="polite">
+              <Badge variant="warning">
+                <span aria-hidden="true" className="mr-1.5 size-2 rounded-full bg-warning motion-safe:animate-pulse" />
+                Aguardando pagamento
+              </Badge>
+              <span className="text-body-sm">Pedido válido até {new Date(order.expires_at).toLocaleString("pt-BR")}.</span>
+            </div>
+            {checkoutTarget ? (
+              <a href={checkoutTarget} className={buttonClasses("primary")}>
+                Ir para o Mercado Pago
+              </a>
+            ) : (
+              <Alert tone="warning">Não foi possível abrir o Mercado Pago. Faça um novo pedido.</Alert>
+            )}
+            {error && <Alert tone="error">{error}</Alert>}
+          </Card>
+          <aside aria-labelledby="resumo-title" className="flex flex-col gap-6 lg:sticky lg:top-24">
+            <Card className="flex flex-col gap-5">
+              <CardHeader titleId="resumo-title" title="Resumo do pedido" icon={<CoinsIcon />} />
+              <OrderSummary order={order} />
+            </Card>
+          </aside>
+        </div>
       </>
     );
   }

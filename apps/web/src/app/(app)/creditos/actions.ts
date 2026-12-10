@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { safeCheckoutRedirect } from "@/lib/checkout-url";
 import type { Order } from "@/lib/credits";
 import { publicValues, type FormState } from "@/lib/form-state";
 import { gatewayFetch } from "@/lib/gateway";
@@ -33,9 +34,10 @@ export async function createOrderAction(_prev: FormState, form: FormData): Promi
     };
   }
 
+  const paymentMethod = values.paymentMethod === "mercadopago" ? "mercadopago" : "pix";
   const res = await gatewayFetch<Order>("/api/orders", {
     method: "POST",
-    body: { package_code: packageCode, billing: parsed.data },
+    body: { package_code: packageCode, billing: parsed.data, payment_method: paymentMethod },
     headers: { "Idempotency-Key": key },
   });
 
@@ -62,6 +64,15 @@ export async function createOrderAction(_prev: FormState, form: FormData): Promi
       values: publicValues(values),
       meta: { idempotencyKey: newKey() },
     };
+  }
+
+  if (paymentMethod === "mercadopago") {
+    const target = safeCheckoutRedirect(res.data.checkout_url);
+    if (!target) {
+      // Pedido criado, mas sem destino confiável: a tela do pedido explica e oferece a nova tentativa.
+      redirect(`/creditos/pedidos/${res.data.id}`);
+    }
+    redirect(target);
   }
 
   redirect(`/creditos/pedidos/${res.data.id}`);
