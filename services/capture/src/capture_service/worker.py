@@ -19,6 +19,7 @@ from capture_service.adapters.storage_client import HttpEvidenceStore
 from capture_service.adapters.url_guard import DnsUrlGuard
 from capture_service.config import get_settings
 from capture_service.domain import CaptureType
+from capture_service.models import OUTBOX
 from capture_service.ports import system_clock
 from capture_service.strategies import build_registry
 from capture_service.strategies.browser import BrowserProvider
@@ -27,6 +28,7 @@ from veriditi_common.audit import HttpAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.logging import configure_logging
 from veriditi_common.notifications import HttpNotifier
+from veriditi_common.outbox import compose_events
 
 settings = get_settings()
 
@@ -46,12 +48,24 @@ async def startup(ctx: dict[str, Any]) -> None:
     )
     ctx["credits"] = HttpCredits(http, settings.payment_url, token)
     ctx["store"] = HttpEvidenceStore(http, settings.storage_url, token)
-    ctx["notifier"] = HttpNotifier(http, settings.notification_url, token)
-    ctx["audit"] = HttpAuditLogger(http, settings.monitoring_url, token)
+    # O worker é produtor de auditoria e e-mails (comprovante, falha): outbox ou HTTP (ADR-031)
+    events = compose_events(
+        transport=settings.events_transport,
+        redis_url=settings.redis_url,
+        db=ctx["db"],
+        table=OUTBOX,
+        service="capture-worker",
+        http_audit=HttpAuditLogger(http, settings.monitoring_url, token),
+        http_notifier=HttpNotifier(http, settings.notification_url, token),
+    )
+    ctx["events"] = events
+    ctx["notifier"] = events.notifier
+    ctx["audit"] = events.audit
     ctx["guard"] = DnsUrlGuard()
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
+    await ctx["events"].stop()
     await ctx["browsers"].close()
     await ctx["http"].aclose()
     await ctx["db"].dispose()

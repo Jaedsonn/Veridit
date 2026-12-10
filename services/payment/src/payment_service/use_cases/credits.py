@@ -15,6 +15,7 @@ from payment_service.domain import (
     LedgerReferenceConflictError,
 )
 from payment_service.ports import DuplicateLedgerEntryError, UnitOfWork
+from payment_service.use_cases.money_events import MoneyEvents
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 from veriditi_common.notifications import NotificationRequest, NotificationTemplate, Notifier
 
@@ -27,8 +28,7 @@ class CreditMovement:
     replayed: bool
 
 
-async def _audit(
-    audit: AuditLogger,
+def _event(
     action: str,
     *,
     tenant_id: int,
@@ -36,21 +36,19 @@ async def _audit(
     reference_id: str,
     outcome: AuditOutcome = AuditOutcome.SUCCESS,
     metadata: dict[str, str | int] | None = None,
-) -> None:
+) -> AuditEvent:
     # Chamada interna: não há contexto de requisição, então o tenant vai explícito. O ator é quem
     # gastou, sem IP (não veio do navegador); o metadata nunca leva dado pessoal
-    await audit.record(
-        AuditEvent(
-            service="payment",
-            action=action,
-            outcome=outcome,
-            actor_id=actor_user_id,
-            actor_ip=None,
-            tenant_id=tenant_id,
-            resource_type="capture",
-            resource_id=reference_id,
-            metadata=dict(metadata or {}),
-        )
+    return AuditEvent(
+        service="payment",
+        action=action,
+        outcome=outcome,
+        actor_id=actor_user_id,
+        actor_ip=None,
+        tenant_id=tenant_id,
+        resource_type="capture",
+        resource_id=reference_id,
+        metadata=dict(metadata or {}),
     )
 
 
@@ -109,26 +107,35 @@ class DebitCredits:
         if entry is None:
             await self._uow.rollback()
             balance = await wallets.balance(tenant_id)
-            await _audit(
-                self._audit,
+            await self._audit.record(
+                _event(
+                    "payment.credits.debited",
+                    tenant_id=tenant_id,
+                    actor_user_id=actor_user_id,
+                    reference_id=reference_id,
+                    outcome=AuditOutcome.FAILURE,
+                    metadata={
+                        "reason": "insufficient_credits",
+                        "amount": amount,
+                        "balance": balance,
+                    },
+                )
+            )
+            raise InsufficientCreditsError()
+
+        # Evento de dinheiro (D3): na mesma transação do débito quando há outbox
+        events = MoneyEvents(self._uow, self._audit)
+        await events.stage(
+            _event(
                 "payment.credits.debited",
                 tenant_id=tenant_id,
                 actor_user_id=actor_user_id,
                 reference_id=reference_id,
-                outcome=AuditOutcome.FAILURE,
-                metadata={"reason": "insufficient_credits", "amount": amount, "balance": balance},
+                metadata={"amount": amount, "balance_after": entry.balance_after},
             )
-            raise InsufficientCreditsError()
-
-        await self._uow.commit()
-        await _audit(
-            self._audit,
-            "payment.credits.debited",
-            tenant_id=tenant_id,
-            actor_user_id=actor_user_id,
-            reference_id=reference_id,
-            metadata={"amount": amount, "balance_after": entry.balance_after},
         )
+        await self._uow.commit()
+        await events.flush()
         # O link de compra o notification monta com o WEB_URL dele
         if notify_email and entry.balance_after <= self._low_threshold:
             await self._notifier.send(
@@ -175,13 +182,16 @@ class RefundCredits:
             balance = await wallets.balance(tenant_id)
             return CreditMovement(entry=raced, balance=balance, replayed=True)
 
-        await self._uow.commit()
-        await _audit(
-            self._audit,
-            "payment.credits.refunded",
-            tenant_id=tenant_id,
-            actor_user_id=debit.actor_user_id,
-            reference_id=reference_id,
-            metadata={"amount": entry.delta, "balance_after": entry.balance_after},
+        events = MoneyEvents(self._uow, self._audit)
+        await events.stage(
+            _event(
+                "payment.credits.refunded",
+                tenant_id=tenant_id,
+                actor_user_id=debit.actor_user_id,
+                reference_id=reference_id,
+                metadata={"amount": entry.delta, "balance_after": entry.balance_after},
+            )
         )
+        await self._uow.commit()
+        await events.flush()
         return CreditMovement(entry=entry, balance=entry.balance_after, replayed=False)

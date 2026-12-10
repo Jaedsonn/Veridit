@@ -118,6 +118,8 @@ def get_notifier(request: Request) -> Notifier:
     inner: Notifier | None = getattr(request.app.state, "notifier", None)
     if inner is None:
         raise RuntimeError("app.state.notifier não foi definido no lifespan")
+    if not getattr(inner, "defers", True):
+        return inner
     return BackgroundNotifier(inner, request)
 
 

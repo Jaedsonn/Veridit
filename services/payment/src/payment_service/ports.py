@@ -21,6 +21,7 @@ from payment_service.domain import (
     ProviderPayment,
     WebhookNotice,
 )
+from veriditi_common.audit import AuditEvent
 
 Clock = Callable[[], datetime]
 
@@ -191,9 +192,18 @@ class WebhookEventRepository(Protocol):
         ...
 
 
+class TxOutbox(Protocol):
+    """Outbox na MESMA transação da sessão (D3, ADR-031): o evento de dinheiro só existe se o
+    movimento existir, e some junto se a transação desfizer"""
+
+    async def add_audit(self, event: AuditEvent) -> None: ...
+
+
 class UnitOfWork(Protocol):
     """Pedidos, carteira e catálogo na mesma sessão: a confirmação é uma transação só"""
 
+    # None com `EVENTS_TRANSPORT=http` (ou nos testes): os eventos saem depois do commit
+    outbox: TxOutbox | None
     packages: PackageRepository
     orders: OrderRepository
     wallets: WalletRepository

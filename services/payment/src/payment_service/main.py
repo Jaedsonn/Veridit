@@ -26,6 +26,7 @@ from payment_service.domain import (
     PaymentError,
     ProviderUnavailableError,
 )
+from payment_service.models import OUTBOX
 from payment_service.ports import Clock, PaymentProvider, QrRenderer, system_clock
 from payment_service.reconciler import reconcile_loop
 from veriditi_common.audit import AuditLogger, HttpAuditLogger
@@ -35,6 +36,7 @@ from veriditi_common.health import build_health_router
 from veriditi_common.logging import configure_logging
 from veriditi_common.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
 from veriditi_common.notifications import HttpNotifier, Notifier
+from veriditi_common.outbox import compose_events
 from veriditi_common.security import install_internal_auth
 
 # O maior corpo é o pedido com o faturamento: 16 KiB sobram
@@ -96,16 +98,25 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.db = db or Database(resolved.database_url, echo=resolved.debug)
         app.state.http = httpx.AsyncClient()
-        app.state.audit_logger = audit_logger or HttpAuditLogger(
-            app.state.http, resolved.monitoring_url, token
+        events = compose_events(
+            transport=resolved.events_transport,
+            redis_url=resolved.redis_url,
+            db=app.state.db,
+            table=OUTBOX,
+            service="payment",
+            http_audit=HttpAuditLogger(app.state.http, resolved.monitoring_url, token),
+            http_notifier=HttpNotifier(app.state.http, resolved.notification_url, token),
+            injected_audit=audit_logger,
+            injected_notifier=notifier,
         )
-        app.state.notifier = notifier or HttpNotifier(
-            app.state.http, resolved.notification_url, token
-        )
+        app.state.audit_logger = events.audit
+        app.state.outbox_writer = events.runtime.writer if events.runtime else None
+        app.state.notifier = events.notifier
         reconciler = asyncio.create_task(reconcile_loop(app), name="payment-reconciler")
         try:
             yield
         finally:
+            await events.stop()
             reconciler.cancel()
             await asyncio.gather(reconciler, return_exceptions=True)
             await app.state.http.aclose()

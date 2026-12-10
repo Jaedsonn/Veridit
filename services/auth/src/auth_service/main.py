@@ -53,6 +53,7 @@ from auth_service.domain.errors import (
     WeakPasswordError,
 )
 from auth_service.domain.password_policy import PasswordPolicy
+from auth_service.models import OUTBOX
 from auth_service.ports import (
     Clock,
     CpfProtector,
@@ -68,6 +69,7 @@ from veriditi_common.health import build_health_router
 from veriditi_common.logging import configure_logging
 from veriditi_common.middleware import RequestContextMiddleware
 from veriditi_common.notifications import HttpNotifier, Notifier
+from veriditi_common.outbox import compose_events
 from veriditi_common.security import install_internal_auth
 
 
@@ -269,15 +271,23 @@ def create_app(
         app.state.totp = totp or PyOtpTotp()
 
         app.state.http = httpx.AsyncClient()
-        app.state.audit_logger = audit_logger or HttpAuditLogger(
-            app.state.http, resolved_settings.monitoring_url, token
+        events = compose_events(
+            transport=resolved_settings.events_transport,
+            redis_url=resolved_settings.redis_url,
+            db=app.state.db,
+            table=OUTBOX,
+            service="auth",
+            http_audit=HttpAuditLogger(app.state.http, resolved_settings.monitoring_url, token),
+            http_notifier=HttpNotifier(app.state.http, resolved_settings.notification_url, token),
+            injected_audit=audit_logger,
+            injected_notifier=notifier,
         )
-        app.state.notifier = notifier or HttpNotifier(
-            app.state.http, resolved_settings.notification_url, token
-        )
+        app.state.audit_logger = events.audit
+        app.state.notifier = events.notifier
         try:
             yield
         finally:
+            await events.stop()
             await app.state.http.aclose()
             await app.state.db.dispose()
 

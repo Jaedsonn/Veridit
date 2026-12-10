@@ -59,6 +59,8 @@ spec:
             - name: LOG_LEVEL
               valueFrom: { secretKeyRef: { name: veriditi-env, key: LOG_LEVEL } }
             - { name: MONITORING_URL, value: "http://monitoring:8000" }
+            - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            - { name: EVENTS_TRANSPORT, value: "outbox" }
             - { name: SMTP_HOST, value: "mailpit" }
             - { name: SMTP_PORT, value: "1025" }
             - name: SMTP_USER

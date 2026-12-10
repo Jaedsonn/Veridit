@@ -41,6 +41,7 @@ spec:
             - { name: PAYMENT_URL, value: "http://payment:8000" }
             - { name: STORAGE_URL, value: "http://storage:8000" }
             - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            - { name: EVENTS_TRANSPORT, value: "outbox" }
             - name: CAPTURE_PRICE_SCREENSHOT
               valueFrom: { secretKeyRef: { name: veriditi-env, key: CAPTURE_PRICE_SCREENSHOT } }
             - name: CAPTURE_PRICE_VIDEO

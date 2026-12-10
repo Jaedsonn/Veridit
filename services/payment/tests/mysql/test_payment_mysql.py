@@ -742,3 +742,55 @@ async def test_concurrent_processing_of_one_notice_credits_once(migrated: Config
 
         assert _ledger_matches_wallet(41) == (5, 5)
         assert (await client.get("/credits/balance", headers=headers)).json()["balance"] == 5
+
+
+def test_runtime_has_dml_only_on_the_outbox(migrated: Config) -> None:
+    with _runtime() as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO payment_outbox (event_id, stream, payload)"
+            " VALUES (UUID(), 'events.audit', '{}')"
+        )
+        cur.execute("UPDATE payment_outbox SET published_at = NOW(6), attempts = 1")
+        cur.execute("DELETE FROM payment_outbox")
+        for statement in (
+            "DROP TABLE payment_outbox",
+            "ALTER TABLE payment_outbox ADD COLUMN x INT",
+        ):
+            with pytest.raises(pymysql.err.OperationalError) as denied:
+                cur.execute(statement)
+            assert denied.value.args[0] == TABLE_ACCESS_DENIED
+
+
+async def test_two_relay_replicas_publish_each_row_once(migrated: Config) -> None:
+    from payment_service.models import OUTBOX
+    from veriditi_common.outbox import OutboxRelay
+
+    class Sink:
+        def __init__(self) -> None:
+            self.ids: list[str] = []
+
+        async def xadd(self, name: str, fields: Mapping[str, str], **_: Any) -> str:
+            await asyncio.sleep(0.01)  # segura o lock para a outra réplica tentar
+            self.ids.append(fields["event_id"])
+            return "1-0"
+
+    with _runtime() as conn, conn.cursor() as cur:
+        for i in range(40):
+            cur.execute(
+                "INSERT INTO payment_outbox (event_id, stream, payload) "
+                "VALUES (UUID(), 'events.audit', JSON_OBJECT('i', %s))",
+                (i,),
+            )
+    db = Database(
+        f"mysql+aiomysql://{RUNTIME}:{RUNTIME_PASSWORD}@{HOST}:{PORT}/veriditi?charset=utf8mb4"
+    )
+    sink = Sink()
+    try:
+        replicas = [OutboxRelay(db, OUTBOX, sink, batch=10) for _ in range(2)]  # type: ignore[arg-type]
+        for _ in range(4):
+            await asyncio.gather(*(r.run_once() for r in replicas))
+    finally:
+        await db.dispose()
+
+    assert len(sink.ids) == 40
+    assert len(set(sink.ids)) == 40

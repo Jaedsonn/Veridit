@@ -132,7 +132,8 @@ def test_runtime_user_reads_inserts_and_updates_but_never_deletes(migrated: Conf
 
     grants = _runtime_grants()
     assert "GRANT SELECT, INSERT, UPDATE ON `veriditi`.`notifications_sent`" in grants
-    assert "DELETE" not in grants
+    # Só a outbox (ADR-031) tem DELETE; `notifications_sent` segue sem
+    assert all("DELETE" not in g for g in grants.splitlines() if "notifications_sent" in g)
 
 
 @pytest.mark.parametrize(

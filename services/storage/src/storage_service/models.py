@@ -19,6 +19,7 @@ from veriditi_common.db_types import (
     str_enum,
     utcnow,
 )
+from veriditi_common.outbox import outbox_table
 
 EVIDENCE_CAPTURE_UNIQUE: Final = "uq_evidences_tenant_id_capture_id"
 
@@ -92,3 +93,7 @@ class EvidenceFileRecord(Base):
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utcnow, server_default=UtcNow()
     )
+
+
+# Outbox de eventos de auditoria e e-mails (ADR-031): o relay do serviço publica no Redis Streams
+OUTBOX = outbox_table(Base.metadata, "storage")

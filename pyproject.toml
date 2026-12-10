@@ -58,9 +58,10 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM"]
 testpaths = ["services", "libs/python"]
 # importlib: permite vários serviços terem tests/conftest.py sem colisão de nomes
 # `mysql` e `minio` ficam fora do padrão; rode com `make db-test-contract` e `make storage-test-s3`
-addopts = "--import-mode=importlib -m 'not mysql and not minio'"
+addopts = "--import-mode=importlib -m 'not mysql and not minio and not redis'"
 markers = [
     "mysql: precisa de um MySQL real com docker/mysql/init aplicado",
+    "redis: precisa de um Redis real na 6390 (make redis-test)",
     "minio: precisa do MinIO do projeto com docker/minio/init.sh aplicado",
 ]
 asyncio_mode = "auto"

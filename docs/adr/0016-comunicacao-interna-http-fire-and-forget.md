@@ -1,6 +1,6 @@
 # ADR-016 – Comunicação interna por HTTP assíncrono "fire-and-forget" na Sprint 1
 
-- Status: Aceita
+- Status: Substituída pela [ADR-031](0031-outbox-e-redis-streams.md) (o HTTP segue como fallback e via `EVENTS_TRANSPORT=http`)
 - Data: 2026-11-12
 - Afeta: ADR-005 (arquitetura baseada em serviços), ADR-012 (logs estruturados)
 

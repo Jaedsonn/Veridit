@@ -27,6 +27,7 @@ from veriditi_common.db_types import (
     str_enum,
     utcnow,
 )
+from veriditi_common.outbox import outbox_table
 
 IDEMPOTENCY_UNIQUE: Final = "uq_captures_tenant_id_idempotency_key"
 
@@ -93,3 +94,7 @@ class CaptureRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow()
     )
+
+
+# Outbox de eventos de auditoria e e-mails (ADR-031): o relay do serviço publica no Redis Streams
+OUTBOX = outbox_table(Base.metadata, "capture")

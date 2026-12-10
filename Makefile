@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help install keys up down reset logs db dev dev-worker dev-web migrate migration test lint format check \
-	db-test db-test-contract db-test-migrations _migrations-check cov audit-tail \
+	redis-test dlq-replay db-test db-test-contract db-test-migrations _migrations-check cov audit-tail \
 	storage-test-lock storage-test-s3 backup-evidences audit-anchor
 
 # Variáveis da linha de comando vão para o ambiente das receitas, e exportar expande o valor:
@@ -168,7 +168,23 @@ endef
 
 db_test_down = docker rm -f $(DB_TEST) >/dev/null
 
-db-test: db-test-contract db-test-migrations ## Tudo que precisa de MySQL real (roda no CI)
+db-test: db-test-contract db-test-migrations redis-test ## Tudo que precisa de MySQL e Redis reais (roda no CI)
+
+# Redis descartável na 6390 para o relay e os consumidores (ADR-031); mesma imagem do compose
+REDIS_TEST := veriditi-redis-test
+REDIS_TEST_IMAGE ?= redis:8.4-alpine
+
+redis-test: ## Testes marcados como redis (relay, consumidor, DLQ) contra um Redis real
+	@docker rm -f $(REDIS_TEST) >/dev/null 2>&1 || true
+	docker run --rm -d --name $(REDIS_TEST) -p 127.0.0.1:6390:6379 $(REDIS_TEST_IMAGE) >/dev/null
+	@for i in $$(seq 1 30); do docker exec $(REDIS_TEST) redis-cli ping >/dev/null 2>&1 && break; sleep 1; done
+	@TEST_REDIS_URL=redis://127.0.0.1:6390/0 uv run pytest -m redis; status=$$?; \
+		docker rm -f $(REDIS_TEST) >/dev/null; exit $$status
+
+# Devolve ao stream as mensagens da DLQ: make dlq-replay stream=events.audit [n=100]
+dlq-replay: ## Reenvia a DLQ de um stream (stream=events.audit|events.notifications)
+	@test -n "$(stream)" || { echo "uso: make dlq-replay stream=events.audit [n=100]"; exit 1; }
+	uv run python scripts/dlq_replay.py $(stream) $(if $(n),--count $(n)) $(if $(url),--url $(url))
 
 db-test-contract: ## Contrato do banco e testes marcados como mysql
 	$(db_test_up)

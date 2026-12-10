@@ -38,7 +38,7 @@ def test_internal_urls_default_to_make_dev_ports(settings: Settings) -> None:
 async def test_lifespan_creates_http_clients_and_closes_them(
     settings: Settings, db: Database
 ) -> None:
-    app = create_app(settings=settings, db=db)
+    app = create_app(settings=settings.model_copy(update={"events_transport": "http"}), db=db)
 
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.audit_logger, HttpAuditLogger)
@@ -46,6 +46,24 @@ async def test_lifespan_creates_http_clients_and_closes_them(
         assert not app.state.http.is_closed
 
     assert app.state.http.is_closed
+
+
+async def test_outbox_transport_needs_redis_and_starts_the_relay(
+    settings: Settings, db: Database
+) -> None:
+    from veriditi_common.outbox import OutboxAuditLogger, OutboxNotifier
+
+    app_without_redis = create_app(settings=settings, db=db)
+    with pytest.raises(RuntimeError, match="REDIS_URL"):
+        async with app_without_redis.router.lifespan_context(app_without_redis):
+            pass
+
+    with_redis = settings.model_copy(update={"redis_url": "redis://localhost:6399/0"})
+    app = create_app(settings=with_redis, db=db)
+    async with app.router.lifespan_context(app):
+        # O Redis nem precisa estar de pé: o relay só tenta publicar e registra a falha
+        assert isinstance(app.state.audit_logger, OutboxAuditLogger)
+        assert isinstance(app.state.notifier, OutboxNotifier)
 
 
 async def test_injected_clients_are_kept(
