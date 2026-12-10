@@ -6,10 +6,12 @@ import { redirect } from "next/navigation";
 import type { FormState } from "@/lib/form-state";
 import { publicValues } from "@/lib/form-state";
 import { gatewayFetch } from "@/lib/gateway";
+import { switchContextAction } from "@/components/layout/tenant-switcher-actions";
 import type { Member } from "@/lib/organizations";
 import type { Role } from "@/lib/permissions";
 import { fieldErrorsOf, formValues } from "@/lib/validation/auth";
 import { addMemberSchema } from "@/lib/validation/organizations";
+import { getCurrentUser } from "@/lib/user";
 
 /** Adiciona quem já tem conta ativa (#104): convite por e-mail está fora do escopo. */
 export async function addMemberAction(
@@ -69,4 +71,24 @@ export async function removeMemberAction(organizationId: number, userId: number)
   }
   revalidatePath(`/organizacoes/${organizationId}/membros`);
   return { ok: true };
+}
+
+/**
+ * Sai da organização (`POST /leave`). Se ela era o contexto ativo, volta antes para a conta
+ * pessoal: o token de sessão ainda apontaria para um tenant do qual a pessoa já não faz parte.
+ * `last_admin` (o último admin não sai) volta como mensagem.
+ */
+export async function leaveOrganizationAction(organizationId: number): Promise<MemberMutationResult> {
+  const user = await getCurrentUser();
+  const res = await gatewayFetch(`/api/organizations/${organizationId}/leave`, { method: "POST" });
+  if (!res.ok) {
+    if (res.error.status === 401) redirect("/sessao/expirada");
+    return { ok: false, message: res.error.message };
+  }
+  if (user.active_tenant.kind === "organization" && user.active_tenant.id === organizationId) {
+    const switched = await switchContextAction(user.id);
+    if (!switched.ok) redirect("/sessao/expirada");
+  }
+  revalidatePath("/", "layout");
+  redirect("/organizacoes");
 }
