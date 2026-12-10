@@ -106,6 +106,9 @@ class BillingSnapshot:
 @dataclass(frozen=True, slots=True)
 class Order:
     id: uuid.UUID
+    # Dono do pedido e dos créditos que ele gera: a conta pessoal ou a organização
+    tenant_id: int
+    # Quem comprou
     user_id: int
     package_id: int
     package_code: str
@@ -129,7 +132,9 @@ class Order:
 @dataclass(frozen=True, slots=True)
 class LedgerEntry:
     id: int
-    user_id: int
+    tenant_id: int
+    # Quem agiu: o membro que gastou, ou o comprador (a carteira é do tenant)
+    actor_user_id: int
     delta: int
     reason: LedgerReason
     reference_id: str
@@ -202,7 +207,7 @@ class DebitNotFoundError(PaymentError):
 
 
 class LedgerReferenceConflictError(PaymentError):
-    """A referência já foi usada num débito de outra pessoa ou de outro valor"""
+    """A referência já foi usada, neste tenant, num débito de outra pessoa ou de outro valor"""
 
     code = "reference_conflict"
     message = "Esta referência já foi usada em outro débito."

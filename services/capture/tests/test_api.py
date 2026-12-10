@@ -40,7 +40,11 @@ async def test_request_debits_saves_queued_and_enqueues(
     assert body["title"] == "Publicação ofensiva"
     assert body["notes"] == "print do post"
     assert credits.debits == {body["id"]: 1}
+    # Conta pessoal: o tenant do contexto é o usuário
+    assert credits.debit_tenants == {body["id"]: 7}
+    assert credits.debit_actors == {body["id"]: 7}
     assert queue.jobs == [(body["id"], "u7@x.com")]
+    assert queue.job_tenants == [7]
     [event] = [e for e in audit.events if e.action == "capture.capture.requested"]
     assert event.actor_id == 7
     assert event.metadata == {"type": "screenshot", "credits": 1}
@@ -49,6 +53,21 @@ async def test_request_debits_saves_queued_and_enqueues(
         "/captures", json=_body(type="video"), headers=_user(key="chave-0002")
     )
     assert video.json()["credits_charged"] == 3
+
+
+async def test_request_in_an_organization_debits_its_wallet_as_the_member(
+    client: AsyncClient, credits: Any, queue: Any
+) -> None:
+    org = 10**15 + 3
+    headers = {**_user(9), "X-Tenant-Id": str(org), "X-Tenant-Role": "member"}
+
+    res = await client.post("/captures", json=_body(), headers=headers)
+
+    assert res.status_code == 202, res.text
+    capture_id = res.json()["id"]
+    assert credits.debit_tenants == {capture_id: org}
+    assert credits.debit_actors == {capture_id: 9}
+    assert queue.job_tenants == [org]
 
 
 async def test_same_key_returns_the_same_capture_without_charging_again(

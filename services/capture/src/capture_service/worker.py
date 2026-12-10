@@ -57,7 +57,13 @@ async def shutdown(ctx: dict[str, Any]) -> None:
     await ctx["db"].dispose()
 
 
-async def process_capture(ctx: dict[str, Any], capture_id: str, notify_email: str | None) -> None:
+async def process_capture(
+    ctx: dict[str, Any],
+    capture_id: str,
+    notify_email: str | None,
+    tenant_id: int | None = None,
+) -> None:
+    """`tenant_id` None: job enfileirado antes do #108, da conta pessoal (tenant = usuário)"""
     db: Database = ctx["db"]
     async for session in db.session():
         use_case = ProcessCapture(
@@ -80,6 +86,7 @@ async def process_capture(ctx: dict[str, Any], capture_id: str, notify_email: st
                 attempt=int(ctx.get("job_try", 1)),
                 max_tries=settings.capture_max_tries,
                 notify_email=notify_email,
+                tenant_id=tenant_id,
             )
         except RetryLater:
             raise Retry(defer=settings.capture_retry_delay_seconds) from None

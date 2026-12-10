@@ -88,30 +88,52 @@ async def test_credits_client_maps_payment_answers() -> None:
         debit = mock.post("http://payment.test/internal/credits/debit")
 
         debit.respond(200, json={})
-        await credits.debit(user_id=7, amount=1, reference_id="c1", notify_email="a@x.com")
+        await credits.debit(
+            tenant_id=10**15 + 3,
+            actor_user_id=7,
+            amount=1,
+            reference_id="c1",
+            notify_email="a@x.com",
+        )
         sent = json.loads(debit.calls.last.request.content)
-        assert sent == {"user_id": 7, "amount": 1, "reference_id": "c1", "notify_email": "a@x.com"}
+        assert sent == {
+            "tenant_id": 10**15 + 3,
+            "actor_user_id": 7,
+            "amount": 1,
+            "reference_id": "c1",
+            "notify_email": "a@x.com",
+        }
         assert debit.calls.last.request.headers["X-Internal-Token"] == TOKEN.get_secret_value()
 
         debit.respond(402, json={"detail": {"code": "insufficient_credits"}})
         with pytest.raises(InsufficientCreditsError):
-            await credits.debit(user_id=7, amount=1, reference_id="c2", notify_email=None)
+            await credits.debit(
+                tenant_id=7, actor_user_id=7, amount=1, reference_id="c2", notify_email=None
+            )
         debit.respond(500)
         with pytest.raises(DependencyUnavailableError):
-            await credits.debit(user_id=7, amount=1, reference_id="c3", notify_email=None)
+            await credits.debit(
+                tenant_id=7, actor_user_id=7, amount=1, reference_id="c3", notify_email=None
+            )
         debit.mock(side_effect=httpx.ConnectError("fora"))
         with pytest.raises(DependencyUnavailableError):
-            await credits.debit(user_id=7, amount=1, reference_id="c4", notify_email=None)
+            await credits.debit(
+                tenant_id=7, actor_user_id=7, amount=1, reference_id="c4", notify_email=None
+            )
 
         refund = mock.post("http://payment.test/internal/credits/refund")
         refund.respond(200, json={})
-        assert await credits.refund(reference_id="c1") is True
+        assert await credits.refund(tenant_id=10**15 + 3, reference_id="c1") is True
+        assert json.loads(refund.calls.last.request.content) == {
+            "tenant_id": 10**15 + 3,
+            "reference_id": "c1",
+        }
         refund.respond(404)
-        assert await credits.refund(reference_id="c9") is False
+        assert await credits.refund(tenant_id=7, reference_id="c9") is False
         refund.respond(503)
-        assert await credits.refund(reference_id="c1") is False
+        assert await credits.refund(tenant_id=7, reference_id="c1") is False
         refund.mock(side_effect=httpx.ConnectError("fora"))
-        assert await credits.refund(reference_id="c1") is False
+        assert await credits.refund(tenant_id=7, reference_id="c1") is False
 
 
 def _capture() -> Capture:
@@ -185,17 +207,19 @@ async def test_arq_queue_uses_the_capture_id_as_job_id() -> None:
     redis = _FakeArq()
     capture_id = uuid.uuid4()
 
-    await ArqCaptureQueue(redis).enqueue(capture_id, notify_email="a@x.com")  # type: ignore[arg-type]
+    await ArqCaptureQueue(redis).enqueue(  # type: ignore[arg-type]
+        capture_id, tenant_id=10**15 + 3, notify_email="a@x.com"
+    )
 
     assert redis.calls == [
         (
-            (JOB_FUNCTION, str(capture_id), "a@x.com"),
+            (JOB_FUNCTION, str(capture_id), "a@x.com", 10**15 + 3),
             {"_job_id": f"capture:{capture_id}", "_queue_name": QUEUE_NAME},
         )
     ]
     down = ArqCaptureQueue(_FakeArq(RedisConnectionError("fora")))  # type: ignore[arg-type]
     with pytest.raises(DependencyUnavailableError):
-        await down.enqueue(capture_id, notify_email=None)
+        await down.enqueue(capture_id, tenant_id=7, notify_email=None)
 
 
 async def test_worker_job_maps_retry_later_to_arq_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,8 +254,10 @@ async def test_worker_job_maps_retry_later_to_arq_retry(monkeypatch: pytest.Monk
     with pytest.raises(Retry):
         await worker.process_capture(ctx, str(capture_id), "a@x.com")
     ctx["job_try"] = 2
-    await worker.process_capture(ctx, str(capture_id), None)
+    await worker.process_capture(ctx, str(capture_id), None, 10**15 + 3)
 
     assert [c["attempt"] for c in calls] == [1, 2]
     assert calls[0]["max_tries"] == 2
+    # Job antigo (sem o tenant) segue como None; o caso de uso decide o tenant pessoal
+    assert [c["tenant_id"] for c in calls] == [None, 10**15 + 3]
     assert worker.WorkerSettings.queue_name == QUEUE_NAME

@@ -64,9 +64,19 @@ class FakeCredits:
     down: bool = False
     debits: dict[str, int] = field(default_factory=dict)
     refunds: list[str] = field(default_factory=list)
+    # Em qual tenant e por quem cada débito foi feito, e em qual tenant cada estorno foi pedido
+    debit_tenants: dict[str, int] = field(default_factory=dict)
+    debit_actors: dict[str, int] = field(default_factory=dict)
+    refund_tenants: list[int] = field(default_factory=list)
 
     async def debit(
-        self, *, user_id: int, amount: int, reference_id: str, notify_email: str | None
+        self,
+        *,
+        tenant_id: int,
+        actor_user_id: int,
+        amount: int,
+        reference_id: str,
+        notify_email: str | None,
     ) -> None:
         if self.down:
             raise DependencyUnavailableError()
@@ -74,23 +84,33 @@ class FakeCredits:
             raise InsufficientCreditsError()
         self.balance -= amount
         self.debits[reference_id] = amount
+        self.debit_tenants[reference_id] = tenant_id
+        self.debit_actors[reference_id] = actor_user_id
 
-    async def refund(self, *, reference_id: str) -> bool:
-        if reference_id in self.debits and reference_id not in self.refunds:
+    async def refund(self, *, tenant_id: int, reference_id: str) -> bool:
+        self.refund_tenants.append(tenant_id)
+        # Como o payment: o estorno só acha o débito do mesmo tenant
+        if self.debit_tenants.get(reference_id) != tenant_id:
+            return False
+        if reference_id not in self.refunds:
             self.balance += self.debits[reference_id]
             self.refunds.append(reference_id)
-        return reference_id in self.debits
+        return True
 
 
 @dataclass
 class FakeQueue:
     down: bool = False
     jobs: list[tuple[str, str | None]] = field(default_factory=list)
+    job_tenants: list[int] = field(default_factory=list)
 
-    async def enqueue(self, capture_id: object, *, notify_email: str | None) -> None:
+    async def enqueue(
+        self, capture_id: object, *, tenant_id: int, notify_email: str | None
+    ) -> None:
         if self.down:
             raise DependencyUnavailableError()
         self.jobs.append((str(capture_id), notify_email))
+        self.job_tenants.append(tenant_id)
 
 
 @dataclass

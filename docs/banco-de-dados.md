@@ -1058,7 +1058,8 @@ orders:        + tenant_id BIGINT NOT NULL  (user_id fica: comprador)
                PRIMARY KEY (tenant_id, id)   + INDEX ix_orders_id (id)  -- id é UUID: o UNIQUE só de id seria 1503; busca por id sem tenant usa o índice comum
                PARTITION BY HASH(tenant_id) PARTITIONS 8
                UNIQUE uq_orders_tenant_id_idempotency_key (tenant_id, idempotency_key)   -- substitui (user_id, idempotency_key)
-               UNIQUE uq_orders_tenant_id_provider_payment_id (tenant_id, provider_payment_id)  -- webhook sem tenant: #108 (§15)
+               UNIQUE uq_orders_tenant_id_provider_payment_id (tenant_id, provider_payment_id)
+               INDEX ix_orders_provider_payment_id (provider_payment_id)               -- webhook sem tenant (#108, §15)
                INDEX ix_orders_tenant_id_created_at (tenant_id, created_at)              -- substitui ix_orders_user_id_created_at
                FK fk_orders_package_id_credit_packages: sai (orders é particionada; vira referência lógica, já tracejada no DER) e ix_orders_package_id sai junto
 credit_wallets: PK (tenant_id)   -- substitui user_id; NÃO particionada (1 linha por tenant)
@@ -1097,7 +1098,7 @@ Exceções à regra, justificadas:
 | `notifications_sent`, `<serviço>_outbox` | Sem dado de cliente na linha; o `tenant_id` vai no payload do evento (Fluxo 2 do #40) |
 | `evidence_files` | Herda o tenant da prova pelo `evidence_id` (referência lógica, sem FK) e não é particionada (#101): não tem consulta por tenant, e a verificação pública por `sha256` fica numa sonda só |
 | `ix_evidence_files_sha256` | A verificação pública (RF17) não conhece o tenant; como `evidence_files` não é particionada, é uma sonda só. O passo seguinte (prova pelo `evidence_id`) usa o `INDEX (id)` de `evidences` e lê uma sonda por partição |
-| webhook por `provider_payment_id` | O provedor não devolve o tenant; a solução fica para a #108 (§15) |
+| webhook por `provider_payment_id` | O provedor não devolve o tenant. **#108:** o webhook acha o tenant na própria linha do pedido por `ix_orders_provider_payment_id` (uma sonda por partição); dois tenants com o mesmo id do provedor é ambíguo e falha fechado, sem creditar ninguém (§15) |
 
 #### Esquema de partição (#101, detalhamento da ADR-027)
 
@@ -1115,7 +1116,7 @@ Decisão: **`PARTITION BY HASH(tenant_id) PARTITIONS 8`** em `credit_ledger`, `o
 - **Exigência 3 do cliente:** com HASH tenants dividem partição (o 1 e o 9 caem na mesma). A "partição exclusiva por organização" da ADR-027 **não ocorre**; o isolamento é lógico (filtro por `tenant_id`) e todas ficam no banco `veriditi`. A limitação segue registrada na ADR-027 e pendente de confirmação com o cliente.
 - **Rotina de partição por organização:** **não se aplica** ao esquema escolhido. A criação de organização (#104) não chama rotina, e o critério da #101 fica marcado como "não se aplica" com esta justificativa. Se o cliente exigir exclusividade, a troca para LIST/RANGE por organização (rotina idempotente e auditada, chamada em `create_organization`) é nova decisão.
 - **Mudar N:** `ADD PARTITION`/`COALESCE PARTITION` copiam a tabela (2,2 s e 1,7 s para 200 mil linhas no spike; cresce com o volume), sem `LOCK=NONE` (1845); `REORGANIZE` não serve a HASH (1510). N é decidido na criação.
-- **Webhook do PIX sem tenant:** varre as 8 partições (`partitions` com p0..p7). Mitigação: o `tenant_id` no `external_reference` enviado ao provedor; senão, uma tabela de roteamento não particionada `provider_payment_id → tenant_id`. Decisão na #108.
+- **Webhook do PIX sem tenant:** varre as 8 partições (`partitions` com p0..p7). **Decidido na #108:** índice comum `ix_orders_provider_payment_id` (uma sonda por partição, como no spike) e o tenant lido da linha do pedido. A tabela de roteamento não particionada `provider_payment_id → tenant_id` fica para quando o volume pedir.
 - **Migração de tabela com dados** (#107, #109): um `ALTER` só, com `DROP FOREIGN KEY`, troca de PK/UNIQUE/índices e `PARTITION BY` ao fim, sem vírgula antes dele; copia a tabela e bloqueia escrita (1,4 s para 200 mil linhas). Downgrade: `REMOVE PARTITIONING` e a volta das chaves.
 - **Grants:** só o `migrator` (`ALTER`, `DROP`) roda `ALTER ... PARTITION`; `payment_svc`, `capture_svc` e `storage_svc` seguem com `SELECT/INSERT/UPDATE/DELETE` por tabela, e o GRANT sobrevive ao `ALTER`. Nada a mudar em `docker/mysql/init`.
 
@@ -1138,11 +1139,11 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `uq_audit_events_event_id` | Ingestão idempotente: `INSERT …`. `IntegrityError` → 202 sem duplicar. Deadlock (1213) repete o INSERT uma vez; lock wait timeout (1205) não, porque já esperou 50 s | #5 |
 | `ix_audit_events_actor_id_occurred_at` | `GET /internal/events?actor_id=&from=&to=` e as atividades do usuário (RF20): `WHERE actor_id = :uid AND occurred_at >= :from AND occurred_at < :to AND id > :after ORDER BY id LIMIT :n`. O `ORDER BY id` faz filesort só das linhas filtradas | #5, #34 |
 | `uq_credit_packages_code` | Pedido: `SELECT … FROM credit_packages WHERE code = :code AND active` | #21 |
-| `uq_orders_tenant_id_idempotency_key` (hoje `uq_orders_user_id_idempotency_key`, troca na #107) | Pedido idempotente: `SELECT … WHERE tenant_id = :t AND idempotency_key = :k`; a violação no INSERT concorrente devolve o pedido já gravado | #22, #107 |
-| `ix_orders_tenant_id_created_at` (hoje `ix_orders_user_id_created_at`, troca na #107) | Pedidos do tenant ativo (histórico de compras): `WHERE tenant_id = :t ORDER BY created_at DESC` | #22, #107 |
+| `uq_orders_tenant_id_idempotency_key` (substitui `uq_orders_user_id_idempotency_key` na #107) | Pedido idempotente: `SELECT … WHERE tenant_id = :t AND idempotency_key = :k`; a violação no INSERT concorrente devolve o pedido já gravado | #22, #107 |
+| `ix_orders_tenant_id_created_at` (substitui `ix_orders_user_id_created_at` na #107) | Pedidos do tenant ativo (histórico de compras): `WHERE tenant_id = :t ORDER BY created_at DESC` | #22, #107 |
 | `ix_orders_package_id` | Índice da FK; o InnoDB o exige. Como `orders` é particionada (#101), a FK sai (erro 1506) e o índice sai junto na #107, porque nenhuma consulta filtra por pacote | #22, #107 |
-| `uq_credit_ledger_tenant_id_reason_reference_id` (hoje `uq_credit_ledger_reason_reference_id`, troca na #107) | Um crédito por pedido, um débito e um estorno por captura: o INSERT do movimento (`tenant_id`, `reason`, `reference_id`); a violação significa que o movimento já foi lançado, e a busca por (`tenant_id`, `reason`, `reference_id`) é a checagem de idempotência. Sem `tenant_id`, o UNIQUE não pode existir em tabela particionada (erro 1503) | #73, #24, #107 |
-| PK `(tenant_id, id)` de `credit_ledger` (hoje `ix_credit_ledger_user_id_id`, que sai na #107) | Extrato paginado: `SELECT … WHERE tenant_id = :t [AND id < :cursor] ORDER BY id DESC LIMIT :n` | #73, #24, #107 |
+| `uq_credit_ledger_tenant_id_reason_reference_id` (substitui `uq_credit_ledger_reason_reference_id` na #107) | Um crédito por pedido, um débito e um estorno por captura: o INSERT do movimento (`tenant_id`, `reason`, `reference_id`); a violação significa que o movimento já foi lançado, e a busca por (`tenant_id`, `reason`, `reference_id`) é a checagem de idempotência. Sem `tenant_id`, o UNIQUE não pode existir em tabela particionada (erro 1503) | #73, #24, #107 |
+| PK `(tenant_id, id)` de `credit_ledger` (substitui `ix_credit_ledger_user_id_id`, que saiu na #107) | Extrato paginado: `SELECT … WHERE tenant_id = :t [AND id < :cursor] ORDER BY id DESC LIMIT :n` | #73, #24, #107 |
 | `ix_audit_events_actor_id_id` | Histórico do próprio usuário (`GET /api/audit/me`, RF20): `WHERE actor_id = :uid [AND id < :cursor] ORDER BY id DESC LIMIT :n`, sem filesort | #34 |
 | `ix_audit_events_resource_type_resource_id` | Linha do tempo de um recurso: `GET /internal/events?resource_type=evidence&resource_id=:id` | #34, #28 |
 | `uq_audit_events_hash` | Cada elo da cadeia é único; um hash repetido denuncia cópia de evento | #34 |
@@ -1168,7 +1169,8 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 
 | Índice | Consulta | Issue |
 |---|---|---|
-| `uq_orders_tenant_id_provider_payment_id` | Confirmação do pagamento pelo id do provedor: `WHERE tenant_id = :t AND provider_payment_id = :p`. O webhook sem tenant fica para a #108 (§15) | #107, #108 |
+| `uq_orders_tenant_id_provider_payment_id` | Confirmação do pagamento pelo id do provedor: `WHERE tenant_id = :t AND provider_payment_id = :p` | #107, #108 |
+| `ix_orders_provider_payment_id` | Webhook do PIX sem tenant: `WHERE provider_payment_id = :p LIMIT 2`, uma sonda por partição. A UNIQUE acima começa por `tenant_id` e não serve a essa busca, que sem este índice leria a tabela inteira | #108 |
 | `uq_captures_tenant_id_idempotency_key` (hoje `uq_captures_user_id_idempotency_key`) | Pedido idempotente no tenant ativo: `SELECT … WHERE tenant_id = :t AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada | #109 |
 | `ix_captures_tenant_id_requested_at_id` (hoje `ix_captures_user_id_requested_at_id`) | Capturas do tenant ativo, mais recentes primeiro, com cursor `(requested_at, id)` | #109 |
 | `ix_evidences_tenant_id_created_at_id` (hoje `ix_evidences_user_id_created_at_id`) | Provas do tenant ativo (RF16, RF26): `WHERE tenant_id = :t [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n` | #109 |
@@ -1358,7 +1360,7 @@ O DER da seção 3 é a referência. O DDL físico nasce em cada issue, que atua
   - Colunas: `id`, `event_id` UUID UQ, `event_type`, `payload` JSON, `occurred_at`, `published_at` NULL, `attempts`.
   - Índice `(published_at, id)` para o relay (`WHERE published_at IS NULL ORDER BY id LIMIT n`).
 - **Consumidores idempotentes**: `audit_events.event_id` e `notifications_sent.idempotency_key` já cumprem esse papel.
-- **Créditos**: `credit_wallets.balance` tem `CHECK (balance >= 0)`. O débito é condicional (`UPDATE credit_wallets SET balance = balance - :n WHERE tenant_id = :t AND balance >= :n`, alvo da #107; hoje `WHERE user_id = :uid`) e cada movimento gera uma linha em `credit_ledger`, com `balance_after`.
+- **Créditos**: `credit_wallets.balance` tem `CHECK (balance >= 0)`. O débito é condicional (`UPDATE credit_wallets SET balance = balance - :n WHERE tenant_id = :t AND balance >= :n`, desde a #107) e cada movimento gera uma linha em `credit_ledger`, com `balance_after`.
 - **Provas**: entraram no #27 (§5.10).
 
 ## 14. Divergências com as issues
@@ -1470,11 +1472,18 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
   - **Limite de ids de usuário (r2 da #103):** `users.id` não pode chegar a 10^15. O `ck_person_tenants_personal_range` faz o cadastro falhar antes de invadir a faixa das organizações. No SQLite dos testes não há CHECK de faixa nem `AUTO_INCREMENT = 10^15`: a fixture insere um tenant sentinela `id = 10^15 - 1` (`add_org_tenant_sentinel` no `conftest.py`).
   - **Partição (decidida na #101):** `HASH(tenant_id) PARTITIONS 8` agrupa tenants (o 1 e o 9 dividem a mesma), então a "partição exclusiva por organização" da ADR-027 **não ocorre** e a exigência 3 do cliente segue não cumprida (ADR-027, Limitações). A rotina por organização **não se aplica** ao esquema (§5.15). `provider_payment_id` só é único **dentro do tenant**; o webhook do PIX (que não traz o tenant) varre as 8 partições, medido no spike. Mitigação: o `tenant_id` no `external_reference` enviado ao provedor, ou uma tabela de roteamento `provider_payment_id → tenant_id` não particionada (decisão na #108). O mesmo vale para "minhas provas" por `created_by_user_id` sem tenant, para o `id` UUID sem tenant (`INDEX (id)` comum: uma sonda por partição) e para achar o tenant de uma prova pelo hash público (`evidence_files` não é particionada: uma sonda). **Pendente nas #107/#109:** aplicar o `PARTITION BY` com `tenant_partitioning`, trocar PK/UNIQUE e tirar as FKs no mesmo `ALTER` (copia a tabela e bloqueia escrita: janela de manutenção com volume), e escrever o teste de reconciliação que substitui as FKs. Mudar N depois copia a tabela inteira. Ver a [ADR-027, Detalhamento](adr/0027-adicao-organizacoes-banco-de-dados.md#detalhamento-esquema-de-partição-101).
   - **Papéis e autoria:** só `admin` e `member` (ADR-026, decisão de 2026-12-06; ENUM de dois valores na §5.14). Quem não é membro aparece como `created_by_user_id` sem erro no banco: o papel e o vínculo são conferidos no código (#102, #109).
-  - **Faturamento da PJ:** `orders` só guarda `billing_cpf_masked` (14 caracteres, máscara de CPF). A compra de uma organização precisa do CNPJ e da razão social no documento fiscal. **Adiado** para #107/#108.
+  - **Faturamento da PJ:** `orders` só guarda `billing_cpf_masked` (14 caracteres, máscara de CPF). A compra de uma organização precisa do CNPJ e da razão social no documento fiscal. **Continua adiado** depois das #107/#108 (fora do escopo delas).
+- **Pagamento por tenant (#107, #108):**
+  - **Rollout da `payment 0004`:** o DDL do MySQL não é transacional. Um pod antigo que grave um pedido ou um movimento entre o backfill e o `NOT NULL` deixa `tenant_id` nulo, e o `MODIFY` falha, parando o CD. Com o tráfego atual a janela é de segundos; em produção, parar os pods do payment (ou o tráfego de compra) antes de migrar.
+  - **Cópia da tabela na `0005`:** o `ALTER` com o `PARTITION BY` copia `orders` e `credit_ledger` e bloqueia escrita (1,4 s para 200 mil linhas no spike).
+  - **Integridade sem FK:** `credit_ledger → credit_wallets` e `orders → credit_packages` viraram referência lógica. O débito e o crédito gravam carteira e movimento na mesma transação, e um teste de reconciliação confere a soma do ledger contra o saldo.
+  - **Downgrade:** a `0004` e a `0005` recusam descer se houver dado de organização, porque o esquema antigo (por `user_id`) não o representa; apague ou migre esses dados antes.
+  - **Quem vê o quê:** `member` consulta saldo e extrato (`credits:view`); compra, detalhe e confirmação de pedido exigem `credits:purchase` (só `admin`), porque o pedido traz os dados de faturamento.
+  - **Faturamento da PJ:** continua só com CPF mascarado; o CNPJ e a razão social no documento fiscal seguem pendentes.
   - **Sem cliente e processo:** não há entidade para o cliente do advogado nem para o número do processo (CNJ), e toda prova do tenant fica visível a todos os membros, mesmo com o sigilo profissional entre clientes de um escritório. Decisão de produto: vale uma `matters` por tenant, com visibilidade por prova?
 - **Tenant nos eventos de auditoria (#110):**
   - **Rollout:** um produtor novo que envia `tenant_id` a um monitoring ainda antigo recebe `422` (`extra="forbid"`) e o evento cai no log de fallback (`audit_fallback=true`) durante o deploy. Aceito; subir o monitoring (migration `0003`) antes dos produtores evita a janela.
-  - **Fora de requisição:** o worker de captura e o webhook do PIX não têm `CurrentUser`, então os eventos deles saem com `tenant_id` nulo até as #108 e #109 passarem o tenant explicitamente. Até lá, a trilha do tenant não mostra esses eventos.
+  - **Fora de requisição:** o worker de captura e o webhook do PIX não têm `CurrentUser`, então os eventos deles saem com `tenant_id` nulo até passarem o tenant explicitamente. O webhook do PIX já passa (#108: o tenant da linha do pedido); o worker de captura recebe o tenant no job para o estorno, e os eventos dele ganham o tenant na #109.
   - **Recusas não entram na trilha alheia:** `auth.organization.access_denied` e a recusa do `auth.session.context_switched` (`not_a_member`) usam um id vindo da URL ou do corpo de quem não é membro; gravá-lo como tenant deixaria qualquer pessoa escrever na trilha de outra organização. Esses eventos herdam o tenant ativo do ator. Consequência: o admin não vê as tentativas de acesso de estranhos.
   - **Eventos antigos:** ficam com `tenant_id` nulo e não aparecem na trilha de nenhuma organização (não há backfill: mudaria o hash).
   - **Defasagem do token:** o tenant do evento vem do access token (até 900 s), como o papel (#104, #105).

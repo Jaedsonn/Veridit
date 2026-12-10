@@ -28,13 +28,17 @@ from payment_service.models import (
 from payment_service.ports import (
     DuplicateLedgerEntryError,
     DuplicateOrderError,
+    OrderLocator,
     OrderRepository,
     PackageRepository,
     WalletRepository,
 )
 from veriditi_common.db_types import utcnow
+from veriditi_common.logging import get_logger
 
 MYSQL_DUPLICATE_ENTRY: Final = 1062
+
+log = get_logger(__name__)
 
 
 def _is_duplicate(exc: IntegrityError, constraint: str, sqlite_marker: str) -> bool:
@@ -62,6 +66,7 @@ def _package(record: CreditPackageRecord) -> CreditPackage:
 def _order(record: OrderRecord, package_code: str, package_name: str) -> Order:
     return Order(
         id=record.id,
+        tenant_id=record.tenant_id,
         user_id=record.user_id,
         package_id=record.package_id,
         package_code=package_code,
@@ -95,7 +100,8 @@ def _order(record: OrderRecord, package_code: str, package_name: str) -> Order:
 def _entry(record: CreditLedgerRecord) -> LedgerEntry:
     return LedgerEntry(
         id=record.id,
-        user_id=record.user_id,
+        tenant_id=record.tenant_id,
+        actor_user_id=record.actor_user_id,
         delta=record.delta,
         reason=record.reason,
         reference_id=record.reference_id,
@@ -144,6 +150,7 @@ class SqlAlchemyOrderRepository:
         self,
         *,
         order_id: uuid.UUID,
+        tenant_id: int,
         user_id: int,
         package: CreditPackage,
         provider: str,
@@ -153,6 +160,7 @@ class SqlAlchemyOrderRepository:
     ) -> Order:
         record = OrderRecord(
             id=order_id,
+            tenant_id=tenant_id,
             user_id=user_id,
             package_id=package.id,
             credits=package.credits,
@@ -179,26 +187,43 @@ class SqlAlchemyOrderRepository:
         except IntegrityError as exc:
             await self._session.rollback()
             if _is_duplicate(
-                exc, ORDER_IDEMPOTENCY_UNIQUE, "UNIQUE constraint failed: orders.user_id"
+                exc,
+                ORDER_IDEMPOTENCY_UNIQUE,
+                "UNIQUE constraint failed: orders.tenant_id, orders.idempotency_key",
             ):
                 raise DuplicateOrderError from exc
             raise
         return _order(record, package.code, package.name)
 
-    async def get(self, order_id: uuid.UUID) -> Order | None:
-        stmt = self._select().where(OrderRecord.id == order_id)
+    async def get(self, tenant_id: int, order_id: uuid.UUID) -> Order | None:
+        stmt = self._select().where(OrderRecord.tenant_id == tenant_id, OrderRecord.id == order_id)
         return self._from_row((await self._session.execute(stmt)).one_or_none())
 
-    async def get_by_idempotency_key(self, user_id: int, key: str) -> Order | None:
+    async def get_by_idempotency_key(self, tenant_id: int, key: str) -> Order | None:
         stmt = self._select().where(
-            OrderRecord.user_id == user_id, OrderRecord.idempotency_key == key
+            OrderRecord.tenant_id == tenant_id, OrderRecord.idempotency_key == key
         )
         return self._from_row((await self._session.execute(stmt)).one_or_none())
 
-    async def attach_charge(self, order_id: uuid.UUID, charge: PixCharge) -> None:
+    async def locate_by_provider_payment_id(self, provider_payment_id: str) -> OrderLocator | None:
+        # Sem tenant: varre as 8 partições, sem diferença relevante no volume previsto (spike #101).
+        # A UNIQUE é só por (tenant_id, provider_payment_id): duas linhas é ambíguo, nunca se chuta
+        rows = (
+            await self._session.execute(
+                select(OrderRecord.tenant_id, OrderRecord.id)
+                .where(OrderRecord.provider_payment_id == provider_payment_id)
+                .limit(2)
+            )
+        ).all()
+        if len(rows) > 1:
+            log.error("provider_payment_id_ambiguous", matches=len(rows))
+            return None
+        return OrderLocator(tenant_id=rows[0][0], order_id=rows[0][1]) if rows else None
+
+    async def attach_charge(self, tenant_id: int, order_id: uuid.UUID, charge: PixCharge) -> None:
         await self._session.execute(
             update(OrderRecord)
-            .where(OrderRecord.id == order_id)
+            .where(OrderRecord.tenant_id == tenant_id, OrderRecord.id == order_id)
             .values(
                 provider_payment_id=charge.provider_payment_id,
                 pix_copy_paste=charge.copy_paste,
@@ -208,6 +233,7 @@ class SqlAlchemyOrderRepository:
 
     async def transition(
         self,
+        tenant_id: int,
         order_id: uuid.UUID,
         *,
         from_status: OrderStatus,
@@ -221,7 +247,11 @@ class SqlAlchemyOrderRepository:
             CursorResult[Any],
             await self._session.execute(
                 update(OrderRecord)
-                .where(OrderRecord.id == order_id, OrderRecord.status == from_status)
+                .where(
+                    OrderRecord.tenant_id == tenant_id,
+                    OrderRecord.id == order_id,
+                    OrderRecord.status == from_status,
+                )
                 .values(**values)
             ),
         )
@@ -232,51 +262,66 @@ class SqlAlchemyWalletRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def ensure(self, user_id: int) -> None:
+    async def ensure(self, tenant_id: int) -> None:
         """Transação própria: a carteira existe antes da confirmação travar o pedido"""
         exists = await self._session.scalar(
-            select(CreditWalletRecord.user_id).where(CreditWalletRecord.user_id == user_id)
+            select(CreditWalletRecord.tenant_id).where(CreditWalletRecord.tenant_id == tenant_id)
         )
         if exists is not None:
             return
-        self._session.add(CreditWalletRecord(user_id=user_id, balance=0))
+        self._session.add(CreditWalletRecord(tenant_id=tenant_id, balance=0))
         try:
             await self._session.commit()
         except IntegrityError:
             # Outra confirmação criou a mesma carteira ao mesmo tempo
             await self._session.rollback()
 
-    async def balance(self, user_id: int) -> int:
+    async def balance(self, tenant_id: int) -> int:
         value = await self._session.scalar(
-            select(CreditWalletRecord.balance).where(CreditWalletRecord.user_id == user_id)
+            select(CreditWalletRecord.balance).where(CreditWalletRecord.tenant_id == tenant_id)
         )
         return int(value or 0)
 
     async def credit(
-        self, user_id: int, amount: int, *, reason: LedgerReason, reference_id: str
+        self,
+        tenant_id: int,
+        amount: int,
+        *,
+        actor_user_id: int,
+        reason: LedgerReason,
+        reference_id: str,
     ) -> LedgerEntry:
         # UPDATE relativo: o InnoDB trava a linha até o commit, sem ler e regravar o saldo
         result = cast(
             CursorResult[Any],
             await self._session.execute(
                 update(CreditWalletRecord)
-                .where(CreditWalletRecord.user_id == user_id)
+                .where(CreditWalletRecord.tenant_id == tenant_id)
                 .values(balance=CreditWalletRecord.balance + amount, updated_at=utcnow())
             ),
         )
         if result.rowcount != 1:
             raise RuntimeError("Carteira inexistente: chame ensure antes de creditar")
-        return await self._append(user_id, amount, reason=reason, reference_id=reference_id)
+        return await self._append(
+            tenant_id, actor_user_id, amount, reason=reason, reference_id=reference_id
+        )
 
     async def _append(
-        self, user_id: int, delta: int, *, reason: LedgerReason, reference_id: str
+        self,
+        tenant_id: int,
+        actor_user_id: int,
+        delta: int,
+        *,
+        reason: LedgerReason,
+        reference_id: str,
     ) -> LedgerEntry:
         """Grava o movimento com o saldo já atualizado pela mesma transação"""
         balance = await self._session.scalar(
-            select(CreditWalletRecord.balance).where(CreditWalletRecord.user_id == user_id)
+            select(CreditWalletRecord.balance).where(CreditWalletRecord.tenant_id == tenant_id)
         )
         record = CreditLedgerRecord(
-            user_id=user_id,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
             delta=delta,
             reason=reason,
             reference_id=reference_id,
@@ -288,32 +333,48 @@ class SqlAlchemyWalletRepository:
         except IntegrityError as exc:
             await self._session.rollback()
             if _is_duplicate(
-                exc, LEDGER_REFERENCE_UNIQUE, "UNIQUE constraint failed: credit_ledger.reason"
+                exc,
+                LEDGER_REFERENCE_UNIQUE,
+                "UNIQUE constraint failed: credit_ledger.tenant_id, credit_ledger.reason",
             ):
                 raise DuplicateLedgerEntryError from exc
             raise
         return _entry(record)
 
     async def debit(
-        self, user_id: int, amount: int, *, reason: LedgerReason, reference_id: str
+        self,
+        tenant_id: int,
+        amount: int,
+        *,
+        actor_user_id: int,
+        reason: LedgerReason,
+        reference_id: str,
     ) -> LedgerEntry | None:
-        # UPDATE condicional: o InnoDB trava a linha e só subtrai se o saldo basta, então
-        # dois débitos simultâneos nunca deixam o saldo negativo (sem SELECT ... FOR UPDATE)
+        # UPDATE condicional: o InnoDB trava a linha da carteira do tenant e só subtrai se o saldo
+        # basta, então débitos simultâneos (de membros diferentes) nunca deixam o saldo negativo,
+        # sem SELECT ... FOR UPDATE
         result = cast(
             CursorResult[Any],
             await self._session.execute(
                 update(CreditWalletRecord)
-                .where(CreditWalletRecord.user_id == user_id, CreditWalletRecord.balance >= amount)
+                .where(
+                    CreditWalletRecord.tenant_id == tenant_id, CreditWalletRecord.balance >= amount
+                )
                 .values(balance=CreditWalletRecord.balance - amount, updated_at=utcnow())
             ),
         )
         if result.rowcount != 1:
             return None
-        return await self._append(user_id, -amount, reason=reason, reference_id=reference_id)
+        return await self._append(
+            tenant_id, actor_user_id, -amount, reason=reason, reference_id=reference_id
+        )
 
-    async def find_entry(self, reason: LedgerReason, reference_id: str) -> LedgerEntry | None:
+    async def find_entry(
+        self, tenant_id: int, reason: LedgerReason, reference_id: str
+    ) -> LedgerEntry | None:
         record = await self._session.scalar(
             select(CreditLedgerRecord).where(
+                CreditLedgerRecord.tenant_id == tenant_id,
                 CreditLedgerRecord.reason == reason,
                 CreditLedgerRecord.reference_id == reference_id,
             )
@@ -321,9 +382,9 @@ class SqlAlchemyWalletRepository:
         return _entry(record) if record is not None else None
 
     async def statement(
-        self, user_id: int, *, limit: int, before_id: int | None = None
+        self, tenant_id: int, *, limit: int, before_id: int | None = None
     ) -> list[LedgerEntry]:
-        stmt = select(CreditLedgerRecord).where(CreditLedgerRecord.user_id == user_id)
+        stmt = select(CreditLedgerRecord).where(CreditLedgerRecord.tenant_id == tenant_id)
         if before_id is not None:
             stmt = stmt.where(CreditLedgerRecord.id < before_id)
         stmt = stmt.order_by(CreditLedgerRecord.id.desc()).limit(limit)

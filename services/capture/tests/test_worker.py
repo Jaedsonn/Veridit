@@ -59,7 +59,9 @@ class Harness:
         self.registry = StrategyRegistry()
         self.registry.register(self.strategy)
 
-    async def request(self, url: str = "https://exemplo.com.br/") -> uuid.UUID:
+    async def request(
+        self, url: str = "https://exemplo.com.br/", *, tenant_id: int = 7
+    ) -> uuid.UUID:
         async with self.db.session_factory() as session:
             capture, _ = await RequestCapture(
                 SqlAlchemyCaptureRepository(session),
@@ -72,6 +74,7 @@ class Harness:
             ).execute(
                 RequestCaptureCommand(
                     user_id=7,
+                    tenant_id=tenant_id,
                     email="ana@x.com",
                     ip=None,
                     type=CaptureType.SCREENSHOT,
@@ -83,7 +86,13 @@ class Harness:
             )
         return capture.id
 
-    async def process(self, capture_id: uuid.UUID, attempt: int = 1, limit_s: float = 5) -> None:
+    async def process(
+        self,
+        capture_id: uuid.UUID,
+        attempt: int = 1,
+        limit_s: float = 5,
+        tenant_id: int | None = 7,
+    ) -> None:
         async with self.db.session_factory() as session:
             await ProcessCapture(
                 SqlAlchemyCaptureRepository(session),
@@ -95,7 +104,13 @@ class Harness:
                 self.audit,
                 lambda: AT,
                 timeouts={CaptureType.SCREENSHOT: limit_s, CaptureType.VIDEO: limit_s},
-            ).execute(capture_id, attempt=attempt, max_tries=2, notify_email="ana@x.com")
+            ).execute(
+                capture_id,
+                attempt=attempt,
+                max_tries=2,
+                notify_email="ana@x.com",
+                tenant_id=tenant_id,
+            )
 
     async def capture(self, capture_id: uuid.UUID) -> Any:
         async with self.db.session_factory() as session:
@@ -166,6 +181,34 @@ async def test_last_attempt_fails_refunds_and_notifies(harness: Harness, credits
     [mail] = harness.notifier.sent
     assert mail.template == "capture_failed"
     assert mail.data["refunded_credits"] == 1
+
+
+async def test_failure_refunds_the_organization_wallet_that_paid(
+    harness: Harness, credits: Any
+) -> None:
+    org = 10**15 + 3
+    harness.strategy.fail_times = 5
+    capture_id = await harness.request(tenant_id=org)
+
+    await harness.process(capture_id, attempt=2, tenant_id=org)
+
+    assert credits.debit_tenants == {str(capture_id): org}
+    assert credits.debit_actors == {str(capture_id): 7}
+    assert credits.refund_tenants == [org]
+    assert credits.refunds == [str(capture_id)]
+    assert credits.balance == 10
+
+
+async def test_job_without_tenant_from_before_108_refunds_the_personal_wallet(
+    harness: Harness, credits: Any
+) -> None:
+    harness.strategy.fail_times = 5
+    capture_id = await harness.request()
+
+    await harness.process(capture_id, attempt=2, tenant_id=None)
+
+    assert credits.refund_tenants == [7]
+    assert credits.refunds == [str(capture_id)]
 
 
 async def test_timeout_is_a_failure_with_its_own_code(harness: Harness) -> None:

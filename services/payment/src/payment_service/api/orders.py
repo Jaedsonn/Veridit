@@ -6,10 +6,10 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Header, Response, status
 
 from payment_service.dependencies import (
-    ActorDep,
     ConfirmPaymentDep,
     CreateOrderDep,
     GetOrderDep,
+    PurchaseActorDep,
     QrRendererDep,
     SettingsDep,
 )
@@ -41,7 +41,7 @@ def _out(order: Order, qr: QrRenderer) -> OrderOut:
 async def create_order(
     payload: OrderCreate,
     response: Response,
-    actor: ActorDep,
+    actor: PurchaseActorDep,
     use_case: CreateOrderDep,
     qr: QrRendererDep,
     idempotency_key: IdempotencyKey,
@@ -59,7 +59,7 @@ async def create_order(
 
 @router.get("/{order_id}", response_model=OrderOut)
 async def get_order(
-    order_id: uuid.UUID, actor: ActorDep, use_case: GetOrderDep, qr: QrRendererDep
+    order_id: uuid.UUID, actor: PurchaseActorDep, use_case: GetOrderDep, qr: QrRendererDep
 ) -> OrderOut:
     return _out(await use_case.execute(actor, order_id), qr)
 
@@ -67,7 +67,7 @@ async def get_order(
 @router.post("/{order_id}/simulate-payment", response_model=ConfirmationOut)
 async def simulate_payment(
     order_id: uuid.UUID,
-    actor: ActorDep,
+    actor: PurchaseActorDep,
     use_case: ConfirmPaymentDep,
     qr: QrRendererDep,
     settings: SettingsDep,

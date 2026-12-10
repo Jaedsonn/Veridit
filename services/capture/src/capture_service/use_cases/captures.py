@@ -61,6 +61,8 @@ FAILURE_REASONS: Final[dict[str, str]] = {
 @dataclass(frozen=True, slots=True)
 class RequestCaptureCommand:
     user_id: int
+    # Tenant ativo da requisição (X-Tenant-Id): é a carteira que paga a captura (#108)
+    tenant_id: int
     email: str | None
     ip: str | None
     type: CaptureType
@@ -150,7 +152,8 @@ class RequestCapture:
         )
         # 1. Débito: sem saldo é 402 e nada mais acontece
         await self._credits.debit(
-            user_id=cmd.user_id,
+            tenant_id=cmd.tenant_id,
+            actor_user_id=cmd.user_id,
             amount=capture.credits_charged,
             reference_id=str(capture.id),
             notify_email=cmd.email,
@@ -159,17 +162,17 @@ class RequestCapture:
         try:
             await self._repository.create(capture, idempotency_key=cmd.idempotency_key)
         except DuplicateCaptureError:
-            await self._credits.refund(reference_id=str(capture.id))
+            await self._credits.refund(tenant_id=cmd.tenant_id, reference_id=str(capture.id))
             raced = await self._repository.get_by_idempotency_key(cmd.user_id, cmd.idempotency_key)
             if raced is None:
                 raise
             return self._replay(raced, cmd), False
         except BaseException:
-            await self._credits.refund(reference_id=str(capture.id))
+            await self._credits.refund(tenant_id=cmd.tenant_id, reference_id=str(capture.id))
             raise
         # 3. Fila; fora do ar, a captura falha na hora e o débito volta
         try:
-            await self._queue.enqueue(capture.id, notify_email=cmd.email)
+            await self._queue.enqueue(capture.id, tenant_id=cmd.tenant_id, notify_email=cmd.email)
         except DependencyUnavailableError:
             await self._repository.transition(
                 capture.id,
@@ -178,7 +181,7 @@ class RequestCapture:
                 now=now,
                 error_code="queue_unavailable",
             )
-            await self._credits.refund(reference_id=str(capture.id))
+            await self._credits.refund(tenant_id=cmd.tenant_id, reference_id=str(capture.id))
             await self._audit.record(
                 "failed",
                 capture,
@@ -259,12 +262,20 @@ class ProcessCapture:
         self._workdir = workdir
 
     async def execute(
-        self, capture_id: uuid.UUID, *, attempt: int, max_tries: int, notify_email: str | None
+        self,
+        capture_id: uuid.UUID,
+        *,
+        attempt: int,
+        max_tries: int,
+        notify_email: str | None,
+        tenant_id: int | None = None,
     ) -> None:
         capture = await self._repository.get(capture_id)
         if capture is None or capture.status.final:
             # Reentrega de um job que já terminou: nada a fazer
             return
+        # Job anterior ao #108 não leva o tenant: era a conta pessoal, e o tenant dela é o usuário
+        tenant_id = capture.user_id if tenant_id is None else tenant_id
         started = await self._repository.transition(
             capture.id,
             from_statuses=(CaptureStatus.QUEUED, CaptureStatus.PROCESSING, CaptureStatus.STORING),
@@ -279,7 +290,7 @@ class ProcessCapture:
         try:
             stored = await self._run(capture)
         except _PermanentFailure as failure:
-            await self._fail(capture, failure.error_code, notify_email)
+            await self._fail(capture, tenant_id, failure.error_code, notify_email)
             return
         except Exception as exc:
             error_code = "timeout" if isinstance(exc, TimeoutError) else "capture_failed"
@@ -291,7 +302,7 @@ class ProcessCapture:
             )
             if attempt < max_tries:
                 raise RetryLater(error_code) from exc
-            await self._fail(capture, error_code, notify_email)
+            await self._fail(capture, tenant_id, error_code, notify_email)
             return
 
         now = self._clock()
@@ -362,7 +373,9 @@ class ProcessCapture:
             except DependencyUnavailableError as exc:
                 raise RuntimeError("storage indisponível") from exc
 
-    async def _fail(self, capture: Capture, error_code: str, notify_email: str | None) -> None:
+    async def _fail(
+        self, capture: Capture, tenant_id: int, error_code: str, notify_email: str | None
+    ) -> None:
         now = self._clock()
         changed = await self._repository.transition(
             capture.id,
@@ -373,7 +386,7 @@ class ProcessCapture:
         )
         if not changed:
             return
-        refunded = await self._credits.refund(reference_id=str(capture.id))
+        refunded = await self._credits.refund(tenant_id=tenant_id, reference_id=str(capture.id))
         await self._audit.record(
             "failed",
             capture,

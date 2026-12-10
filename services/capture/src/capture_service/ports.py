@@ -56,21 +56,32 @@ class CaptureRepository(Protocol):
 
 
 class Credits(Protocol):
-    """Carteira do payment (#24) pela rede interna; a referência é o id da captura"""
+    """Carteira do payment (#24) pela rede interna; a referência é o id da captura.
+
+    O saldo é do tenant do contexto da requisição (#108); `actor_user_id` é quem agiu
+    """
 
     async def debit(
-        self, *, user_id: int, amount: int, reference_id: str, notify_email: str | None
+        self,
+        *,
+        tenant_id: int,
+        actor_user_id: int,
+        amount: int,
+        reference_id: str,
+        notify_email: str | None,
     ) -> None:
         """InsufficientCreditsError sem saldo; DependencyUnavailableError com o payment fora"""
         ...
 
-    async def refund(self, *, reference_id: str) -> bool:
+    async def refund(self, *, tenant_id: int, reference_id: str) -> bool:
         """True se devolveu (ou já tinha devolvido); False se não conseguiu agora"""
         ...
 
 
 class CaptureQueue(Protocol):
-    async def enqueue(self, capture_id: uuid.UUID, *, notify_email: str | None) -> None:
+    async def enqueue(
+        self, capture_id: uuid.UUID, *, tenant_id: int, notify_email: str | None
+    ) -> None:
         """DependencyUnavailableError se a fila estiver fora"""
         ...
 

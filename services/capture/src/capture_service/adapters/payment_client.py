@@ -1,4 +1,4 @@
-"""Carteira do payment pela rede interna (#24): débito e estorno da captura"""
+"""Carteira do tenant no payment pela rede interna (#24, #108): débito e estorno da captura"""
 
 import httpx
 from pydantic import SecretStr
@@ -20,10 +20,17 @@ class HttpCredits:
         return {INTERNAL_TOKEN_HEADER: self._token.get_secret_value()}
 
     async def debit(
-        self, *, user_id: int, amount: int, reference_id: str, notify_email: str | None
+        self,
+        *,
+        tenant_id: int,
+        actor_user_id: int,
+        amount: int,
+        reference_id: str,
+        notify_email: str | None,
     ) -> None:
         body: dict[str, object] = {
-            "user_id": user_id,
+            "tenant_id": tenant_id,
+            "actor_user_id": actor_user_id,
             "amount": amount,
             "reference_id": reference_id,
         }
@@ -41,11 +48,11 @@ class HttpCredits:
             log.error("capture_debit_rejected", status_code=res.status_code)
             raise DependencyUnavailableError()
 
-    async def refund(self, *, reference_id: str) -> bool:
+    async def refund(self, *, tenant_id: int, reference_id: str) -> bool:
         try:
             res = await self._client.post(
                 f"{self._base}/refund",
-                json={"reference_id": reference_id},
+                json={"tenant_id": tenant_id, "reference_id": reference_id},
                 headers=self._headers(),
                 timeout=5.0,
             )

@@ -646,14 +646,15 @@ código atual aparecem no console; `MOCK_MFA_ENFORCED=0` desliga o setup obrigat
 ### Créditos: débito e estorno
 
 A captura (#29) consome créditos pelo payment, pela rede interna, com `X-Internal-Token`
-(sem passar pelo gateway). A referência é o id da captura:
+(sem passar pelo gateway). A referência é o id da captura. A carteira é do tenant ativo da
+requisição (conta pessoal ou organização, #108); `actor_user_id` é quem pediu a captura:
 
 ```http
 POST /internal/credits/debit
-{"user_id": 42, "amount": 1, "reference_id": "<capture_id>", "notify_email": "ana@exemplo.com"}
+{"tenant_id": 42, "actor_user_id": 42, "amount": 1, "reference_id": "<capture_id>", "notify_email": "ana@exemplo.com"}
 
 POST /internal/credits/refund
-{"reference_id": "<capture_id>"}
+{"tenant_id": 42, "reference_id": "<capture_id>"}
 ```
 
 - Os dois respondem `200 {"entry": {...}, "balance": n, "replayed": bool}`. Repetir a
@@ -661,12 +662,18 @@ POST /internal/credits/refund
 - Débito sem saldo dá `402 insufficient_credits` e não lança nada; a mesma referência
   pode ser debitada depois de uma nova compra. Reusar a referência com outra pessoa ou
   outro valor dá `409 reference_conflict`. Estorno sem débito dá `404 debit_not_found`.
-- O estorno devolve exatamente o valor do débito, uma vez só.
+- O estorno devolve exatamente o valor do débito, uma vez só, e só acha débitos do mesmo
+  tenant (a referência é única por tenant).
 - Se o débito deixar o saldo em 1 crédito ou menos (`credits_low_threshold` do payment) e vier o
   `notify_email` (o `X-User-Email` que a captura recebe do gateway), sai o e-mail
   `credits_low`, uma vez por captura.
 - Auditoria: `payment.credits.debited` (sucesso ou falha por saldo) e
   `payment.credits.refunded`.
+
+Saldo e extrato (`credits:view`) valem para qualquer membro; compra, detalhe e confirmação de
+pedido exigem `credits:purchase` (só `admin`, senão `403 forbidden`). Pedido de outro tenant dá
+`404`. O pedido pago no contexto de uma organização credita a carteira dela, e o extrato mostra
+`actor_user_id` (quem agiu) em cada movimento.
 
 O extrato (`GET /api/credits/statement`) pagina por cursor: `?limit=` (1–100, padrão 50)
 e `?cursor=` com o `next_cursor` da página anterior, que vem `null` na última.

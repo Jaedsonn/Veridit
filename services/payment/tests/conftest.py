@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import Connection, MetaData
 
 from payment_service.adapters.sandbox_provider import SandboxPixProvider
 from payment_service.config import Settings
@@ -90,11 +91,22 @@ def settings() -> Settings:
     )
 
 
+def create_sqlite_schema(conn: Connection) -> None:
+    """O SQLite não tem AUTO_INCREMENT em PK composta (`credit_ledger` tem (tenant_id, id)): o
+    esquema de teste sai de uma cópia sem o autoincrement, e o `before_insert` do model numera o id.
+    No MySQL real a numeração é do banco (testes `mysql`, migrations)"""
+    copy = MetaData()
+    for table in Base.metadata.sorted_tables:
+        table.to_metadata(copy)
+    copy.tables["credit_ledger"].c.id.autoincrement = False
+    copy.create_all(conn)
+
+
 @pytest.fixture
 async def db() -> AsyncIterator[Database]:
     database = Database("sqlite+aiosqlite:///:memory:")
     async with database.engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(create_sqlite_schema)
         await conn.execute(CreditPackageRecord.__table__.insert(), PACKAGES)
     yield database
     await database.dispose()

@@ -34,6 +34,7 @@ async def request_capture(
     capture, created = await use_case.execute(
         RequestCaptureCommand(
             user_id=user.id,
+            tenant_id=user.tenant_id,
             email=user.email,
             ip=client_ip(request),
             type=payload.type,

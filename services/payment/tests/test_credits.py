@@ -7,7 +7,7 @@ from httpx import AsyncClient
 
 from veriditi_common.audit import AuditOutcome, InMemoryAuditLogger
 from veriditi_common.notifications import InMemoryNotifier
-from veriditi_common.security import INTERNAL_TOKEN_HEADER
+from veriditi_common.security import INTERNAL_TOKEN_HEADER, TENANT_ID_HEADER
 
 TOKEN = "test-internal-token-0123456789"
 # Tipo da fixture do conftest (que não é importável no modo importlib do pytest)
@@ -34,8 +34,16 @@ async def _buy(
 
 
 async def _debit(client: AsyncClient, **body: Any) -> Any:
-    payload = {"user_id": 7, "amount": 2, "reference_id": "cap-1", **body}
+    payload = {"tenant_id": 7, "actor_user_id": 7, "amount": 2, "reference_id": "cap-1", **body}
     return await client.post("/internal/credits/debit", json=payload, headers=INTERNAL)
+
+
+async def _refund(client: AsyncClient, reference_id: str = "cap-1", *, tenant_id: int = 7) -> Any:
+    return await client.post(
+        "/internal/credits/refund",
+        json={"tenant_id": tenant_id, "reference_id": reference_id},
+        headers=INTERNAL,
+    )
 
 
 def _credits_low(notifier: InMemoryNotifier) -> list[Any]:
@@ -75,9 +83,8 @@ async def test_debit_subtracts_and_records_the_capture(
 
 
 async def test_debit_requires_the_internal_token(client: AsyncClient) -> None:
-    res = await client.post(
-        "/internal/credits/debit", json={"user_id": 7, "amount": 1, "reference_id": "cap-1"}
-    )
+    body = {"tenant_id": 7, "actor_user_id": 7, "amount": 1, "reference_id": "cap-1"}
+    res = await client.post("/internal/credits/debit", json=body)
     assert res.status_code == 401
 
 
@@ -102,7 +109,7 @@ async def test_debit_without_enough_credits_is_402_and_changes_nothing(
 
 
 async def test_debit_for_someone_without_a_wallet_is_402(client: AsyncClient) -> None:
-    res = await _debit(client, user_id=99, amount=1)
+    res = await _debit(client, tenant_id=99, actor_user_id=99, amount=1)
     assert res.status_code == 402
 
 
@@ -120,21 +127,21 @@ async def test_repeating_a_debit_does_not_charge_twice(
     assert await _balance(client, user_headers()) == 3
 
 
-async def test_reusing_a_reference_with_another_amount_or_user_is_409(
+async def test_reusing_a_reference_with_another_amount_or_actor_is_409(
     client: AsyncClient, user_headers: UserHeaders, billing: dict[str, Any]
 ) -> None:
-    await _buy(client, user_headers(7), billing)
-    await _buy(client, user_headers(8), billing, key="key-00000002")
-    await _debit(client, user_id=7, amount=2, reference_id="cap-1")
+    org = 10**15 + 3
+    admin = user_headers(7, **{TENANT_ID_HEADER: str(org)})
+    await _buy(client, admin, billing)
+    await _debit(client, tenant_id=org, actor_user_id=7, amount=2, reference_id="cap-1")
 
-    other_amount = await _debit(client, user_id=7, amount=3, reference_id="cap-1")
-    other_user = await _debit(client, user_id=8, amount=2, reference_id="cap-1")
+    other_amount = await _debit(client, tenant_id=org, actor_user_id=7, amount=3)
+    other_actor = await _debit(client, tenant_id=org, actor_user_id=8, amount=2)
 
     assert other_amount.status_code == 409
     assert other_amount.json()["detail"]["code"] == "reference_conflict"
-    assert other_user.status_code == 409
-    assert await _balance(client, user_headers(7)) == 3
-    assert await _balance(client, user_headers(8)) == 5
+    assert other_actor.status_code == 409
+    assert await _balance(client, admin) == 3
 
 
 async def test_refund_gives_back_exactly_the_debit_once(
@@ -146,12 +153,8 @@ async def test_refund_gives_back_exactly_the_debit_once(
     await _buy(client, user_headers(), billing)
     await _debit(client, amount=2, reference_id="cap-1")
 
-    res = await client.post(
-        "/internal/credits/refund", json={"reference_id": "cap-1"}, headers=INTERNAL
-    )
-    again = await client.post(
-        "/internal/credits/refund", json={"reference_id": "cap-1"}, headers=INTERNAL
-    )
+    res = await _refund(client)
+    again = await _refund(client)
 
     assert res.status_code == 200
     assert res.json()["entry"]["delta"] == 2
@@ -163,9 +166,7 @@ async def test_refund_gives_back_exactly_the_debit_once(
 
 
 async def test_refund_without_a_debit_is_404(client: AsyncClient) -> None:
-    res = await client.post(
-        "/internal/credits/refund", json={"reference_id": "nada"}, headers=INTERNAL
-    )
+    res = await _refund(client, "nada")
     assert res.status_code == 404
     assert res.json()["detail"]["code"] == "debit_not_found"
 
@@ -203,11 +204,20 @@ async def test_low_balance_without_email_sends_nothing(
 
 
 async def test_debit_rejects_invalid_payloads(client: AsyncClient) -> None:
+    ok = {"tenant_id": 7, "actor_user_id": 7, "amount": 1, "reference_id": "cap-1"}
     for payload in (
-        {"user_id": 7, "amount": 0, "reference_id": "cap-1"},
-        {"user_id": 7, "amount": 1, "reference_id": "com espaço"},
-        {"user_id": 7, "amount": 1, "reference_id": "cap-1", "extra": True},
-        {"user_id": 7, "amount": 1, "reference_id": "cap-1", "notify_email": "x"},
+        {**ok, "amount": 0},
+        {**ok, "reference_id": "com espaço"},
+        {**ok, "extra": True},
+        {**ok, "notify_email": "x"},
+        # tenant_id é obrigatório e sem default, como o actor_user_id (o antigo `user_id` morreu)
+        {k: v for k, v in ok.items() if k != "tenant_id"},
+        {k: v for k, v in ok.items() if k != "actor_user_id"},
+        {"user_id": 7, "amount": 1, "reference_id": "cap-1"},
+        {**ok, "tenant_id": 0},
+        {**ok, "tenant_id": 2**63},
+        # Tenant pessoal de outro usuário: a regra única da lib recusa
+        {**ok, "tenant_id": 8},
     ):
         res = await client.post("/internal/credits/debit", json=payload, headers=INTERNAL)
         assert res.status_code == 422, payload

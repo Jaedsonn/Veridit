@@ -15,7 +15,8 @@ from payment_service.use_cases.orders import Actor, ConfirmPayment, CreateOrder,
 from veriditi_common.audit import AuditLoggerDep
 from veriditi_common.middleware import client_ip
 from veriditi_common.notifications import NotifierDep
-from veriditi_common.security import CurrentUserDep
+from veriditi_common.security import CurrentUser, require_permission
+from veriditi_common.tenancy import Permission
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -51,8 +52,23 @@ def get_uow(session: SessionDep) -> UnitOfWork:
     return SqlAlchemyUnitOfWork(session)
 
 
-def get_actor(request: Request, user: CurrentUserDep) -> Actor:
-    return Actor(user_id=user.id, ip=client_ip(request))
+def _actor(request: Request, user: CurrentUser) -> Actor:
+    return Actor(user_id=user.id, tenant_id=user.tenant_id, ip=client_ip(request))
+
+
+# Permissão, nunca papel (ADR-026): 401 sem sessão ou contexto válido, 403 sem a permissão
+_require_purchase = require_permission(Permission.CREDITS_PURCHASE)
+_require_view = require_permission(Permission.CREDITS_VIEW)
+
+
+def get_purchase_actor(
+    request: Request, user: Annotated[CurrentUser, Depends(_require_purchase)]
+) -> Actor:
+    return _actor(request, user)
+
+
+def get_view_actor(request: Request, user: Annotated[CurrentUser, Depends(_require_view)]) -> Actor:
+    return _actor(request, user)
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
@@ -60,7 +76,10 @@ ClockDep = Annotated[Clock, Depends(get_clock)]
 ProviderDep = Annotated[PaymentProvider, Depends(get_provider)]
 QrRendererDep = Annotated[QrRenderer, Depends(get_qr_renderer)]
 UowDep = Annotated[UnitOfWork, Depends(get_uow)]
-ActorDep = Annotated[Actor, Depends(get_actor)]
+# Compra, consulta e confirmação de pedido exigem credits:purchase (o pedido tem o faturamento);
+# saldo e extrato, credits:view
+PurchaseActorDep = Annotated[Actor, Depends(get_purchase_actor)]
+ViewActorDep = Annotated[Actor, Depends(get_view_actor)]
 
 
 def get_list_packages(uow: UowDep) -> ListPackages:
