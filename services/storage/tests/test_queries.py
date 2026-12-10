@@ -39,7 +39,8 @@ async def _store(
 ) -> dict[str, Any]:
     metadata = {
         "capture_id": str(uuid.uuid4()),
-        "user_id": user_id,
+        "tenant_id": user_id,
+        "created_by_user_id": user_id,
         "url": "https://exemplo.com.br/noticia",
         "started_at": "2026-12-07T11:59:50Z",
         "finished_at": "2026-12-07T11:59:58Z",

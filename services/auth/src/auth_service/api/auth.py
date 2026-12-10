@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, status
 
 from auth_service.dependencies import (
+    CurrentUserDep,
     RequestContextDep,
     get_authenticate_user_use_case,
     get_logout_user_use_case,
@@ -13,12 +14,14 @@ from auth_service.dependencies import (
     get_request_password_reset_use_case,
     get_resend_code_use_case,
     get_reset_password_use_case,
+    get_switch_context_use_case,
     get_verify_email_use_case,
 )
 from auth_service.domain.cpf import Cpf
 from auth_service.domain.entities import AuthenticatedResult, MfaRequiredResult
 from auth_service.domain.oab import Oab
 from auth_service.schemas import (
+    AccessTokenResponse,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     LoginRequest,
@@ -31,6 +34,7 @@ from auth_service.schemas import (
     ResendVerificationRequest,
     ResendVerificationResponse,
     ResetPasswordRequest,
+    SwitchContextRequest,
     TokenPairResponse,
     VerifyEmailRequest,
     VerifyEmailResponse,
@@ -50,6 +54,8 @@ from auth_service.use_cases import (
     ResendVerificationCommand,
     ResetPassword,
     ResetPasswordCommand,
+    SwitchContext,
+    SwitchContextCommand,
     VerifyEmail,
     VerifyEmailCommand,
 )
@@ -163,6 +169,31 @@ async def refresh_session(
         refresh_token=tokens.refresh_token,
         expires_in=tokens.expires_in,
     )
+
+
+@router.post(
+    "/context",
+    response_model=AccessTokenResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def switch_context(
+    payload: SwitchContextRequest,
+    current_user: CurrentUserDep,
+    ctx: RequestContextDep,
+    use_case: Annotated[SwitchContext, Depends(get_switch_context_use_case)],
+) -> AccessTokenResponse:
+    """Troca o tenant ativo da sessão: organização do membro ou o próprio id (conta pessoal)"""
+    result = await use_case.execute(
+        SwitchContextCommand(
+            user_id=current_user.id,
+            session_id=current_user.session_id,
+            from_tenant_id=current_user.tenant_id,
+            organization_id=payload.organization_id,
+            refresh_token=payload.refresh_token,
+        ),
+        ctx,
+    )
+    return AccessTokenResponse(access_token=result.access_token, expires_in=result.expires_in)
 
 
 @router.post(

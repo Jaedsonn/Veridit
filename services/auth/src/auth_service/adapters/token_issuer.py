@@ -9,6 +9,7 @@ from typing import Any
 import jwt
 
 from auth_service.domain.errors import InvalidMfaTokenError
+from veriditi_common.tenancy import TenantContext
 
 
 class PyJwtTokenIssuer:
@@ -56,6 +57,7 @@ class PyJwtTokenIssuer:
         user_id: int,
         email: str,
         now: datetime,
+        tenant: TenantContext,
         session_id: uuid.UUID | None = None,
     ) -> str:
         exp = now + timedelta(seconds=self._access_ttl_seconds)
@@ -67,6 +69,9 @@ class PyJwtTokenIssuer:
             "jti": str(uuid.uuid4()),
             "iss": self._issuer,
             "aud": self._audience,
+            # O gateway exige os dois juntos: `tid` número e `trole` texto (#106)
+            "tid": tenant.tenant_id,
+            "trole": tenant.role.value,
         }
         if session_id is not None:
             payload["sid"] = str(session_id)

@@ -24,6 +24,8 @@ ORDER_LIMIT: Final = RateLimit("orders", 10, 60.0)
 # Escrita em organizações (#106): freia quem testa e-mails no "adicionar membro"
 # (docs/banco-de-dados.md §15)
 ORGANIZATION_LIMIT: Final = RateLimit("organizations", 30, 60.0)
+# Troca de contexto (#105): cada pedido trava o vínculo e emite um access token
+CONTEXT_LIMIT: Final = RateLimit("context", 30, 60.0)
 
 ROUTES: Final[tuple[Route, ...]] = (
     Route(
@@ -81,6 +83,8 @@ ROUTES: Final[tuple[Route, ...]] = (
         rate_limits=(RESET_LIMIT,),
     ),
     Route("/api/auth/logout", "auth", "/auth/logout", public=False),
+    # Troca entre a conta pessoal e uma organização (RF24, #105)
+    Route("/api/auth/context", "auth", "/auth/context", public=False, rate_limits=(CONTEXT_LIMIT,)),
     Route("/api/me", "auth", "/me", public=False, methods=frozenset({"GET", "PATCH"})),
     Route("/api/me/password", "auth", "/me/password", public=False),
     # Inscrições na OAB do próprio advogado (#64): lista e acrescenta (pendente até o operador)
@@ -107,7 +111,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         rate_limits=(MFA_LIMIT,),
     ),
     # Organizações e membros (RF23, #106). O prefixo repassa qualquer sufixo ao auth: toda rota
-    # nova sob /organizations lá já nasce exposta aqui. /api/auth/context entra com a #105
+    # nova sob /organizations lá já nasce exposta aqui
     Route(
         "/api/organizations",
         "auth",
@@ -163,6 +167,15 @@ ROUTES: Final[tuple[Route, ...]] = (
     Route("/api/verify", "storage", "/verify", public=True, rate_limits=(VERIFY_LIMIT,)),
     # Histórico do próprio usuário (RF20, #34); o monitoring filtra pelo X-User-Id
     Route("/api/audit/me", "monitoring", "/audit/me", public=False, methods=frozenset({"GET"})),
+    # Trilha da organização ativa (RF20, #110): o monitoring exige members:manage (admin) e usa o
+    # tenant injetado pelo gateway, nunca um da query
+    Route(
+        "/api/audit/tenant",
+        "monitoring",
+        "/audit/tenant",
+        public=False,
+        methods=frozenset({"GET"}),
+    ),
     Route(
         "/api/credits",
         "payment",

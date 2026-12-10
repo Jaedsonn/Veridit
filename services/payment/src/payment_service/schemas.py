@@ -13,6 +13,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -27,6 +28,13 @@ from payment_service.domain import (
     cep_digits,
     cpf_digits,
     phone_digits,
+)
+from veriditi_common.tenancy import (
+    MAX_TENANT_ID,
+    ORG_TENANT_ID_FLOOR,
+    InvalidTenantContext,
+    Role,
+    build_tenant_context,
 )
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True)]
@@ -263,6 +271,8 @@ class BalanceOut(BaseModel):
 
 class LedgerEntryOut(BaseModel):
     id: int
+    # Quem agiu: a organização vê quem gastou (e quem comprou)
+    actor_user_id: int
     delta: int
     reason: LedgerReason
     reference_id: str
@@ -273,6 +283,7 @@ class LedgerEntryOut(BaseModel):
     def of(cls, entry: LedgerEntry) -> "LedgerEntryOut":
         return cls(
             id=entry.id,
+            actor_user_id=entry.actor_user_id,
             delta=entry.delta,
             reason=entry.reason,
             reference_id=entry.reference_id,
@@ -294,21 +305,41 @@ Reference = Annotated[
 ]
 
 
+def _check_tenant_of_actor(tenant_id: int, actor_user_id: int) -> None:
+    """A regra única da lib: o tenant pessoal é o do próprio usuário. Organização não tem banco
+    aqui para conferir o vínculo: quem confia é o token interno, como nas rotas do gateway"""
+    try:
+        build_tenant_context(actor_user_id, tenant_id, Role.ADMIN.value)
+    except InvalidTenantContext as exc:
+        raise _invalid(f"tenant_id incoerente com actor_user_id: {exc}") from None
+
+
+TenantId = Annotated[int, Field(ge=1, le=MAX_TENANT_ID)]
+
+
 class DebitIn(BaseModel):
-    """Débito pedido pela captura (#29) pela rede interna"""
+    """Débito pedido pela captura (#29) pela rede interna, na carteira do tenant do contexto"""
 
     model_config = ConfigDict(extra="forbid")
 
-    user_id: int = Field(gt=0)
+    tenant_id: TenantId
+    # Quem agiu (o `X-User-Id` que a captura recebe do gateway): vai para o ledger
+    actor_user_id: int = Field(gt=0, lt=ORG_TENANT_ID_FLOOR)
     amount: int = Field(gt=0, le=10_000)
     reference_id: Reference
     # E-mail da pessoa (o gateway repassa em X-User-Email): sem ele não há aviso de saldo baixo
     notify_email: EmailStr | None = Field(default=None, repr=False)
 
+    @model_validator(mode="after")
+    def _coherent_tenant(self) -> "DebitIn":
+        _check_tenant_of_actor(self.tenant_id, self.actor_user_id)
+        return self
+
 
 class RefundIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    tenant_id: TenantId
     reference_id: Reference
 
 

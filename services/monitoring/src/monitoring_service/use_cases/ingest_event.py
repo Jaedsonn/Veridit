@@ -48,6 +48,7 @@ def _diverging_fields(event: AuditEvent, stored: StoredAuditEvent) -> list[str]:
         "service": event.service,
         "action": event.action,
         "outcome": event.outcome,
+        "tenant_id": event.tenant_id,
         "actor_id": event.actor_id,
         "actor_ip": str(event.actor_ip) if event.actor_ip is not None else None,
         "request_id": event.request_id,

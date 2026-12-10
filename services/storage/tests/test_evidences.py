@@ -28,7 +28,8 @@ Part = tuple[str, bytes, str, dict[str, str]]
 def _metadata(**overrides: Any) -> dict[str, Any]:
     return {
         "capture_id": str(CAPTURE_ID),
-        "user_id": 7,
+        "tenant_id": 7,
+        "created_by_user_id": 7,
         "url": "https://exemplo.com.br/noticia?id=1",
         "started_at": "2026-12-07T11:59:50.123456Z",
         "finished_at": "2026-12-07T11:59:58Z",
@@ -82,7 +83,7 @@ async def test_stores_files_manifest_and_metadata(
     assert body["capture_id"] == str(CAPTURE_ID)
     assert body["retention_until"].startswith("2031-12-06")
 
-    prefix = f"7/{CAPTURE_ID}"
+    prefix = f"tenants/7/{CAPTURE_ID}"
     assert store.latest(f"{prefix}/screenshot.png") == PNG
     assert store.latest(f"{prefix}/html.html") == HTML
     manifest_bytes = store.latest(f"{prefix}/manifest.json")
@@ -116,8 +117,9 @@ async def test_stores_files_manifest_and_metadata(
             "sha256": _sha(PNG),
         },
     ]
-    # O manifest não expõe o dono da prova
-    assert "user_id" not in manifest
+    # O manifest registra o dono e o autor (#109), protegidos pelo hash da prova. Ele só sai para
+    # membros do tenant; a verificação pública não o devolve
+    assert (manifest["tenant_id"], manifest["created_by_user_id"]) == (7, 7)
 
     assert await _count(db, EvidenceRecord) == 1
     assert await _count(db, EvidenceFileRecord) == 3
@@ -207,7 +209,7 @@ async def test_rejects_invalid_uploads_without_storing(
             None,
             "mais de uma vez",
         ),
-        ({"html": _part(HTML, "text/html")}, _metadata(user_id=0), "user_id"),
+        ({"html": _part(HTML, "text/html")}, _metadata(tenant_id=0), "tenant_id"),
         ({"html": _part(HTML, "text/html")}, _metadata(url="ftp://x"), "url"),
         (
             {"html": _part(HTML, "text/html")},
@@ -322,7 +324,7 @@ async def test_browser_details_go_into_the_manifest(
     res = await _post(client, {"html": _part(HTML, "text/html")}, _metadata(details=details))
 
     assert res.status_code == 201, res.text
-    manifest = json.loads(store.latest(f"7/{CAPTURE_ID}/manifest.json"))
+    manifest = json.loads(store.latest(f"tenants/7/{CAPTURE_ID}/manifest.json"))
     assert manifest["details"] == details
 
     too_big = _metadata(capture_id=str(uuid.uuid4()), details={"x": "a" * (65 * 1024)})

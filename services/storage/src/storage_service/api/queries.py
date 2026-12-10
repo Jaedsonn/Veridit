@@ -1,14 +1,15 @@
 """Consulta das provas pelo dono (#28, RF16) e verificação pública por hash (RF17)
 
-Pelo gateway: /api/evidences/* exige sessão (o gateway injeta X-User-Id) e /api/verify é
-público. Toda entrega de arquivo passa antes pela conferência do SHA-256.
+Pelo gateway: /api/evidences/* exige sessão e a permissão `evidence:view` no tenant ativo
+(X-Tenant-Id, #109) e /api/verify é público. Toda entrega de arquivo passa antes pela
+conferência do SHA-256.
 """
 
 import uuid
 from collections.abc import Iterator
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
@@ -32,7 +33,8 @@ from storage_service.schemas import (
 )
 from storage_service.use_cases.query import Actor, VerifiedFile
 from veriditi_common.middleware import client_ip
-from veriditi_common.security import CurrentUserDep, InternalTokenDep
+from veriditi_common.security import CurrentUser, InternalTokenDep, require_permission
+from veriditi_common.tenancy import Permission
 
 CHUNK: Final = 1024 * 1024
 
@@ -40,8 +42,12 @@ router = APIRouter(prefix="/evidences", tags=["evidences"])
 verify_router = APIRouter(tags=["verify"])
 
 
-def _actor(request: Request, user: CurrentUserDep) -> Actor:
-    return Actor(user_id=user.id, ip=client_ip(request))
+# Permissão, nunca papel (ADR-026): 401 sem sessão ou tenant, 403 sem a permissão
+ViewerDep = Annotated[CurrentUser, Depends(require_permission(Permission.EVIDENCE_VIEW))]
+
+
+def _actor(request: Request, user: CurrentUser) -> Actor:
+    return Actor(user_id=user.id, tenant_id=user.tenant_id, ip=client_ip(request))
 
 
 def _stream(verified: VerifiedFile, content_type: str) -> StreamingResponse:
@@ -64,14 +70,16 @@ def _stream(verified: VerifiedFile, content_type: str) -> StreamingResponse:
 @router.get("", response_model=EvidencePageOut)
 async def list_evidences(
     request: Request,
-    user: CurrentUserDep,
+    user: ViewerDep,
     queries: EvidenceQueriesDep,
     cursor: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     kind: Annotated[EvidenceKind | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> EvidencePageOut:
-    """Só as provas de quem está logado, mais recentes primeiro (REQ12)"""
-    page = await queries.list_owned(_actor(request, user), cursor=cursor, kind=kind, limit=limit)
+    """As provas do tenant ativo, de qualquer membro, mais recentes primeiro (REQ12, RF26)"""
+    page = await queries.list_for_tenant(
+        _actor(request, user), cursor=cursor, kind=kind, limit=limit
+    )
     return EvidencePageOut(
         items=[EvidenceSummaryOut.of(e) for e in page.items], next_cursor=page.next_cursor
     )
@@ -79,18 +87,19 @@ async def list_evidences(
 
 @router.get("/{evidence_id}", response_model=EvidenceDetailOut)
 async def get_evidence(
-    evidence_id: uuid.UUID, request: Request, user: CurrentUserDep, queries: EvidenceQueriesDep
+    evidence_id: uuid.UUID, request: Request, user: ViewerDep, queries: EvidenceQueriesDep
 ) -> EvidenceDetailOut:
-    """404 evidence_not_found também para a prova de outra pessoa (anti-IDOR)"""
+    """404 evidence_not_found também para a prova de outro tenant (anti-IDOR)"""
     evidence = await queries.get(_actor(request, user), evidence_id)
-    return EvidenceDetailOut.detail(evidence, owner_email=user.email)
+    mine = evidence.created_by_user_id == user.id
+    return EvidenceDetailOut.detail(evidence, owner_email=user.email if mine else None)
 
 
 @router.get("/{evidence_id}/download")
 async def download_file(
     evidence_id: uuid.UUID,
     request: Request,
-    user: CurrentUserDep,
+    user: ViewerDep,
     queries: EvidenceQueriesDep,
     file: Annotated[EvidenceKind, Query()],
 ) -> StreamingResponse:
@@ -102,7 +111,7 @@ async def download_file(
 
 @router.get("/{evidence_id}/package")
 async def download_package(
-    evidence_id: uuid.UUID, request: Request, user: CurrentUserDep, queries: EvidenceQueriesDep
+    evidence_id: uuid.UUID, request: Request, user: ViewerDep, queries: EvidenceQueriesDep
 ) -> StreamingResponse:
     """.zip com os arquivos conferidos, manifest.json, README.txt e linha-do-tempo.json"""
     verified = await queries.package(_actor(request, user), evidence_id)
@@ -111,7 +120,7 @@ async def download_package(
 
 @router.get("/{evidence_id}/audit", response_model=list[TimelineEventOut])
 async def evidence_timeline(
-    evidence_id: uuid.UUID, request: Request, user: CurrentUserDep, queries: EvidenceQueriesDep
+    evidence_id: uuid.UUID, request: Request, user: ViewerDep, queries: EvidenceQueriesDep
 ) -> list[TimelineEventOut]:
     """Linha do tempo da prova (#34): pedido, armazenamento, visualizações e downloads"""
     events = await queries.timeline(_actor(request, user), evidence_id)

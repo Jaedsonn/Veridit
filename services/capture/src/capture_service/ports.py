@@ -17,7 +17,7 @@ def system_clock() -> datetime:
 
 
 class DuplicateCaptureError(Exception):
-    """(user_id, idempotency_key) já existe"""
+    """(tenant_id, idempotency_key) já existe"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,20 +27,30 @@ class CapturePage:
 
 
 class CaptureRepository(Protocol):
+    """Consultas de leitura levam o tenant (RNF09), sem default. A exceção é `get_any`: o worker
+    recebe só o id da captura (jobs anteriores ao #108 nem trazem o tenant)"""
+
     async def create(self, capture: Capture, *, idempotency_key: str) -> None:
-        """DuplicateCaptureError se a chave já foi usada pela pessoa"""
+        """DuplicateCaptureError se a chave já foi usada no tenant"""
         ...
 
-    async def get(self, capture_id: uuid.UUID) -> Capture | None: ...
+    async def get(self, tenant_id: int, capture_id: uuid.UUID) -> Capture | None: ...
 
-    async def get_by_idempotency_key(self, user_id: int, key: str) -> Capture | None: ...
+    async def get_any(self, capture_id: uuid.UUID) -> Capture | None:
+        """Pelo id, sem tenant (uma sonda por partição): só o worker usa"""
+        ...
 
-    async def list_for_user(self, user_id: int, *, cursor: str | None, limit: int) -> CapturePage:
+    async def get_by_idempotency_key(self, tenant_id: int, key: str) -> Capture | None: ...
+
+    async def list_for_tenant(
+        self, tenant_id: int, *, cursor: str | None, limit: int
+    ) -> CapturePage:
         """Mais recentes primeiro; cursor opaco"""
         ...
 
     async def transition(
         self,
+        tenant_id: int,
         capture_id: uuid.UUID,
         *,
         from_statuses: tuple[CaptureStatus, ...],
@@ -56,15 +66,24 @@ class CaptureRepository(Protocol):
 
 
 class Credits(Protocol):
-    """Carteira do payment (#24) pela rede interna; a referência é o id da captura"""
+    """Carteira do payment (#24) pela rede interna; a referência é o id da captura.
+
+    O saldo é do tenant do contexto da requisição (#108); `actor_user_id` é quem agiu
+    """
 
     async def debit(
-        self, *, user_id: int, amount: int, reference_id: str, notify_email: str | None
+        self,
+        *,
+        tenant_id: int,
+        actor_user_id: int,
+        amount: int,
+        reference_id: str,
+        notify_email: str | None,
     ) -> None:
         """InsufficientCreditsError sem saldo; DependencyUnavailableError com o payment fora"""
         ...
 
-    async def refund(self, *, reference_id: str) -> bool:
+    async def refund(self, *, tenant_id: int, reference_id: str) -> bool:
         """True se devolveu (ou já tinha devolvido); False se não conseguiu agora"""
         ...
 

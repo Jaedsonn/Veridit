@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -31,11 +32,25 @@ class PackageRepository(Protocol):
     async def get_active_by_code(self, code: str) -> CreditPackage | None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class OrderLocator:
+    """Onde está um pedido: o que o webhook precisa para entrar no tenant certo"""
+
+    tenant_id: int
+    order_id: uuid.UUID
+
+
 class OrderRepository(Protocol):
+    """Toda consulta leva o tenant (RNF09), sem default, para a partição ser podada pela chave.
+
+    A única exceção é `locate_by_provider_payment_id`: o webhook do PIX não traz o tenant.
+    """
+
     async def add(
         self,
         *,
         order_id: uuid.UUID,
+        tenant_id: int,
         user_id: int,
         package: CreditPackage,
         provider: str,
@@ -43,17 +58,25 @@ class OrderRepository(Protocol):
         billing: BillingSnapshot,
         expires_at: datetime,
     ) -> Order:
-        """Levanta DuplicateOrderError se (user_id, idempotency_key) já existir"""
+        """Levanta DuplicateOrderError se (tenant_id, idempotency_key) já existir"""
         ...
 
-    async def get(self, order_id: uuid.UUID) -> Order | None: ...
+    async def get(self, tenant_id: int, order_id: uuid.UUID) -> Order | None: ...
 
-    async def get_by_idempotency_key(self, user_id: int, key: str) -> Order | None: ...
+    async def get_by_idempotency_key(self, tenant_id: int, key: str) -> Order | None: ...
 
-    async def attach_charge(self, order_id: uuid.UUID, charge: PixCharge) -> None: ...
+    async def locate_by_provider_payment_id(self, provider_payment_id: str) -> OrderLocator | None:
+        """Sem o tenant, o único caminho que lê as 8 partições (spike #101). None se não há
+        pedido ou se mais de um tenant tem o mesmo id do provedor (ambíguo: falha fechada)"""
+        ...
+
+    async def attach_charge(
+        self, tenant_id: int, order_id: uuid.UUID, charge: PixCharge
+    ) -> None: ...
 
     async def transition(
         self,
+        tenant_id: int,
         order_id: uuid.UUID,
         *,
         from_status: OrderStatus,
@@ -65,22 +88,36 @@ class OrderRepository(Protocol):
 
 
 class WalletRepository(Protocol):
-    async def ensure(self, user_id: int) -> None:
+    """A carteira é do tenant; `actor_user_id` só fica no movimento (quem agiu)"""
+
+    async def ensure(self, tenant_id: int) -> None:
         """Cria a carteira zerada se não existir (fora da transação da compra)"""
         ...
 
-    async def balance(self, user_id: int) -> int:
+    async def balance(self, tenant_id: int) -> int:
         """Zero para quem não tem carteira"""
         ...
 
     async def credit(
-        self, user_id: int, amount: int, *, reason: LedgerReason, reference_id: str
+        self,
+        tenant_id: int,
+        amount: int,
+        *,
+        actor_user_id: int,
+        reason: LedgerReason,
+        reference_id: str,
     ) -> LedgerEntry:
         """Soma no saldo e grava o movimento; DuplicateLedgerEntryError se a referência repetir"""
         ...
 
     async def debit(
-        self, user_id: int, amount: int, *, reason: LedgerReason, reference_id: str
+        self,
+        tenant_id: int,
+        amount: int,
+        *,
+        actor_user_id: int,
+        reason: LedgerReason,
+        reference_id: str,
     ) -> LedgerEntry | None:
         """Subtrai só se o saldo basta (UPDATE condicional) e grava o movimento.
 
@@ -89,12 +126,14 @@ class WalletRepository(Protocol):
         """
         ...
 
-    async def find_entry(self, reason: LedgerReason, reference_id: str) -> LedgerEntry | None:
-        """Movimento já lançado com esta referência (idempotência de débito e estorno)"""
+    async def find_entry(
+        self, tenant_id: int, reason: LedgerReason, reference_id: str
+    ) -> LedgerEntry | None:
+        """Movimento já lançado com esta referência no tenant (idempotência de débito e estorno)"""
         ...
 
     async def statement(
-        self, user_id: int, *, limit: int, before_id: int | None = None
+        self, tenant_id: int, *, limit: int, before_id: int | None = None
     ) -> list[LedgerEntry]:
         """Do mais recente para o mais antigo; before_id pagina pelo id (cursor)"""
         ...
@@ -127,8 +166,8 @@ class QrRenderer(Protocol):
 
 
 class DuplicateOrderError(Exception):
-    """Mesma chave de idempotência gravada por uma requisição concorrente"""
+    """Mesma chave de idempotência, no mesmo tenant, gravada por uma requisição concorrente"""
 
 
 class DuplicateLedgerEntryError(Exception):
-    """Movimento repetido (UNIQUE reason + reference_id): o crédito já foi lançado"""
+    """Movimento repetido (UNIQUE tenant_id + reason + reference_id): o crédito já foi lançado"""

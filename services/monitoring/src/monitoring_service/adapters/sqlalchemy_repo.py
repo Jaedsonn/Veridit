@@ -41,6 +41,7 @@ def _record(event: AuditEvent, received_at: datetime, prev_hash: str) -> AuditEv
         service=event.service,
         action=event.action,
         outcome=event.outcome,
+        tenant_id=event.tenant_id,
         actor_id=event.actor_id,
         actor_ip=str(event.actor_ip) if event.actor_ip is not None else None,
         request_id=event.request_id,
@@ -67,6 +68,7 @@ def canonical_of(record: AuditEventRecord) -> bytes:
         resource_type=record.resource_type,
         resource_id=record.resource_id,
         metadata=record.metadata_,
+        tenant_id=record.tenant_id,
     )
 
 
@@ -128,6 +130,8 @@ class SqlAlchemyAuditEventRepository:
             stmt = stmt.where(AuditEventRecord.id > after_id)
         if filters.actor_id is not None:
             stmt = stmt.where(AuditEventRecord.actor_id == filters.actor_id)
+        if filters.tenant_id is not None:
+            stmt = stmt.where(AuditEventRecord.tenant_id == filters.tenant_id)
         if filters.action is not None:
             stmt = stmt.where(AuditEventRecord.action == filters.action)
         if filters.resource_type is not None:
@@ -170,6 +174,21 @@ class SqlAlchemyAuditEventRepository:
             stmt = stmt.where(AuditEventRecord.action == action)
         return [_to_domain(record) for record in await self._session.scalars(stmt)]
 
+    async def recent_for_tenant(
+        self, tenant_id: int, *, before_id: int | None, action: str | None, limit: int
+    ) -> list[StoredAuditEvent]:
+        stmt = (
+            select(AuditEventRecord)
+            .where(AuditEventRecord.tenant_id == tenant_id)
+            .order_by(AuditEventRecord.id.desc())
+            .limit(limit)
+        )
+        if before_id is not None:
+            stmt = stmt.where(AuditEventRecord.id < before_id)
+        if action is not None:
+            stmt = stmt.where(AuditEventRecord.action == action)
+        return [_to_domain(record) for record in await self._session.scalars(stmt)]
+
 
 def _to_domain(record: AuditEventRecord) -> StoredAuditEvent:
     return StoredAuditEvent(
@@ -180,6 +199,7 @@ def _to_domain(record: AuditEventRecord) -> StoredAuditEvent:
         service=record.service,
         action=record.action,
         outcome=record.outcome,
+        tenant_id=record.tenant_id,
         actor_id=record.actor_id,
         actor_ip=record.actor_ip,
         request_id=record.request_id,

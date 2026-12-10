@@ -48,8 +48,9 @@ organização ou a conta pessoal do usuário
 ([ADR-026](docs/adr/0026-bancos-de-dados-com-organizacoes.md)). O gateway valida o JWT e repassa
 aos serviços quem é o usuário (`X-User-Id`), em qual tenant ele está agindo (`X-Tenant-Id`) e com
 qual papel (`X-Tenant-Role`: `admin` ou `member`); o serviço confere o papel antes de agir.
-No MySQL, as tabelas de cliente serão particionadas por `tenant_id`, e a consulta de um tenant lê só a
-partição dele ([ADR-027](docs/adr/0027-adicao-organizacoes-banco-de-dados.md)). As chamadas entre
+No MySQL, as tabelas de cliente serão particionadas por `HASH(tenant_id)` em 8 partições, e a consulta de um
+tenant lê só a partição dele; tenants diferentes podem dividir a mesma partição, então não é isolamento físico
+([ADR-027](docs/adr/0027-adicao-organizacoes-banco-de-dados.md), detalhamento da #101). As chamadas entre
 serviços são HTTP internas com `X-Internal-Token` (e, na Sprint 2, o mesmo contexto do tenant), sem passar
 pelo gateway ([ADR-016](docs/adr/0016-comunicacao-interna-http-fire-and-forget.md)); `auth` e `notification` usam o banco
 `veriditi` (cada um com seu usuário e suas tabelas), assim como o `payment` e o `storage`, e só o `monitoring`
@@ -275,8 +276,9 @@ ambiente implantado com dados a preservar (#17).
 Migrations que mudam o cadastro (ex.: a `0010` do auth, tenants da #103): rode
 `docker compose stop auth` antes do `auth-migrate` e suba o auth novo depois. Um
 cadastro feito pelo código antigo durante a migration fica sem tenant pessoal; o
-login e o refresh reparam isso sozinhos (auditoria `auth.tenant.personal_repaired`),
-mas parar o auth evita a janela.
+login repara isso sozinho (auditoria `auth.tenant.personal_repaired`), mas parar o
+auth evita a janela. A `0012` (#105) exige o auth da #103 ou mais novo, que já grava
+o tenant em cada sessão.
 
 `make down`, `make reset` e `make logs` funcionam mesmo com o `.env` antigo
 (o `.env.example` preenche só as senhas que faltam), para dar para derrubar o
@@ -459,7 +461,7 @@ internas, exigem `X-Internal-Token` e não passam pelo gateway:
 - o corpo vai até 64 KiB (acima, `413 payload_too_large`) e o `metadata` até 16 KiB em
   JSON e 8 níveis de aninhamento (acima, 422; com uns 10 mil níveis o `json.loads` desiste
   antes e a resposta é `400 http_error`);
-- `GET /internal/events` filtra por `actor_id`, `action` e `[from, to)` e pagina por
+- `GET /internal/events` filtra por `actor_id`, `tenant_id`, `action` e `[from, to)` e pagina por
   `after_id` (`limit` até 200, `next_cursor` nulo na última página). No fuso, use `Z` ou
   `%2B00:00`: um `+` cru na URL vira espaço e dá 422. O cursor pagina eventos já
   gravados; não use `after_id` para acompanhar a cauda, porque um `id` menor pode ser
@@ -497,6 +499,11 @@ sumiu. Os INSERTs são serializados pelo `SELECT ... FOR UPDATE` na cabeça.
 - `GET /api/audit/me?cursor=&action=` (pelo gateway, com sessão) lista os eventos do
   próprio usuário, mais recentes primeiro, com a ação em linguagem amigável (`label`) e sem
   o `metadata`. A tela é a #36.
+- `GET /api/audit/tenant?cursor=&action=` (pelo gateway, com sessão) lista os eventos do
+  tenant ativo (a organização), mais recentes primeiro, no mesmo formato mais o `actor_id`
+  de cada um, sem e-mail nem nome (#110). Só `admin` (`members:manage`); `member` recebe 403.
+  O tenant vem do token, e um `tenant_id` na query é ignorado. Eventos anteriores à migration
+  `0003` e os de trabalho fora de requisição (captura, webhook do PIX) não têm tenant.
 - `GET /internal/events` também filtra por `resource_type` e `resource_id`: é a base da
   linha do tempo da prova, que o armazenamento expõe na #28.
 
@@ -639,14 +646,15 @@ código atual aparecem no console; `MOCK_MFA_ENFORCED=0` desliga o setup obrigat
 ### Créditos: débito e estorno
 
 A captura (#29) consome créditos pelo payment, pela rede interna, com `X-Internal-Token`
-(sem passar pelo gateway). A referência é o id da captura:
+(sem passar pelo gateway). A referência é o id da captura. A carteira é do tenant ativo da
+requisição (conta pessoal ou organização, #108); `actor_user_id` é quem pediu a captura:
 
 ```http
 POST /internal/credits/debit
-{"user_id": 42, "amount": 1, "reference_id": "<capture_id>", "notify_email": "ana@exemplo.com"}
+{"tenant_id": 42, "actor_user_id": 42, "amount": 1, "reference_id": "<capture_id>", "notify_email": "ana@exemplo.com"}
 
 POST /internal/credits/refund
-{"reference_id": "<capture_id>"}
+{"tenant_id": 42, "reference_id": "<capture_id>"}
 ```
 
 - Os dois respondem `200 {"entry": {...}, "balance": n, "replayed": bool}`. Repetir a
@@ -654,12 +662,18 @@ POST /internal/credits/refund
 - Débito sem saldo dá `402 insufficient_credits` e não lança nada; a mesma referência
   pode ser debitada depois de uma nova compra. Reusar a referência com outra pessoa ou
   outro valor dá `409 reference_conflict`. Estorno sem débito dá `404 debit_not_found`.
-- O estorno devolve exatamente o valor do débito, uma vez só.
+- O estorno devolve exatamente o valor do débito, uma vez só, e só acha débitos do mesmo
+  tenant (a referência é única por tenant).
 - Se o débito deixar o saldo em 1 crédito ou menos (`credits_low_threshold` do payment) e vier o
   `notify_email` (o `X-User-Email` que a captura recebe do gateway), sai o e-mail
   `credits_low`, uma vez por captura.
 - Auditoria: `payment.credits.debited` (sucesso ou falha por saldo) e
   `payment.credits.refunded`.
+
+Saldo e extrato (`credits:view`) valem para qualquer membro; compra, detalhe e confirmação de
+pedido exigem `credits:purchase` (só `admin`, senão `403 forbidden`). Pedido de outro tenant dá
+`404`. O pedido pago no contexto de uma organização credita a carteira dela, e o extrato mostra
+`actor_user_id` (quem agiu) em cada movimento.
 
 O extrato (`GET /api/credits/statement`) pagina por cursor: `?limit=` (1–100, padrão 50)
 e `?cursor=` com o `next_cursor` da página anterior, que vem `null` na última.
@@ -692,6 +706,9 @@ Idempotency-Key: <8 a 80 caracteres>
   definitiva a captura fica `failed` com o `error_code`, os créditos voltam e sai o e-mail
   `capture_failed`. Concluída, ela guarda o `evidence_id` e o hash da prova, e sai o
   `capture_receipt`.
+- **Tenant (#109):** a captura é do tenant ativo e debita a carteira dele. Pedir exige
+  `evidence:create`; listar e abrir, `evidence:view`, e a lista traz as capturas de todos
+  os membros, com `created_by_user_id`. Captura de outro tenant dá `404`.
 - **Worker parado** (`docker compose stop capture-worker`): a API continua aceitando
   pedidos, que ficam `queued` no Redis (com AOF) até ele voltar.
 - Auditoria: `capture.capture.requested`, `.started`, `.completed` e `.failed`.
@@ -769,17 +786,20 @@ Content-Type: multipart/form-data; boundary=...
 - Auditoria: `storage.evidence.stored` com os hashes, ou com `outcome=failure` e
   `reason=hash_mismatch`.
 
-As chaves no bucket seguem `{user_id}/{capture_id}/{tipo}.{ext}` e
-`{user_id}/{capture_id}/manifest.json`; o modelo está em
+As chaves no bucket seguem `tenants/{tenant_id}/{capture_id}/{tipo}.{ext}` e
+`tenants/{tenant_id}/{capture_id}/manifest.json` (#109; as provas antigas ficam em
+`{user_id}/…`, que é o tenant pessoal). O `metadata` leva `tenant_id` e `created_by_user_id`,
+que também entram no manifest; o modelo está em
 [`docs/banco-de-dados.md`](docs/banco-de-dados.md) §5.10.
 
-**Consulta pelo dono** (#28, RF16), pelo gateway e com sessão. A prova de outra pessoa
-responde igual à inexistente (`404 evidence_not_found`):
+**Consulta no tenant ativo** (#28, RF16, RF26), pelo gateway, com sessão e `evidence:view`.
+Todos os membros veem as provas do tenant; a de outro tenant responde igual à inexistente
+(`404 evidence_not_found`):
 
 | Rota | O que devolve |
 | --- | --- |
-| `GET /api/evidences?cursor=&kind=&limit=` | Provas do usuário, mais recentes primeiro: título, URL, início, fim, tipos e hash da prova (REQ12) |
-| `GET /api/evidences/{id}` | Detalhe com o número de imagens e vídeos, o e-mail da pessoa responsável, os hashes e o fim da retenção (REQ13) |
+| `GET /api/evidences?cursor=&kind=&limit=` | Provas do tenant, mais recentes primeiro: título, URL, início, fim, tipos, hash da prova e `created_by_user_id` (REQ12) |
+| `GET /api/evidences/{id}` | Detalhe com o número de imagens e vídeos, o autor (`created_by_user_id`; `owner_email` só para o próprio autor, senão `null`), os hashes e o fim da retenção (REQ13) |
 | `GET /api/evidences/{id}/download?file=screenshot\|video\|html\|manifest` | O arquivo, com `X-Content-SHA256` e `Content-Disposition` |
 | `GET /api/evidences/{id}/package` | `.zip` com os arquivos, o `manifest.json`, um `README.txt` de como conferir (`sha256sum`, `Get-FileHash`) e a `linha-do-tempo.json` |
 | `GET /api/evidences/{id}/audit` | Linha do tempo da prova, da trilha de auditoria (#34) |
@@ -827,10 +847,12 @@ ficam indisponíveis.
 | `/api/auth/password/forgot` | POST | pública | 10 por IP e 3 por e-mail (qualquer IP), por hora; o de IP vem antes e conta também o pedido que o de e-mail nega |
 | `/api/auth/password/reset` | POST | pública | 10 por IP por hora |
 | `/api/auth/logout` | POST | protegida | — |
+| `/api/auth/context` | POST | protegida | 30 por IP por minuto (troca de contexto, #105) |
 | `/api/me` | GET, PATCH | protegida | — |
 | `/api/organizations` (e `/{id}/members`, `/{id}/members/{user_id}`, `/{id}/leave`) | GET (prefixo) | protegida | — (upstream auth, #106) |
 | as mesmas | POST, PATCH, DELETE (prefixo) | protegida | 30 por IP por minuto, num bucket só para todas |
 | `/api/audit/me` | GET | protegida | — (upstream monitoring, #34) |
+| `/api/audit/tenant` | GET | protegida | — (upstream monitoring, #110; só `admin` do tenant ativo) |
 | `/api/evidences` (e `/{id}`, `/download`, `/package`, `/audit`) | GET | protegida | — (upstream storage, #28) |
 | `/api/verify` | POST | pública | 30 por IP por minuto; corpo até 200 MB só aqui |
 | `/api/captures` (e `/{id}`, `/prices`) | GET, POST | protegida | 60 por IP por minuto; repassa o `Idempotency-Key` |
@@ -848,8 +870,7 @@ passa a ser agregado no `/health/ready`.
 
 O prefixo de `/api/organizations` repassa **qualquer** sufixo ao auth: uma rota nova sob
 `/organizations` no auth já nasce exposta na internet. É o único prefixo para o auth, e o
-`services/auth/tests/test_gateway_contract.py` falha se aparecer outro. O `/api/auth/context`
-(troca de contexto) ainda responde 404: a rota entra com o endpoint, na #105.
+`services/auth/tests/test_gateway_contract.py` falha se aparecer outro.
 
 **JWT.** Só RS256 com `JWT_PUBLIC_KEY`, exigindo `exp`, `iat`, `iss`
 (`JWT_ISSUER`), `aud` (`JWT_AUDIENCE`) e `sub`, com `JWT_LEEWAY_SECONDS` (10 s).
@@ -860,6 +881,18 @@ As claims `tid` (número inteiro) e `trole` (`admin` ou `member`) dizem o tenant
 mesma regra de consistência dos serviços (`build_tenant_context`). Um token **sem nenhuma das
 duas** (emitido antes da #105) vale como conta pessoal: `tenant_id = sub`, `admin`. Só uma delas,
 `null`, tipo errado, papel desconhecido, tenant pessoal alheio ou `sub` a partir de 10^15 dão 401.
+
+**Contexto ativo (#105).** O login abre a sessão na conta pessoal. Para trocar,
+`POST /api/auth/context` com `{"organization_id": <id>, "refresh_token": "<token>"}` (o próprio
+id do usuário volta à conta pessoal) responde `{access_token, token_type, expires_in}`. O
+`refresh_token` é obrigatório (sem ele, `422`): precisa ser da pessoa, da mesma sessão do access
+token (`sid`), estar vivo e no prazo, senão `401` igual para qualquer falha; ele não é rotacionado,
+então quem só tem o access token não o renova. Os refreshes seguintes ficam no tenant escolhido,
+com o papel atual do vínculo. Sem vínculo → `403 not_a_member`; sessão encerrada → `401`. Não chame
+o refresh e a troca ao mesmo tempo: depois que o refresh rotaciona, a troca com o token antigo dá
+`401`. Quem é removido da organização recebe `401` no
+próximo refresh daquela sessão. O `GET /api/me` traz `active_tenant` (`id`, `kind`, `role`) e
+`organizations`. O access token anterior vale até expirar (900 s).
 
 **Headers.** Do cliente só passam `Accept`, `Accept-Language`, `Content-Type`,
 `User-Agent`, `If-*` e `Range`, mais os que a rota declara em `extra_request_headers`

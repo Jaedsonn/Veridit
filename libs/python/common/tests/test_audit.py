@@ -23,7 +23,16 @@ from veriditi_common.audit import (
     get_audit_logger,
 )
 from veriditi_common.errors import AppError, install_error_handlers
-from veriditi_common.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from veriditi_common.middleware import (
+    REQUEST_ID_HEADER,
+    RequestContextMiddleware,
+    set_current_tenant_id,
+)
+from veriditi_common.security import (
+    INTERNAL_TOKEN_HEADER,
+    CurrentUserDep,
+    install_internal_auth,
+)
 
 JsonLogs = Callable[[], list[dict[str, Any]]]
 TOKEN = "test-internal-token-0123456789"
@@ -136,6 +145,7 @@ def test_json_dump_and_round_trip() -> None:
         "service",
         "action",
         "outcome",
+        "tenant_id",
         "actor_id",
         "actor_ip",
         "request_id",
@@ -429,3 +439,87 @@ async def test_in_memory_logger_revalidates_mutated_metadata() -> None:
 
     with pytest.raises(ValidationError):
         await InMemoryAuditLogger().record(event)
+
+
+def test_tenant_id_is_none_outside_a_request() -> None:
+    assert _event().tenant_id is None
+
+
+def test_tenant_id_defaults_to_the_active_tenant_and_explicit_wins() -> None:
+    set_current_tenant_id(7)
+    try:
+        assert _event().tenant_id == 7
+        assert _event(tenant_id=2**40).tenant_id == 2**40
+        # None explícito é "sem tenant", não "herda"
+        assert _event(tenant_id=None).tenant_id is None
+    finally:
+        set_current_tenant_id(None)
+
+
+@pytest.mark.parametrize("value", [0, -1, 2**63, "abc"])
+def test_tenant_id_must_be_a_positive_bigint(value: Any) -> None:
+    with pytest.raises(ValidationError):
+        _event(tenant_id=value)
+
+
+async def test_tenant_id_travels_in_the_http_payload() -> None:
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(EVENTS_URL).respond(202)
+        async with httpx.AsyncClient() as client:
+            await HttpAuditLogger(client, BASE_URL, SecretStr(TOKEN)).record(
+                _event(tenant_id=10**15 + 3)
+            )
+
+    assert json.loads(route.calls.last.request.content)["tenant_id"] == 10**15 + 3
+
+
+async def test_in_memory_logger_keeps_the_tenant_id() -> None:
+    logger = InMemoryAuditLogger()
+    await logger.record(_event(tenant_id=9))
+
+    assert logger.events[0].tenant_id == 9
+
+
+def _tenant_app() -> FastAPI:
+    app = FastAPI()
+    install_internal_auth(app, SecretStr(TOKEN))
+    install_error_handlers(app)
+
+    @app.get("/act")
+    async def act(user: CurrentUserDep, audit: AuditLoggerDep) -> dict[str, str]:
+        await audit.record(_event(actor_id=user.id))
+        return {"ok": "1"}
+
+    @app.get("/anonymous")
+    async def anonymous(audit: AuditLoggerDep) -> dict[str, str]:
+        await audit.record(_event())
+        return {"ok": "1"}
+
+    app.state.audit_logger = InMemoryAuditLogger()
+    app.add_middleware(RequestContextMiddleware)
+    return app
+
+
+def _gateway(tenant: int, user: int = 5) -> dict[str, str]:
+    return {
+        INTERNAL_TOKEN_HEADER: TOKEN,
+        "X-User-Id": str(user),
+        "X-User-Email": "a@x.com",
+        "X-Tenant-Id": str(tenant),
+        "X-Tenant-Role": "admin",
+    }
+
+
+async def test_event_inherits_the_request_tenant_without_leaking_to_the_next_one() -> None:
+    app = _tenant_app()
+    logger: InMemoryAuditLogger = app.state.audit_logger
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+        await client.get("/act", headers=_gateway(5))
+        # Mesma task do teste: sem tenant, a requisição seguinte não herda o da anterior
+        await client.get("/anonymous")
+        await client.get("/act", headers=_gateway(5, user=5))
+        await client.get("/anonymous")
+
+    assert [e.tenant_id for e in logger.events] == [5, None, 5, None]
+    # E fora de qualquer requisição o contexto também ficou limpo
+    assert _event().tenant_id is None

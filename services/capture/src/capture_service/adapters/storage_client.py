@@ -25,7 +25,8 @@ class HttpEvidenceStore:
     async def store(self, capture: Capture, result: CaptureResult) -> StoredEvidence:
         metadata = {
             "capture_id": str(capture.id),
-            "user_id": capture.user_id,
+            "tenant_id": capture.tenant_id,
+            "created_by_user_id": capture.created_by_user_id,
             "url": capture.url,
             "title": capture.title,
             "started_at": result.started_at.astimezone(UTC).isoformat(),

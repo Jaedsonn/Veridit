@@ -45,6 +45,8 @@ def test_constraints_and_indexes_follow_naming_convention() -> None:
         "ix_audit_events_action_occurred_at",
         "ix_audit_events_actor_id_id",
         "ix_audit_events_resource_type_resource_id",
+        "ix_audit_events_tenant_id_occurred_at",
+        "ix_audit_events_tenant_id_id",
     }
 
 

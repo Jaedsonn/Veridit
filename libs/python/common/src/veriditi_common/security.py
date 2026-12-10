@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from veriditi_common.errors import ForbiddenError, UnauthorizedError
 from veriditi_common.logging import get_logger
+from veriditi_common.middleware import set_current_tenant_id
 from veriditi_common.tenancy import (
     InvalidTenantContext,
     Permission,
@@ -103,6 +104,8 @@ async def get_current_user(
         except ValueError:
             raise UnauthorizedError() from None
     tenant = _tenant_context(int(user_id), tenant_id, tenant_role)
+    # Só depois de validar o contexto; o AuditEvent herda este tenant (#110)
+    set_current_tenant_id(tenant.tenant_id)
     return CurrentUser(
         id=int(user_id), email=email, session_id=sid, tenant_id=tenant.tenant_id, role=tenant.role
     )

@@ -59,7 +59,9 @@ class Harness:
         self.registry = StrategyRegistry()
         self.registry.register(self.strategy)
 
-    async def request(self, url: str = "https://exemplo.com.br/") -> uuid.UUID:
+    async def request(
+        self, url: str = "https://exemplo.com.br/", *, tenant_id: int = 7
+    ) -> uuid.UUID:
         async with self.db.session_factory() as session:
             capture, _ = await RequestCapture(
                 SqlAlchemyCaptureRepository(session),
@@ -72,6 +74,7 @@ class Harness:
             ).execute(
                 RequestCaptureCommand(
                     user_id=7,
+                    tenant_id=tenant_id,
                     email="ana@x.com",
                     ip=None,
                     type=CaptureType.SCREENSHOT,
@@ -83,7 +86,12 @@ class Harness:
             )
         return capture.id
 
-    async def process(self, capture_id: uuid.UUID, attempt: int = 1, limit_s: float = 5) -> None:
+    async def process(
+        self,
+        capture_id: uuid.UUID,
+        attempt: int = 1,
+        limit_s: float = 5,
+    ) -> None:
         async with self.db.session_factory() as session:
             await ProcessCapture(
                 SqlAlchemyCaptureRepository(session),
@@ -95,11 +103,16 @@ class Harness:
                 self.audit,
                 lambda: AT,
                 timeouts={CaptureType.SCREENSHOT: limit_s, CaptureType.VIDEO: limit_s},
-            ).execute(capture_id, attempt=attempt, max_tries=2, notify_email="ana@x.com")
+            ).execute(
+                capture_id,
+                attempt=attempt,
+                max_tries=2,
+                notify_email="ana@x.com",
+            )
 
     async def capture(self, capture_id: uuid.UUID) -> Any:
         async with self.db.session_factory() as session:
-            return await SqlAlchemyCaptureRepository(session).get(capture_id)
+            return await SqlAlchemyCaptureRepository(session).get_any(capture_id)
 
     def actions(self) -> list[str]:
         return [e.action for e in self.audit.events]
@@ -166,6 +179,42 @@ async def test_last_attempt_fails_refunds_and_notifies(harness: Harness, credits
     [mail] = harness.notifier.sent
     assert mail.template == "capture_failed"
     assert mail.data["refunded_credits"] == 1
+
+
+async def test_failure_refunds_the_organization_wallet_that_paid(
+    harness: Harness, credits: Any
+) -> None:
+    org = 10**15 + 3
+    harness.strategy.fail_times = 5
+    capture_id = await harness.request(tenant_id=org)
+
+    # O job leva só o id: o tenant que paga e recebe o estorno vem da linha da captura (#109)
+    await harness.process(capture_id, attempt=2)
+
+    assert credits.debit_tenants == {str(capture_id): org}
+    assert credits.debit_actors == {str(capture_id): 7}
+    assert credits.refund_tenants == [org]
+    assert credits.refunds == [str(capture_id)]
+    assert credits.balance == 10
+
+
+async def test_worker_events_carry_the_tenant_of_the_capture(harness: Harness) -> None:
+    """O worker não tem requisição de onde herdar o tenant: ele vai explícito (#110, #109)"""
+    org = 10**15 + 3
+    capture_id = await harness.request(tenant_id=org)
+
+    await harness.process(capture_id)
+
+    events = [e for e in harness.audit.events if e.action.startswith("capture.capture.")]
+    assert [e.action for e in events] == [
+        "capture.capture.requested",
+        "capture.capture.started",
+        "capture.capture.completed",
+    ]
+    assert {e.tenant_id for e in events} == {org}
+    assert {e.actor_id for e in events} == {7}
+    stored = await harness.capture(capture_id)
+    assert (stored.tenant_id, stored.created_by_user_id) == (org, 7)
 
 
 async def test_timeout_is_a_failure_with_its_own_code(harness: Harness) -> None:

@@ -22,6 +22,7 @@ from auth_service.ports import (
     CpfProtector,
     MfaRepository,
     OabRegistrationRepository,
+    OrganizationRepository,
     PasswordHasher,
     RefreshTokenRepository,
     TokenIssuer,
@@ -29,6 +30,7 @@ from auth_service.ports import (
 )
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 from veriditi_common.logging import get_logger
+from veriditi_common.tenancy import Role, TenantContext, TenantScope
 
 log = get_logger(__name__)
 
@@ -40,6 +42,21 @@ def _parse_uuid(value: str | None) -> uuid.UUID | None:
         return uuid.UUID(value)
     except ValueError:
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveTenantView:
+    id: int
+    kind: TenantScope
+    role: Role
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileOrganizationView:
+    id: int
+    legal_name: str
+    trade_name: str | None
+    role: Role
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +79,9 @@ class ProfileView:
     oab_registrations: tuple[OabRegistrationEntity, ...]
     # A web manda quem ainda não configurou para /mfa/configurar (#20)
     mfa_enabled: bool
+    # Do access token da requisição: pode estar até um TTL (900 s) atrás do banco
+    active_tenant: ActiveTenantView
+    organizations: tuple[ProfileOrganizationView, ...]
 
 
 def _reveal_cpf(user: UserEntity, cpf_protector: CpfProtector) -> str:
@@ -78,8 +98,11 @@ async def _to_view(
     cpf_protector: CpfProtector,
     mfa: MfaRepository,
     registrations: list[OabRegistrationEntity],
+    orgs: OrganizationRepository,
+    tenant: TenantContext,
 ) -> ProfileView:
     mfa_state = await mfa.get(user.id)
+    organizations = await orgs.list_for_user(user.id)
     return ProfileView(
         id=user.id,
         name=user.name,
@@ -92,6 +115,13 @@ async def _to_view(
         oab=principal_of(registrations),
         oab_registrations=tuple(registrations),
         mfa_enabled=mfa_state is not None and mfa_state.enabled,
+        active_tenant=ActiveTenantView(id=tenant.tenant_id, kind=tenant.scope, role=tenant.role),
+        organizations=tuple(
+            ProfileOrganizationView(
+                id=o.id, legal_name=o.legal_name, trade_name=o.trade_name, role=role
+            )
+            for o, role in organizations
+        ),
     )
 
 
@@ -122,18 +152,22 @@ class GetProfile:
         cpf_protector: CpfProtector,
         mfa: MfaRepository,
         oab_registrations: OabRegistrationRepository,
+        orgs: OrganizationRepository,
     ) -> None:
         self._users = users
         self._cpf_protector = cpf_protector
         self._mfa = mfa
         self._oab_registrations = oab_registrations
+        self._orgs = orgs
 
-    async def execute(self, user_id: int) -> ProfileView:
+    async def execute(self, user_id: int, tenant: TenantContext) -> ProfileView:
         user = await self._users.get_by_id(user_id)
         if user is None:
             raise UserNotFoundError()
         registrations = await self._oab_registrations.list_for_user(user.id)
-        return await _to_view(user, self._cpf_protector, self._mfa, registrations)
+        return await _to_view(
+            user, self._cpf_protector, self._mfa, registrations, self._orgs, tenant
+        )
 
 
 class UpdateProfile:
@@ -150,15 +184,19 @@ class UpdateProfile:
         cpf_protector: CpfProtector,
         mfa: MfaRepository,
         oab_registrations: OabRegistrationRepository,
+        orgs: OrganizationRepository,
     ) -> None:
         self._users = users
+        self._orgs = orgs
         self._audit = audit
         self._clock = clock
         self._cpf_protector = cpf_protector
         self._mfa = mfa
         self._oab_registrations = oab_registrations
 
-    async def execute(self, cmd: UpdateProfileCommand, ctx: RequestContext) -> ProfileView:
+    async def execute(
+        self, cmd: UpdateProfileCommand, ctx: RequestContext, tenant: TenantContext
+    ) -> ProfileView:
         user = await self._users.get_by_id(cmd.user_id)
         if user is None:
             raise UserNotFoundError()
@@ -187,7 +225,9 @@ class UpdateProfile:
         )
 
         registrations = await self._oab_registrations.list_for_user(user.id)
-        return await _to_view(user, self._cpf_protector, self._mfa, registrations)
+        return await _to_view(
+            user, self._cpf_protector, self._mfa, registrations, self._orgs, tenant
+        )
 
 
 class ChangePassword:

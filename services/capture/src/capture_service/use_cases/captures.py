@@ -61,6 +61,8 @@ FAILURE_REASONS: Final[dict[str, str]] = {
 @dataclass(frozen=True, slots=True)
 class RequestCaptureCommand:
     user_id: int
+    # Tenant ativo da requisição (X-Tenant-Id): dono da captura e carteira que paga (#108, #109)
+    tenant_id: int
     email: str | None
     ip: str | None
     type: CaptureType
@@ -84,16 +86,21 @@ class CaptureAudit:
         now: datetime,
         ip: str | None = None,
         outcome: AuditOutcome = AuditOutcome.SUCCESS,
+        actor_id: int | None = None,
         **metadata: str | int,
     ) -> None:
+        """`actor_id` padrão é o autor; o worker age em nome dele"""
+        actor_id = capture.created_by_user_id if actor_id is None else actor_id
         await self._audit.record(
             AuditEvent(
                 occurred_at=now,
                 service="capture",
                 action=f"capture.capture.{verb}",
                 outcome=outcome,
-                actor_id=capture.user_id,
+                actor_id=actor_id,
                 actor_ip=ip_address(ip) if ip else None,
+                # Explícito: o worker não tem requisição de onde herdar o tenant (#110)
+                tenant_id=capture.tenant_id,
                 resource_type="capture",
                 resource_id=str(capture.id),
                 metadata={"type": capture.type.value, **metadata},
@@ -123,7 +130,7 @@ class RequestCapture:
 
     async def execute(self, cmd: RequestCaptureCommand) -> tuple[Capture, bool]:
         """`(captura, criada)`; repetir a chave com o mesmo pedido devolve a mesma captura"""
-        existing = await self._repository.get_by_idempotency_key(cmd.user_id, cmd.idempotency_key)
+        existing = await self._repository.get_by_idempotency_key(cmd.tenant_id, cmd.idempotency_key)
         if existing is not None:
             return self._replay(existing, cmd), False
 
@@ -131,7 +138,8 @@ class RequestCapture:
         now = self._clock()
         capture = Capture(
             id=uuid.uuid4(),
-            user_id=cmd.user_id,
+            tenant_id=cmd.tenant_id,
+            created_by_user_id=cmd.user_id,
             type=cmd.type,
             title=cmd.title,
             url=cmd.url,
@@ -150,7 +158,8 @@ class RequestCapture:
         )
         # 1. Débito: sem saldo é 402 e nada mais acontece
         await self._credits.debit(
-            user_id=cmd.user_id,
+            tenant_id=cmd.tenant_id,
+            actor_user_id=cmd.user_id,
             amount=capture.credits_charged,
             reference_id=str(capture.id),
             notify_email=cmd.email,
@@ -159,26 +168,29 @@ class RequestCapture:
         try:
             await self._repository.create(capture, idempotency_key=cmd.idempotency_key)
         except DuplicateCaptureError:
-            await self._credits.refund(reference_id=str(capture.id))
-            raced = await self._repository.get_by_idempotency_key(cmd.user_id, cmd.idempotency_key)
+            await self._credits.refund(tenant_id=cmd.tenant_id, reference_id=str(capture.id))
+            raced = await self._repository.get_by_idempotency_key(
+                cmd.tenant_id, cmd.idempotency_key
+            )
             if raced is None:
                 raise
             return self._replay(raced, cmd), False
         except BaseException:
-            await self._credits.refund(reference_id=str(capture.id))
+            await self._credits.refund(tenant_id=cmd.tenant_id, reference_id=str(capture.id))
             raise
         # 3. Fila; fora do ar, a captura falha na hora e o débito volta
         try:
             await self._queue.enqueue(capture.id, notify_email=cmd.email)
         except DependencyUnavailableError:
             await self._repository.transition(
+                capture.tenant_id,
                 capture.id,
                 from_statuses=(CaptureStatus.QUEUED,),
                 to=CaptureStatus.FAILED,
                 now=now,
                 error_code="queue_unavailable",
             )
-            await self._credits.refund(reference_id=str(capture.id))
+            await self._credits.refund(tenant_id=cmd.tenant_id, reference_id=str(capture.id))
             await self._audit.record(
                 "failed",
                 capture,
@@ -209,15 +221,18 @@ class CaptureQueries:
     def __init__(self, repository: CaptureRepository) -> None:
         self._repository = repository
 
-    async def get(self, user_id: int, capture_id: uuid.UUID) -> Capture:
-        capture = await self._repository.get(capture_id)
-        # De outra pessoa responde igual à inexistente (anti-IDOR)
-        if capture is None or capture.user_id != user_id:
+    async def get(self, tenant_id: int, capture_id: uuid.UUID) -> Capture:
+        capture = await self._repository.get(tenant_id, capture_id)
+        # De outro tenant responde igual à inexistente (anti-IDOR): a busca já filtra pelo tenant
+        if capture is None:
             raise CaptureNotFoundError()
         return capture
 
-    async def list_owned(self, user_id: int, *, cursor: str | None, limit: int) -> CapturePage:
-        return await self._repository.list_for_user(user_id, cursor=cursor, limit=limit)
+    async def list_for_tenant(
+        self, tenant_id: int, *, cursor: str | None, limit: int
+    ) -> CapturePage:
+        """Todas as capturas do tenant ativo, de qualquer membro (RF26)"""
+        return await self._repository.list_for_tenant(tenant_id, cursor=cursor, limit=limit)
 
 
 class RetryLater(Exception):  # noqa: N818
@@ -259,13 +274,19 @@ class ProcessCapture:
         self._workdir = workdir
 
     async def execute(
-        self, capture_id: uuid.UUID, *, attempt: int, max_tries: int, notify_email: str | None
+        self,
+        capture_id: uuid.UUID,
+        *,
+        attempt: int,
+        max_tries: int,
+        notify_email: str | None,
     ) -> None:
-        capture = await self._repository.get(capture_id)
+        capture = await self._repository.get_any(capture_id)
         if capture is None or capture.status.final:
             # Reentrega de um job que já terminou: nada a fazer
             return
         started = await self._repository.transition(
+            capture.tenant_id,
             capture.id,
             from_statuses=(CaptureStatus.QUEUED, CaptureStatus.PROCESSING, CaptureStatus.STORING),
             to=CaptureStatus.PROCESSING,
@@ -296,6 +317,7 @@ class ProcessCapture:
 
         now = self._clock()
         await self._repository.transition(
+            capture.tenant_id,
             capture.id,
             from_statuses=(CaptureStatus.STORING,),
             to=CaptureStatus.COMPLETED,
@@ -352,6 +374,7 @@ class ProcessCapture:
             except CaptureRejectedError as rejected:
                 raise _PermanentFailure(rejected.error_code) from None
             await self._repository.transition(
+                capture.tenant_id,
                 capture.id,
                 from_statuses=(CaptureStatus.PROCESSING,),
                 to=CaptureStatus.STORING,
@@ -365,6 +388,7 @@ class ProcessCapture:
     async def _fail(self, capture: Capture, error_code: str, notify_email: str | None) -> None:
         now = self._clock()
         changed = await self._repository.transition(
+            capture.tenant_id,
             capture.id,
             from_statuses=(CaptureStatus.QUEUED, CaptureStatus.PROCESSING, CaptureStatus.STORING),
             to=CaptureStatus.FAILED,
@@ -373,7 +397,10 @@ class ProcessCapture:
         )
         if not changed:
             return
-        refunded = await self._credits.refund(reference_id=str(capture.id))
+        # O estorno volta para a carteira que pagou: a do tenant da captura
+        refunded = await self._credits.refund(
+            tenant_id=capture.tenant_id, reference_id=str(capture.id)
+        )
         await self._audit.record(
             "failed",
             capture,

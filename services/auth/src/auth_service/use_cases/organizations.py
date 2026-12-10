@@ -15,7 +15,7 @@ durante I/O. Ela nunca leva e-mail, CNPJ nem nome, só ids e papéis.
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
 from pydantic import JsonValue
 
@@ -60,12 +60,12 @@ MEMBER_REMOVED: Final = "auth.membership.removed"
 _AUDITED_REFUSALS: Final = (ForbiddenError, LastAdminError, UserNotFoundError, AlreadyMemberError)
 
 
-async def _retry_once[T](unit: Callable[[], Awaitable[T]]) -> T:
+async def retry_once[T](unit: Callable[[], Awaitable[T]]) -> T:
     """Repete a unidade inteira (a partir do lock) uma vez; o segundo deadlock sobe como `503`"""
     try:
         return await unit()
     except TransientConflictError as exc:
-        log.warning("organization_mutation_retried", db_errno=exc.db_errno)
+        log.warning("transaction_retried", db_errno=exc.db_errno)
         return await unit()
 
 
@@ -138,7 +138,14 @@ class _AuditedUseCase:
         metadata: dict[str, JsonValue],
         now: datetime,
         ctx: RequestContext,
+        in_tenant: bool = True,
     ) -> None:
+        # O tenant do evento é a organização, não o tenant ativo do ator (que pode ser o pessoal).
+        # Sem organização (criação recusada) ou de quem não é membro (`in_tenant=False`), o id vem
+        # da URL ou do corpo e qualquer um poderia gravar na trilha alheia: herda o tenant do ator
+        tenant: dict[str, Any] = {}
+        if in_tenant and organization_id is not None:
+            tenant["tenant_id"] = organization_id
         await self._audit.record(
             AuditEvent(
                 occurred_at=now,
@@ -151,6 +158,7 @@ class _AuditedUseCase:
                 resource_type="organization",
                 resource_id=None if organization_id is None else str(organization_id),
                 metadata=metadata,
+                **tenant,
             )
         )
 
@@ -175,7 +183,7 @@ class CreateOrganization(_AuditedUseCase):
             return organization
 
         try:
-            organization = await _retry_once(unit)
+            organization = await retry_once(unit)
         except CnpjAlreadyRegisteredError:
             await self._record(
                 ORGANIZATION_CREATED,
@@ -249,13 +257,15 @@ class _MembershipMutation(_AuditedUseCase):
         ctx: RequestContext,
     ) -> T:
         try:
-            return await _retry_once(unit)
+            return await retry_once(unit)
         except DomainError as exc:
             # Solta os locks antes de auditar
             await self._orgs.rollback()
             metadata: dict[str, JsonValue]
+            in_tenant = True
             if isinstance(exc, OrganizationNotFoundError):
                 action, metadata = ACCESS_DENIED, {"reason": "not_member"}
+                in_tenant = False
             elif isinstance(exc, _AUDITED_REFUSALS):
                 metadata = {"reason": exc.code, **refusal_metadata}
             else:
@@ -268,6 +278,7 @@ class _MembershipMutation(_AuditedUseCase):
                 metadata=metadata,
                 now=now,
                 ctx=ctx,
+                in_tenant=in_tenant,
             )
             raise
 
@@ -335,7 +346,7 @@ class AddMember(_MembershipMutation):
 
 
 class ChangeMemberRole(_MembershipMutation):
-    """Não revoga sessões: a #105 reconfere o papel no refresh. Mesmo papel não escreve"""
+    """Não revoga sessões: o refresh relê o papel do vínculo. Mesmo papel não escreve"""
 
     async def execute(self, cmd: ChangeMemberRoleCommand, ctx: RequestContext) -> MemberView:
         now = self._clock.now()

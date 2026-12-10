@@ -29,6 +29,7 @@ from veriditi_common.middleware import (
     MAX_IP_LENGTH,
     REQUEST_ID_HEADER,
     current_request_id,
+    current_tenant_id,
     try_defer,
 )
 from veriditi_common.security import INTERNAL_TOKEN_HEADER
@@ -141,6 +142,9 @@ class AuditEvent(BaseModel):
     # Modelo de produtor: o #5 valida a entrada com request_id obrigatório (nulo explícito),
     # senão um corpo sem a chave herdaria o request_id do próprio POST /internal/events
     request_id: UUID | None = Field(default_factory=_request_id_from_context)
+    # Em qual tenant a ação aconteceu (actor_id diz quem agiu). Sem valor, herda o tenant ativo da
+    # requisição; o produtor que age sobre OUTRO tenant (ex.: organização) passa o seu explícito
+    tenant_id: int | None = Field(default_factory=current_tenant_id, ge=1, le=2**63 - 1)
     resource_type: str | None = Field(default=None, min_length=1, max_length=40)
     resource_id: str | None = Field(default=None, min_length=1, max_length=64)
     metadata: dict[str, JsonValue] = Field(default_factory=dict)

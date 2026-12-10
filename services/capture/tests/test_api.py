@@ -40,7 +40,11 @@ async def test_request_debits_saves_queued_and_enqueues(
     assert body["title"] == "Publicação ofensiva"
     assert body["notes"] == "print do post"
     assert credits.debits == {body["id"]: 1}
+    # Conta pessoal: o tenant do contexto é o usuário
+    assert credits.debit_tenants == {body["id"]: 7}
+    assert credits.debit_actors == {body["id"]: 7}
     assert queue.jobs == [(body["id"], "u7@x.com")]
+    assert body["created_by_user_id"] == 7
     [event] = [e for e in audit.events if e.action == "capture.capture.requested"]
     assert event.actor_id == 7
     assert event.metadata == {"type": "screenshot", "credits": 1}
@@ -49,6 +53,21 @@ async def test_request_debits_saves_queued_and_enqueues(
         "/captures", json=_body(type="video"), headers=_user(key="chave-0002")
     )
     assert video.json()["credits_charged"] == 3
+
+
+async def test_request_in_an_organization_debits_its_wallet_as_the_member(
+    client: AsyncClient, credits: Any, queue: Any
+) -> None:
+    org = 10**15 + 3
+    headers = {**_user(9), "X-Tenant-Id": str(org), "X-Tenant-Role": "member"}
+
+    res = await client.post("/captures", json=_body(), headers=headers)
+
+    assert res.status_code == 202, res.text
+    capture_id = res.json()["id"]
+    assert credits.debit_tenants == {capture_id: org}
+    assert credits.debit_actors == {capture_id: 9}
+    assert res.json()["created_by_user_id"] == 9
 
 
 async def test_same_key_returns_the_same_capture_without_charging_again(
@@ -151,6 +170,73 @@ async def test_list_and_get_are_only_mine(client: AsyncClient, clock: Any) -> No
     assert stranger.status_code == 404
     assert stranger.json()["detail"]["code"] == "capture_not_found"
     assert (await client.get("/captures?cursor=lixo", headers=_user())).status_code == 422
+
+
+ORG = 10**15 + 3
+
+
+def _in_org(user_id: int, key: str | None = None, role: str = "member") -> dict[str, str]:
+    """O que o gateway injeta com o contexto da organização ativo (#105, #106)"""
+    return {**_user(user_id, key), "X-Tenant-Id": str(ORG), "X-Tenant-Role": role}
+
+
+async def test_members_see_every_capture_of_the_organization(
+    client: AsyncClient, clock: Any
+) -> None:
+    """RF26: a captura é do tenant; outro membro lista e abre, e sabe quem pediu"""
+    by_ana = await client.post(
+        "/captures", json=_body(), headers=_in_org(7, "chave-ana-01", "admin")
+    )
+    clock.advance(minutes=1)
+    by_bruno = await client.post("/captures", json=_body(), headers=_in_org(9, "chave-bruno-01"))
+    # A captura pessoal da Ana não aparece no contexto da organização, e vice-versa
+    personal = await client.post("/captures", json=_body(), headers=_user(7, "chave-pessoal-01"))
+
+    listed = (await client.get("/captures", headers=_in_org(9))).json()["items"]
+    assert [(c["id"], c["created_by_user_id"]) for c in listed] == [
+        (by_bruno.json()["id"], 9),
+        (by_ana.json()["id"], 7),
+    ]
+    opened = await client.get(f"/captures/{by_ana.json()['id']}", headers=_in_org(9))
+    assert opened.status_code == 200
+    mine = (await client.get("/captures", headers=_user(7))).json()["items"]
+    assert [c["id"] for c in mine] == [personal.json()["id"]]
+
+
+async def test_capture_of_another_tenant_is_404_on_every_route(client: AsyncClient) -> None:
+    """IDOR: o id da captura da organização não abre na conta pessoal de quem é membro, nem em
+    outra organização; a resposta é igual à de um id inexistente"""
+    created = await client.post(
+        "/captures", json=_body(), headers=_in_org(7, "chave-org-001", "admin")
+    )
+    capture_id = created.json()["id"]
+    other_org = {**_user(7), "X-Tenant-Id": str(ORG + 1), "X-Tenant-Role": "admin"}
+
+    for headers in (_user(7), _user(8), other_org):
+        res = await client.get(f"/captures/{capture_id}", headers=headers)
+        assert (res.status_code, res.json()["detail"]["code"]) == (404, "capture_not_found")
+        assert (await client.get("/captures", headers=headers)).json()["items"] == []
+
+
+async def test_same_idempotency_key_in_two_tenants_are_two_captures(
+    client: AsyncClient, credits: Any
+) -> None:
+    """A UNIQUE é (tenant_id, idempotency_key): a chave da conta pessoal não colide com a da
+    organização, e cada uma debita a sua carteira"""
+    personal = await client.post("/captures", json=_body(), headers=_user(7, "mesma-chave"))
+    in_org = await client.post("/captures", json=_body(), headers=_in_org(7, "mesma-chave"))
+
+    assert (personal.status_code, in_org.status_code) == (202, 202)
+    assert personal.json()["id"] != in_org.json()["id"]
+    assert credits.debit_tenants == {personal.json()["id"]: 7, in_org.json()["id"]: ORG}
+
+
+async def test_captures_need_the_tenant_context(client: AsyncClient) -> None:
+    """Sem o tenant do gateway, nada de captura (o serviço não adivinha o contexto)"""
+    headers = _user(7, "chave-sem-tenant")
+    del headers["X-Tenant-Id"]
+    assert (await client.post("/captures", json=_body(), headers=headers)).status_code == 401
+    assert (await client.get("/captures", headers=headers)).status_code == 401
 
 
 async def test_prices_and_session(client: AsyncClient) -> None:

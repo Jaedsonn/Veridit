@@ -183,6 +183,8 @@ async def test_create_makes_the_creator_admin(
         str(org),
         {},
     )
+    # O tenant do evento é a organização nova, não o tenant pessoal ativo de quem criou (#110)
+    assert event.tenant_id == org
 
 
 async def test_list_returns_only_my_organizations_with_my_role(
@@ -228,6 +230,8 @@ async def test_duplicate_cnpj_is_409_and_leaves_no_orphan_tenant(
     assert _events(audit) == [
         ("auth.organization.created", "failure", team.carla, {"reason": "cnpj_taken"})
     ]
+    # Sem organização: herda o tenant ativo do ator (o pessoal)
+    assert [e.tenant_id for e in audit.events] == [team.carla]
 
 
 async def test_invalid_cnpj_is_422(client: AsyncClient, db: Database) -> None:
@@ -359,6 +363,8 @@ async def test_outsider_gets_the_same_404_as_a_missing_organization(
         == [("auth.organization.access_denied", "failure", team.carla, {"reason": "not_member"})]
         * 12
     )
+    # Quem não é membro não grava na trilha da organização alheia: herda o tenant pessoal dele
+    assert {e.tenant_id for e in audit.events} == {team.carla}
 
 
 async def test_own_personal_tenant_is_409(

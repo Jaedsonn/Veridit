@@ -29,7 +29,11 @@ class CaptureMetadataIn(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     capture_id: uuid.UUID
-    user_id: int = Field(gt=0, le=2**63 - 1)
+    tenant_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    created_by_user_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    # Formato anterior à #109 (worker de captura antigo durante o deploy): só a conta pessoal,
+    # em que o tenant é o próprio usuário
+    user_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
     url: HttpUrl
     started_at: AwareDatetime
     finished_at: AwareDatetime
@@ -45,6 +49,12 @@ class CaptureMetadataIn(BaseModel):
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
+        if self.user_id is not None:
+            if self.tenant_id is not None or self.created_by_user_id is not None:
+                raise ValueError("user_id é o formato antigo; não misture com tenant_id")
+            self.tenant_id = self.created_by_user_id = self.user_id
+        if self.tenant_id is None or self.created_by_user_id is None:
+            raise ValueError("tenant_id e created_by_user_id são obrigatórios")
         if self.finished_at < self.started_at:
             raise ValueError("finished_at antes de started_at")
         if len(str(self.url)) > 2048:
@@ -53,10 +63,16 @@ class CaptureMetadataIn(BaseModel):
             raise ValueError("details acima de 64 KiB")
         return self
 
+    @staticmethod
+    def _required(value: int | None) -> int:
+        assert value is not None  # o validador já garantiu
+        return value
+
     def to_domain(self) -> CaptureMetadata:
         return CaptureMetadata(
             capture_id=self.capture_id,
-            user_id=self.user_id,
+            tenant_id=self._required(self.tenant_id),
+            created_by_user_id=self._required(self.created_by_user_id),
             url=str(self.url),
             started_at=self.started_at,
             finished_at=self.finished_at,
@@ -118,6 +134,8 @@ class EvidenceSummaryOut(BaseModel):
     kinds: list[EvidenceKind]
     manifest_sha256: str
     created_at: datetime
+    # Quem pediu: a lista do tenant mistura provas de todos os membros (#109)
+    created_by_user_id: int
 
     @classmethod
     def of(cls, evidence: Evidence) -> "EvidenceSummaryOut":
@@ -131,6 +149,7 @@ class EvidenceSummaryOut(BaseModel):
             kinds=[f.kind for f in evidence.files if f.kind is not EvidenceKind.MANIFEST],
             manifest_sha256=evidence.manifest_sha256,
             created_at=evidence.created_at,
+            created_by_user_id=evidence.created_by_user_id,
         )
 
 
@@ -145,11 +164,13 @@ class EvidenceDetailOut(EvidenceSummaryOut):
     retention_until: datetime
     images: int
     videos: int
-    owner_email: str
+    # E-mail de quem pediu a captura, só quando quem vê é o próprio autor: o storage não conhece
+    # o e-mail dos outros membros do tenant (#109). O autor está em `created_by_user_id`
+    owner_email: str | None
     files: list[StoredFileOut]
 
     @classmethod
-    def detail(cls, evidence: Evidence, owner_email: str) -> "EvidenceDetailOut":
+    def detail(cls, evidence: Evidence, owner_email: str | None) -> "EvidenceDetailOut":
         summary = EvidenceSummaryOut.of(evidence)
         return cls(
             **summary.model_dump(),

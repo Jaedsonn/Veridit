@@ -7,6 +7,11 @@ primeiro id quebrado. O 1º evento encadeia no GENESIS.
 O JSON canônico usa os valores como voltam do banco: datas em UTC com microssegundos e os
 números com ponto flutuante em 15 dígitos significativos, porque o JSON do MySQL devolve o
 double com 16 e uma cadeia sã não pode quebrar por arredondamento.
+
+`tenant_id` (#110) entra no JSON SOMENTE quando não é nulo: a chave é omitida quando nulo. Assim
+os eventos gravados antes da coluna (e os sem tenant) mantêm o mesmo JSON, e portanto o mesmo
+hash, e continuam verificando; já colocar, tirar ou trocar o tenant de um evento muda o JSON e
+quebra o hash dele. (Gravar `"tenant_id": null` mudaria o hash de toda a trilha antiga.)
 """
 
 import hashlib
@@ -48,9 +53,10 @@ def canonical_event(
     resource_type: str | None,
     resource_id: str | None,
     metadata: dict[str, Any] | None,
+    tenant_id: int | None = None,
 ) -> bytes:
     """Sem o id: ele só existe depois do INSERT, e a ordem já fica presa pelo prev_hash"""
-    document = {
+    document: dict[str, Any] = {
         "event_id": str(event_id),
         "occurred_at": _instant(occurred_at),
         "received_at": _instant(received_at),
@@ -64,6 +70,8 @@ def canonical_event(
         "resource_id": resource_id,
         "metadata": _stable(metadata or {}),
     }
+    if tenant_id is not None:
+        document["tenant_id"] = tenant_id
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
 
 

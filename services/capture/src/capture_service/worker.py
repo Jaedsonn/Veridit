@@ -57,7 +57,12 @@ async def shutdown(ctx: dict[str, Any]) -> None:
     await ctx["db"].dispose()
 
 
-async def process_capture(ctx: dict[str, Any], capture_id: str, notify_email: str | None) -> None:
+async def process_capture(
+    ctx: dict[str, Any],
+    capture_id: str,
+    notify_email: str | None,
+) -> None:
+    """O job leva só o id: o tenant e o autor estão na linha da captura (#109)"""
     db: Database = ctx["db"]
     async for session in db.session():
         use_case = ProcessCapture(

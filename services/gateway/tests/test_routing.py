@@ -4,6 +4,7 @@ from starlette.exceptions import HTTPException
 from gateway_service.domain import RateLimit, Route, Upstream
 from gateway_service.routes import (
     CAPTURE_LIMIT,
+    CONTEXT_LIMIT,
     FORGOT_EMAIL_LIMIT,
     FORGOT_IP_LIMIT,
     LOGIN_LIMIT,
@@ -113,6 +114,7 @@ def test_public_and_protected_routes() -> None:
 
     assert protected == {
         "/api/auth/logout",
+        "/api/auth/context",
         "/api/me",
         "/api/me/password",
         "/api/me/oab-registrations",
@@ -121,6 +123,7 @@ def test_public_and_protected_routes() -> None:
         "/api/orders",
         "/api/credits",
         "/api/audit/me",
+        "/api/audit/tenant",
         "/api/evidences",
         "/api/captures",
         "/api/organizations",
@@ -133,9 +136,10 @@ def test_table_does_not_reach_internal_services() -> None:
         assert "notification" not in route.path
         assert "monitoring" not in route.path
         assert "internal" not in route.upstream_path
-    # Do monitoring, só o histórico do próprio usuário e com sessão
+    # Do monitoring, só o histórico do usuário e a trilha do tenant, ambos com sessão
     assert [(r.path, r.public) for r in ROUTES if r.upstream == "monitoring"] == [
-        ("/api/audit/me", False)
+        ("/api/audit/me", False),
+        ("/api/audit/tenant", False),
     ]
 
 
@@ -290,6 +294,15 @@ def test_organization_routes_reach_auth(
     assert match.route.rate_limits == limits
 
 
+def test_context_switch_reaches_auth_with_session_and_limit(table: RouteTable) -> None:
+    match = table.match("POST", "/api/auth/context")
+
+    assert (match.route.upstream, match.route.public) == ("auth", False)
+    assert match.upstream_path == "/auth/context"
+    assert match.route.rate_limits == (CONTEXT_LIMIT,)
+    assert _status(table, "GET", "/api/auth/context") == 405
+
+
 @pytest.mark.parametrize("path", ["/api/organizations", "/api/organizations/1/members/2"])
 def test_organizations_do_not_accept_put(table: RouteTable, path: str) -> None:
     with pytest.raises(HTTPException) as exc:
@@ -301,5 +314,3 @@ def test_organizations_do_not_accept_put(table: RouteTable, path: str) -> None:
 
 def test_organizations_prefix_stops_at_the_segment(table: RouteTable) -> None:
     assert _status(table, "GET", "/api/organizationsx") == 404
-    # O endpoint ainda não existe no auth (#105)
-    assert _status(table, "POST", "/api/auth/context") == 404

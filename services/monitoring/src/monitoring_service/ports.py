@@ -42,3 +42,9 @@ class AuditEventRepository(Protocol):
     ) -> list[StoredAuditEvent]:
         """Mais recentes primeiro (id decrescente), só com id menor que before_id"""
         ...
+
+    async def recent_for_tenant(
+        self, tenant_id: int, *, before_id: int | None, action: str | None, limit: int
+    ) -> list[StoredAuditEvent]:
+        """Trilha do tenant (#110), no mesmo formato de recent_for_actor"""
+        ...

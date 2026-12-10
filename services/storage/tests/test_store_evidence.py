@@ -17,7 +17,8 @@ from veriditi_common.db import Database
 AT = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 CAPTURE = CaptureMetadata(
     capture_id=uuid.UUID("0b1f5e8a-6f53-4c55-9d43-1d2b9a6c7e10"),
-    user_id=7,
+    tenant_id=7,
+    created_by_user_id=7,
     url="https://exemplo.com.br/",
     started_at=AT,
     finished_at=AT,

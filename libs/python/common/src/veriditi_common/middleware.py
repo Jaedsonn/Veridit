@@ -6,6 +6,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from typing import Any, Final
 
 import structlog
@@ -36,6 +37,19 @@ class _DeferredQueue:
 
 
 log = get_logger(__name__)
+
+# Tenant ativo da requisição (preenchido pelo get_current_user, #110). Fica aqui, ao lado do
+# request_id, porque audit.py e security.py já importam este módulo e o inverso seria circular
+_current_tenant_id: ContextVar[int | None] = ContextVar("veriditi_tenant_id", default=None)
+
+
+def current_tenant_id() -> int | None:
+    return _current_tenant_id.get()
+
+
+def set_current_tenant_id(tenant_id: int | None) -> None:
+    """Só vale até o fim da requisição: o RequestContextMiddleware restaura o valor de antes"""
+    _current_tenant_id.set(tenant_id)
 
 
 def _request_id_from(headers: Headers) -> str:
@@ -133,6 +147,8 @@ class RequestContextMiddleware:
             if message["type"] == "http.response.body" and not message.get("more_body", False):
                 finished_at = time.perf_counter()
 
+        # Mesmo task servindo duas requisições (testes, keep-alive) nunca herda o tenant da anterior
+        tenant_token = _current_tenant_id.set(None)
         with structlog.contextvars.bound_contextvars(request_id=rid):
             try:
                 await self.app(scope, receive, send_with_request_id)
@@ -161,7 +177,10 @@ class RequestContextMiddleware:
                     "request_finished",
                     **extra,
                 )
-                await _run_deferred(pending)
+                try:
+                    await _run_deferred(pending)
+                finally:
+                    _current_tenant_id.reset(tenant_token)
 
 
 def current_request_id() -> str | None:

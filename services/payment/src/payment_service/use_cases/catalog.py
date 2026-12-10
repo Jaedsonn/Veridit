@@ -1,4 +1,4 @@
-"""Catálogo da D2 e carteira: consultas sem efeito colateral"""
+"""Catálogo da D2 (global) e carteira do tenant: consultas sem efeito colateral"""
 
 from typing import Final
 
@@ -20,8 +20,8 @@ class GetBalance:
     def __init__(self, wallets: WalletRepository) -> None:
         self._wallets = wallets
 
-    async def execute(self, user_id: int) -> int:
-        return await self._wallets.balance(user_id)
+    async def execute(self, tenant_id: int) -> int:
+        return await self._wallets.balance(tenant_id)
 
 
 class GetStatement:
@@ -29,6 +29,6 @@ class GetStatement:
         self._wallets = wallets
 
     async def execute(
-        self, user_id: int, *, limit: int = STATEMENT_LIMIT, before_id: int | None = None
+        self, tenant_id: int, *, limit: int = STATEMENT_LIMIT, before_id: int | None = None
     ) -> list[LedgerEntry]:
-        return await self._wallets.statement(user_id, limit=limit, before_id=before_id)
+        return await self._wallets.statement(tenant_id, limit=limit, before_id=before_id)

@@ -1,7 +1,7 @@
 """Rotas de organizações e membros (#104, RF23); o gateway as expõe em /api/organizations (#106)
 
-O papel do ator é lido no banco, na organização do caminho: o tenant ativo do token ainda é a
-conta pessoal até a #105.
+O papel do ator é lido no banco, na organização do caminho, e não do tenant ativo do token: ele
+pode ser outro e estar até 900 s atrás.
 """
 
 from typing import Annotated

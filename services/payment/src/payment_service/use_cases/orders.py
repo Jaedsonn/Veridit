@@ -35,13 +35,30 @@ log = get_logger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class Actor:
+    """Quem pede (o usuário do gateway) e em qual tenant: o pedido e os créditos são do tenant"""
+
     user_id: int
+    tenant_id: int
+    ip: str | None
+
+    @property
+    def origin(self) -> "Origin":
+        return Origin(tenant_id=self.tenant_id, actor_id=self.user_id, ip=self.ip)
+
+
+@dataclass(frozen=True, slots=True)
+class Origin:
+    """De onde vem a ação, para a auditoria. O tenant é sempre explícito: a confirmação do PIX
+    chega sem usuário nem contexto (`actor_id` None = sistema) e herdaria o tenant errado"""
+
+    tenant_id: int
+    actor_id: int | None
     ip: str | None
 
 
 async def _audit(
     audit: AuditLogger,
-    actor: Actor,
+    origin: Origin,
     action: str,
     *,
     resource_type: str,
@@ -54,8 +71,9 @@ async def _audit(
             service="payment",
             action=action,
             outcome=outcome,
-            actor_id=actor.user_id,
-            actor_ip=ipaddress.ip_address(actor.ip) if actor.ip else None,
+            actor_id=origin.actor_id,
+            actor_ip=ipaddress.ip_address(origin.ip) if origin.ip else None,
+            tenant_id=origin.tenant_id,
             resource_type=resource_type,
             resource_id=resource_id,
             metadata=dict(metadata or {}),
@@ -72,27 +90,27 @@ def _order_metadata(order: Order) -> dict[str, str | int]:
     }
 
 
-async def _load_owned(uow: UnitOfWork, actor: Actor, order_id: uuid.UUID) -> Order:
-    """Pedido de outra pessoa é 404, sem revelar que existe (IDOR)"""
-    order = await uow.orders.get(order_id)
-    if order is None or order.user_id != actor.user_id:
+async def _load(uow: UnitOfWork, tenant_id: int, order_id: uuid.UUID) -> Order:
+    """Pedido de outro tenant é 404, sem revelar que existe (IDOR): a consulta já leva o tenant"""
+    order = await uow.orders.get(tenant_id, order_id)
+    if order is None:
         raise OrderNotFoundError()
     return order
 
 
 async def _expire_if_overdue(
-    uow: UnitOfWork, audit: AuditLogger, clock: Clock, actor: Actor, order: Order
+    uow: UnitOfWork, audit: AuditLogger, clock: Clock, origin: Origin, order: Order
 ) -> Order:
     """Expiração preguiçosa: quem lê o pedido vencido o marca, sem job"""
     if not order.is_overdue(clock()):
         return order
     if await uow.orders.transition(
-        order.id, from_status=OrderStatus.PENDING, to_status=OrderStatus.EXPIRED
+        order.tenant_id, order.id, from_status=OrderStatus.PENDING, to_status=OrderStatus.EXPIRED
     ):
         await uow.commit()
         await _audit(
             audit,
-            actor,
+            origin,
             "payment.order.expired",
             resource_type="order",
             resource_id=str(order.id),
@@ -100,7 +118,7 @@ async def _expire_if_overdue(
         )
     else:
         await uow.rollback()
-    return await _load_owned(uow, actor, order.id)
+    return await _load(uow, order.tenant_id, order.id)
 
 
 class CreateOrder:
@@ -120,7 +138,7 @@ class CreateOrder:
         self._ttl = timedelta(minutes=ttl_minutes)
 
     async def _replay(self, actor: Actor, key: str, package_code: str) -> Order | None:
-        existing = await self._uow.orders.get_by_idempotency_key(actor.user_id, key)
+        existing = await self._uow.orders.get_by_idempotency_key(actor.tenant_id, key)
         if existing is None:
             return None
         if existing.package_code != package_code:
@@ -142,6 +160,7 @@ class CreateOrder:
         try:
             order = await self._uow.orders.add(
                 order_id=order_id,
+                tenant_id=actor.tenant_id,
                 user_id=actor.user_id,
                 package=package,
                 provider=self._provider.name,
@@ -169,12 +188,15 @@ class CreateOrder:
         except ProviderError as exc:
             log.error("payment_provider_failed", order_id=str(order.id), error=str(exc))
             await self._uow.orders.transition(
-                order.id, from_status=OrderStatus.PENDING, to_status=OrderStatus.FAILED
+                actor.tenant_id,
+                order.id,
+                from_status=OrderStatus.PENDING,
+                to_status=OrderStatus.FAILED,
             )
             await self._uow.commit()
             await _audit(
                 self._audit,
-                actor,
+                actor.origin,
                 "payment.order.failed",
                 outcome=AuditOutcome.FAILURE,
                 resource_type="order",
@@ -183,17 +205,17 @@ class CreateOrder:
             )
             raise ProviderUnavailableError() from exc
 
-        await self._uow.orders.attach_charge(order.id, charge)
+        await self._uow.orders.attach_charge(actor.tenant_id, order.id, charge)
         await self._uow.commit()
         await _audit(
             self._audit,
-            actor,
+            actor.origin,
             "payment.order.created",
             resource_type="order",
             resource_id=str(order.id),
             metadata=_order_metadata(order),
         )
-        return await _load_owned(self._uow, actor, order.id), True
+        return await _load(self._uow, actor.tenant_id, order.id), True
 
 
 class GetOrder:
@@ -203,8 +225,8 @@ class GetOrder:
         self._clock = clock
 
     async def execute(self, actor: Actor, order_id: uuid.UUID) -> Order:
-        order = await _load_owned(self._uow, actor, order_id)
-        return await _expire_if_overdue(self._uow, self._audit, self._clock, actor, order)
+        order = await _load(self._uow, actor.tenant_id, order_id)
+        return await _expire_if_overdue(self._uow, self._audit, self._clock, actor.origin, order)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +238,10 @@ class Confirmation:
 
 class ConfirmPayment:
     """Pedido pago e créditos lançados na mesma transação, uma vez só (#73).
+
+    Os créditos vão para a carteira do tenant do pedido (`order.tenant_id`): a da organização
+    quando o admin comprou no contexto dela, nunca a pessoal de quem comprou. O ledger guarda o
+    comprador como `actor_user_id`, o mesmo para quem quer que confirme.
 
     Só quem de fato creditou manda o comprovante (REQ07): uma confirmação repetida
     ou concorrente não reenvia o e-mail.
@@ -229,24 +255,45 @@ class ConfirmPayment:
         self._clock = clock
         self._notifier = notifier
 
-    async def _already_paid(self, actor: Actor, order_id: uuid.UUID) -> Confirmation:
-        order = await _load_owned(self._uow, actor, order_id)
+    async def execute(self, actor: Actor, order_id: uuid.UUID, *, source: str) -> Confirmation:
+        """Confirmação com usuário (sandbox): só enxerga pedidos do tenant ativo"""
+        return await self._confirm(actor.origin, order_id, source=source)
+
+    async def execute_by_provider_payment_id(
+        self, provider_payment_id: str, *, source: str
+    ) -> Confirmation:
+        """Confirmação do provedor (webhook do PIX, #23), sem usuário nem tenant no pedido HTTP.
+
+        O tenant vem da própria linha do pedido, achada pelo id do provedor (varre as 8
+        partições; o spike da #101 não mediu diferença no volume previsto, então não há tabela
+        de roteamento). O evento de auditoria leva esse tenant explícito e nenhum ator.
+        """
+        located = await self._uow.orders.locate_by_provider_payment_id(provider_payment_id)
+        if located is None:
+            raise OrderNotFoundError()
+        origin = Origin(tenant_id=located.tenant_id, actor_id=None, ip=None)
+        return await self._confirm(origin, located.order_id, source=source)
+
+    async def _already_paid(self, tenant_id: int, order_id: uuid.UUID) -> Confirmation:
+        order = await _load(self._uow, tenant_id, order_id)
         if order.status is not OrderStatus.PAID:
             raise OrderNotPayableError()
-        balance = await self._uow.wallets.balance(actor.user_id)
+        balance = await self._uow.wallets.balance(tenant_id)
         return Confirmation(order=order, balance=balance, credited_now=False)
 
-    async def execute(self, actor: Actor, order_id: uuid.UUID, *, source: str) -> Confirmation:
-        order = await _load_owned(self._uow, actor, order_id)
+    async def _confirm(self, origin: Origin, order_id: uuid.UUID, *, source: str) -> Confirmation:
+        tenant_id = origin.tenant_id
+        order = await _load(self._uow, tenant_id, order_id)
         if order.status is OrderStatus.PAID:
-            return await self._already_paid(actor, order_id)
-        order = await _expire_if_overdue(self._uow, self._audit, self._clock, actor, order)
+            return await self._already_paid(tenant_id, order_id)
+        order = await _expire_if_overdue(self._uow, self._audit, self._clock, origin, order)
         if order.status is not OrderStatus.PENDING:
             raise OrderNotPayableError()
 
-        await self._uow.wallets.ensure(actor.user_id)
+        await self._uow.wallets.ensure(tenant_id)
         paid_at = self._clock()
         paid = await self._uow.orders.transition(
+            tenant_id,
             order.id,
             from_status=OrderStatus.PENDING,
             to_status=OrderStatus.PAID,
@@ -255,21 +302,22 @@ class ConfirmPayment:
         if not paid:
             # Outra confirmação chegou antes e já creditou
             await self._uow.rollback()
-            return await self._already_paid(actor, order_id)
+            return await self._already_paid(tenant_id, order_id)
         try:
             entry = await self._uow.wallets.credit(
-                actor.user_id,
+                tenant_id,
                 order.credits,
+                actor_user_id=order.user_id,
                 reason=LedgerReason.PURCHASE,
                 reference_id=str(order.id),
             )
         except DuplicateLedgerEntryError:
-            return await self._already_paid(actor, order_id)
+            return await self._already_paid(tenant_id, order_id)
         await self._uow.commit()
 
         await _audit(
             self._audit,
-            actor,
+            origin,
             "payment.order.paid",
             resource_type="order",
             resource_id=str(order.id),
@@ -277,10 +325,10 @@ class ConfirmPayment:
         )
         await _audit(
             self._audit,
-            actor,
+            origin,
             "payment.credits.credited",
             resource_type="wallet",
-            resource_id=str(actor.user_id),
+            resource_id=str(tenant_id),
             metadata={
                 "delta": entry.delta,
                 "balance_after": entry.balance_after,
@@ -305,7 +353,7 @@ class ConfirmPayment:
             )
         )
         return Confirmation(
-            order=await _load_owned(self._uow, actor, order.id),
+            order=await _load(self._uow, tenant_id, order.id),
             balance=entry.balance_after,
             credited_now=True,
         )

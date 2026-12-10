@@ -26,13 +26,14 @@ def _is_duplicate_key(exc: IntegrityError) -> bool:
     args: tuple[object, ...] = getattr(exc.orig, "args", ())
     if len(args) >= 2 and args[0] == MYSQL_DUPLICATE_ENTRY:
         return IDEMPOTENCY_UNIQUE in str(args[1])
-    return "captures.user_id, captures.idempotency_key" in str(exc.orig)
+    return "captures.tenant_id, captures.idempotency_key" in str(exc.orig)
 
 
 def _to_domain(r: CaptureRecord) -> Capture:
     return Capture(
         id=r.id,
-        user_id=r.user_id,
+        tenant_id=r.tenant_id,
+        created_by_user_id=r.created_by_user_id,
         type=r.type,
         title=r.title,
         url=r.url,
@@ -59,7 +60,8 @@ class SqlAlchemyCaptureRepository:
         self._session.add(
             CaptureRecord(
                 id=capture.id,
-                user_id=capture.user_id,
+                tenant_id=capture.tenant_id,
+                created_by_user_id=capture.created_by_user_id,
                 type=capture.type,
                 device=capture.device,
                 duration_seconds=capture.duration_seconds,
@@ -81,21 +83,35 @@ class SqlAlchemyCaptureRepository:
                 raise DuplicateCaptureError() from exc
             raise
 
-    async def get(self, capture_id: uuid.UUID) -> Capture | None:
-        record = await self._session.get(CaptureRecord, capture_id, populate_existing=True)
+    async def get(self, tenant_id: int, capture_id: uuid.UUID) -> Capture | None:
+        record = await self._session.get(
+            CaptureRecord, (tenant_id, capture_id), populate_existing=True
+        )
         return _to_domain(record) if record is not None else None
 
-    async def get_by_idempotency_key(self, user_id: int, key: str) -> Capture | None:
-        stmt = select(CaptureRecord).where(
-            CaptureRecord.user_id == user_id, CaptureRecord.idempotency_key == key
+    async def get_any(self, capture_id: uuid.UUID) -> Capture | None:
+        # ix_captures_id: uma sonda por partição (o worker não sabe o tenant de jobs antigos)
+        stmt = (
+            select(CaptureRecord)
+            .where(CaptureRecord.id == capture_id)
+            .execution_options(populate_existing=True)
         )
         record = await self._session.scalar(stmt)
         return _to_domain(record) if record is not None else None
 
-    async def list_for_user(self, user_id: int, *, cursor: str | None, limit: int) -> CapturePage:
+    async def get_by_idempotency_key(self, tenant_id: int, key: str) -> Capture | None:
+        stmt = select(CaptureRecord).where(
+            CaptureRecord.tenant_id == tenant_id, CaptureRecord.idempotency_key == key
+        )
+        record = await self._session.scalar(stmt)
+        return _to_domain(record) if record is not None else None
+
+    async def list_for_tenant(
+        self, tenant_id: int, *, cursor: str | None, limit: int
+    ) -> CapturePage:
         stmt = (
             select(CaptureRecord)
-            .where(CaptureRecord.user_id == user_id)
+            .where(CaptureRecord.tenant_id == tenant_id)
             .order_by(CaptureRecord.requested_at.desc(), CaptureRecord.id.desc())
             .limit(limit + 1)
         )
@@ -114,6 +130,7 @@ class SqlAlchemyCaptureRepository:
 
     async def transition(
         self,
+        tenant_id: int,
         capture_id: uuid.UUID,
         *,
         from_statuses: tuple[CaptureStatus, ...],
@@ -141,7 +158,11 @@ class SqlAlchemyCaptureRepository:
             values["error_code"] = error_code
         stmt = (
             update(CaptureRecord)
-            .where(CaptureRecord.id == capture_id, CaptureRecord.status.in_(from_statuses))
+            .where(
+                CaptureRecord.tenant_id == tenant_id,
+                CaptureRecord.id == capture_id,
+                CaptureRecord.status.in_(from_statuses),
+            )
             .values(**values)
         )
         result = await self._session.execute(stmt)

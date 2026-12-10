@@ -358,6 +358,13 @@ class ForbiddenError(DomainError):
         )
 
 
+class NotAMemberError(DomainError):
+    """Troca de contexto para tenant alheio ou inexistente (`403`, a mesma resposta)"""
+
+    def __init__(self) -> None:
+        super().__init__(code="not_a_member", message="Você não é membro desta organização.")
+
+
 class TransientConflictError(DomainError):
     """Conflito passageiro no banco (deadlock): a unidade inteira pode ser repetida (`503`)"""
 

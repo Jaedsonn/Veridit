@@ -88,36 +88,59 @@ async def test_credits_client_maps_payment_answers() -> None:
         debit = mock.post("http://payment.test/internal/credits/debit")
 
         debit.respond(200, json={})
-        await credits.debit(user_id=7, amount=1, reference_id="c1", notify_email="a@x.com")
+        await credits.debit(
+            tenant_id=10**15 + 3,
+            actor_user_id=7,
+            amount=1,
+            reference_id="c1",
+            notify_email="a@x.com",
+        )
         sent = json.loads(debit.calls.last.request.content)
-        assert sent == {"user_id": 7, "amount": 1, "reference_id": "c1", "notify_email": "a@x.com"}
+        assert sent == {
+            "tenant_id": 10**15 + 3,
+            "actor_user_id": 7,
+            "amount": 1,
+            "reference_id": "c1",
+            "notify_email": "a@x.com",
+        }
         assert debit.calls.last.request.headers["X-Internal-Token"] == TOKEN.get_secret_value()
 
         debit.respond(402, json={"detail": {"code": "insufficient_credits"}})
         with pytest.raises(InsufficientCreditsError):
-            await credits.debit(user_id=7, amount=1, reference_id="c2", notify_email=None)
+            await credits.debit(
+                tenant_id=7, actor_user_id=7, amount=1, reference_id="c2", notify_email=None
+            )
         debit.respond(500)
         with pytest.raises(DependencyUnavailableError):
-            await credits.debit(user_id=7, amount=1, reference_id="c3", notify_email=None)
+            await credits.debit(
+                tenant_id=7, actor_user_id=7, amount=1, reference_id="c3", notify_email=None
+            )
         debit.mock(side_effect=httpx.ConnectError("fora"))
         with pytest.raises(DependencyUnavailableError):
-            await credits.debit(user_id=7, amount=1, reference_id="c4", notify_email=None)
+            await credits.debit(
+                tenant_id=7, actor_user_id=7, amount=1, reference_id="c4", notify_email=None
+            )
 
         refund = mock.post("http://payment.test/internal/credits/refund")
         refund.respond(200, json={})
-        assert await credits.refund(reference_id="c1") is True
+        assert await credits.refund(tenant_id=10**15 + 3, reference_id="c1") is True
+        assert json.loads(refund.calls.last.request.content) == {
+            "tenant_id": 10**15 + 3,
+            "reference_id": "c1",
+        }
         refund.respond(404)
-        assert await credits.refund(reference_id="c9") is False
+        assert await credits.refund(tenant_id=7, reference_id="c9") is False
         refund.respond(503)
-        assert await credits.refund(reference_id="c1") is False
+        assert await credits.refund(tenant_id=7, reference_id="c1") is False
         refund.mock(side_effect=httpx.ConnectError("fora"))
-        assert await credits.refund(reference_id="c1") is False
+        assert await credits.refund(tenant_id=7, reference_id="c1") is False
 
 
 def _capture() -> Capture:
     return Capture(
         id=uuid.uuid4(),
-        user_id=7,
+        tenant_id=7,
+        created_by_user_id=7,
         type=CaptureType.SCREENSHOT,
         title="Post",
         url="https://exemplo.com.br/",
@@ -187,6 +210,7 @@ async def test_arq_queue_uses_the_capture_id_as_job_id() -> None:
 
     await ArqCaptureQueue(redis).enqueue(capture_id, notify_email="a@x.com")  # type: ignore[arg-type]
 
+    # Só o id e o e-mail: o tenant está na linha da captura (#109)
     assert redis.calls == [
         (
             (JOB_FUNCTION, str(capture_id), "a@x.com"),

@@ -51,7 +51,7 @@ Nenhuma ADR de desvio pode ser marcada como **Aceita** sem o registro do aceite.
 | [024](0024-cifragem-do-cpf.md) | Cifragem do CPF com AES-GCM e índice HMAC | Aceita | 002, 022 | Em uso: `users.cpf_enc` e `users.cpf_hmac` | #60 |
 | [025](0025-provedor-pix-sandbox-e-faturamento.md) | Provedor PIX sandbox e dados de faturamento sem CPF em claro | Aceita | 013, 024 | Em uso: `SandboxPixProvider` e `orders.billing_cpf_masked` | #22 |
 | [026](0026-bancos-de-dados-com-organizacoes.md) | Bancos de dados com organizações e papéis | Aceita (aceite não registrado) | 010, 020 | Planejada | #98, #100, #102–#112 |
-| [027](0027-adicao-organizacoes-banco-de-dados.md) | Adição das organizações no banco de dados (tenant por partição) | Aceita (aceite não registrado) | 020, 026 | Planejada; limitação conhecida da exigência 3 | #100, #101, #113 |
+| [027](0027-adicao-organizacoes-banco-de-dados.md) | Adição das organizações no banco de dados (tenant por partição) | Aceita (aceite não registrado) | 020, 026 | Planejada; esquema `HASH(tenant_id)` x 8 decidido na #101; limitação conhecida da exigência 3 | #100, #101, #113 |
 | [028](0028-justificativa-ausencia-do-novo-requisito-4.md) | Justificativa da ausência do novo requisito 4 | Aceita (aceite não registrado) | 003 | Fora do escopo: sem código | #98 |
 | [029](0029-dois-caminhos-de-pagamento-req06.md) | Dois caminhos de pagamento: PIX na plataforma e redirecionamento para o Mercado Pago (REQ06) | Proposta | 013, 025 | Planejada (Sprint 2) | #70, #115, #116 |
 | [030](0030-verificacao-da-oab.md) | Verificação da inscrição na OAB por conferência manual no CNA | Proposta | 001, 002, 024 | Em uso: CLI `auth_service.cli` e `oab_registrations.status` | #64 |
