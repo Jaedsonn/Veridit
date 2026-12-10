@@ -37,6 +37,17 @@ async function BuyCreditsAction() {
   );
 }
 
+async function MembersAction() {
+  const user = await getCurrentUser();
+  const { kind, id, role } = user.active_tenant;
+  if (kind !== "organization" || !can(role, "members:manage")) return null;
+  return (
+    <Link href={`/organizacoes/${id}/membros`} className={buttonClasses("secondary")}>
+      Gerenciar membros
+    </Link>
+  );
+}
+
 async function CreditBalance() {
   const balance = await getBalance();
   if (balance === null) {
@@ -93,6 +104,9 @@ export default function PainelPage() {
           <div className="mt-auto flex flex-wrap gap-3">
             <Suspense fallback={null}>
               <BuyCreditsAction />
+            </Suspense>
+            <Suspense fallback={null}>
+              <MembersAction />
             </Suspense>
             <Link href="/creditos/extrato" className={buttonClasses("secondary")}>
               Ver extrato

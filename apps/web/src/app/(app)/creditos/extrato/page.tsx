@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getStatement, type LedgerEntry } from "@/lib/credits";
 import { creditsLabel } from "@/lib/money";
+import { getMembers } from "@/lib/organizations";
 import { can } from "@/lib/permissions";
 import { getCurrentUser, tenantName } from "@/lib/user";
 
@@ -83,18 +84,21 @@ async function BuyCreditsAction() {
 
 async function Statement() {
   const [{ balance, entries }, user] = await Promise.all([getStatement(), getCurrentUser()]);
-  // Coluna só faz sentido com mais de uma pessoa movimentando a carteira.
-  const columns =
-    user.active_tenant.kind === "organization"
-      ? [
-          ...COLUMNS,
-          {
-            key: "actor",
-            header: "Quem",
-            cell: (e: LedgerEntry) => e.actor_name ?? "—",
-          },
-        ]
-      : COLUMNS;
+  // Coluna só faz sentido com mais de uma pessoa movimentando a carteira (organização).
+  let columns = COLUMNS;
+  if (user.active_tenant.kind === "organization") {
+    const members = await getMembers(user.active_tenant.id);
+    const names = new Map(members.map((m) => [m.user_id, m.name]));
+    columns = [
+      ...COLUMNS,
+      {
+        key: "actor",
+        header: "Quem",
+        // Quem saiu da organização some da lista de membros, mas o movimento continua no extrato.
+        cell: (e) => names.get(e.actor_user_id) ?? "Ex-membro",
+      },
+    ];
+  }
   return (
     <>
       <Card aria-labelledby="saldo-title" className="flex items-center gap-4">

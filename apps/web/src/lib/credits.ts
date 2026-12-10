@@ -55,9 +55,8 @@ export type LedgerEntry = {
   reference_id: string;
   balance_after: number;
   created_at: string;
-  /** Quem realizou o movimento na organização; ainda não devolvido pelo backend (#111). */
-  actor_name?: string | null;
-  actor_id?: number | null;
+  /** Quem realizou o movimento (compra, uso ou estorno); o nome vem dos membros da organização. */
+  actor_user_id: number;
 };
 
 export type Statement = { balance: number; entries: LedgerEntry[] };
@@ -84,12 +83,12 @@ export async function getStatement(): Promise<Statement> {
   throw new Error(res.error.message);
 }
 
-/** `null` quando o pedido não existe ou é de outra pessoa (o serviço responde 404). */
+/** `null` quando o pedido não existe, é de outra carteira (404) ou o papel não compra (403). */
 export async function getOrder(id: string): Promise<Order | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const res = await gatewayFetch<Order>(`/api/orders/${id}`);
   if (res.ok) return res.data;
   if (res.error.status === 401) redirect("/sessao/expirada");
-  if (res.error.status === 404) return null;
+  if (res.error.status === 404 || res.error.status === 403) return null;
   throw new Error(res.error.message);
 }

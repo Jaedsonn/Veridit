@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { Card, CardHeader } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { TextLink } from "@/components/ui/text-link";
 import { getPackages } from "@/lib/credits";
 import { creditsLabel, formatBRL } from "@/lib/money";
+import { can } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/user";
 
 import { PurchaseStepper } from "../../purchase-stepper";
@@ -20,6 +21,8 @@ export const metadata: Metadata = { title: "Comprar créditos · Veriditi" };
 async function Checkout({ params }: { params: Promise<{ pacote: string }> }) {
   const { pacote } = await params;
   const [packages, user] = await Promise.all([getPackages(), getCurrentUser()]);
+  // Quem não tem `credits:purchase` não chega ao checkout nem pela URL direta.
+  if (!can(user.active_tenant.role, "credits:purchase")) redirect("/creditos");
   const selected = packages.find((p) => p.code === pacote);
   if (!selected) notFound();
 
