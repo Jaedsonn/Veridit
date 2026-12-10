@@ -18,6 +18,8 @@ from payment_service.adapters.sandbox_provider import SandboxPixProvider
 from payment_service.adapters.sqlalchemy_repo import SqlAlchemyUnitOfWork
 from payment_service.config import Settings, get_settings
 from payment_service.domain import (
+    CheckoutRequest,
+    CheckoutSession,
     PixCharge,
     PixChargeRequest,
     ProviderPayment,
@@ -645,6 +647,9 @@ class _ApprovingProvider:
     async def create_pix_charge(self, request: PixChargeRequest) -> PixCharge:
         self.reference = request.external_reference
         return await self._inner.create_pix_charge(request)
+
+    async def create_checkout(self, request: CheckoutRequest) -> CheckoutSession:
+        return await self._inner.create_checkout(request)
 
     def verify_webhook(
         self, headers: Mapping[str, str], query: Mapping[str, str]

@@ -8,11 +8,14 @@ from typing import Protocol
 
 from payment_service.domain import (
     BillingSnapshot,
+    CheckoutRequest,
+    CheckoutSession,
     CreditPackage,
     LedgerEntry,
     LedgerReason,
     Order,
     OrderStatus,
+    PaymentMethod,
     PixCharge,
     PixChargeRequest,
     ProviderPayment,
@@ -59,6 +62,7 @@ class OrderRepository(Protocol):
         idempotency_key: str,
         billing: BillingSnapshot,
         expires_at: datetime,
+        payment_method: PaymentMethod = PaymentMethod.PIX,
     ) -> Order:
         """Levanta DuplicateOrderError se (tenant_id, idempotency_key) já existir"""
         ...
@@ -75,6 +79,17 @@ class OrderRepository(Protocol):
     async def attach_charge(
         self, tenant_id: int, order_id: uuid.UUID, charge: PixCharge
     ) -> None: ...
+
+    async def attach_checkout(
+        self, tenant_id: int, order_id: uuid.UUID, session: CheckoutSession
+    ) -> None: ...
+
+    async def set_provider_payment_id(
+        self, tenant_id: int, order_id: uuid.UUID, provider_payment_id: str
+    ) -> bool:
+        """Grava o id do pagamento num pedido que ainda não tinha (Checkout Pro: ele só existe
+        depois que a pessoa paga); False se já havia um"""
+        ...
 
     async def transition(
         self,
@@ -196,6 +211,10 @@ class PaymentProvider(Protocol):
 
     async def create_pix_charge(self, request: PixChargeRequest) -> PixCharge:
         """Levanta ProviderError quando o provedor falha"""
+        ...
+
+    async def create_checkout(self, request: CheckoutRequest) -> CheckoutSession:
+        """Página de pagamento do provedor (Checkout Pro); ProviderError quando ele falha"""
         ...
 
     def verify_webhook(

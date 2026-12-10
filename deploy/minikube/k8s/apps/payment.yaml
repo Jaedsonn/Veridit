@@ -71,5 +71,9 @@ spec:
                 secretKeyRef: { name: veriditi-env, key: MERCADOPAGO_WEBHOOK_SECRET, optional: true }
             - name: PUBLIC_BASE_URL
               valueFrom: { secretKeyRef: { name: veriditi-env, key: PUBLIC_BASE_URL, optional: true } }
+            - name: MERCADOPAGO_USE_SANDBOX_CHECKOUT
+              valueFrom:
+                secretKeyRef:
+                  { name: veriditi-env, key: MERCADOPAGO_USE_SANDBOX_CHECKOUT, optional: true }
             - name: ORDER_TTL_MINUTES
               valueFrom: { secretKeyRef: { name: veriditi-env, key: ORDER_TTL_MINUTES, optional: true } }

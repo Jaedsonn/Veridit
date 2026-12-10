@@ -30,6 +30,8 @@ class Settings(ServiceSettings):
     mercadopago_access_token: SecretStr | None = None
     mercadopago_webhook_secret: SecretStr | None = None
     mercadopago_api_url: str = "https://api.mercadopago.com"
+    # Checkout Pro com credenciais de teste abre o `sandbox_init_point` em vez do `init_point`
+    mercadopago_use_sandbox_checkout: bool = False
     # Origem pública do gateway (ex.: https://app.veriditi.com.br): monta a URL do webhook
     public_base_url: str | None = None
 

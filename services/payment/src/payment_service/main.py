@@ -62,12 +62,15 @@ def _build_provider(settings: Settings, client: httpx.AsyncClient, clock: Clock)
             webhook_secret=settings.mercadopago_webhook_secret.get_secret_value(),
             api_url=settings.mercadopago_api_url,
             notification_url=settings.webhook_url,
+            public_base_url=settings.public_base_url,
+            use_sandbox_checkout=settings.mercadopago_use_sandbox_checkout,
             clock=clock,
         )
     return SandboxPixProvider(
         pix_key=settings.pix_key,
         merchant_name=settings.pix_merchant_name,
         merchant_city=settings.pix_merchant_city,
+        checkout_base_url=settings.public_base_url or "http://localhost:3000",
     )
 
 

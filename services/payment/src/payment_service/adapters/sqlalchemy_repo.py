@@ -12,11 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from payment_service.domain import (
     BillingSnapshot,
+    CheckoutSession,
     CreditPackage,
     LedgerEntry,
     LedgerReason,
     Order,
     OrderStatus,
+    PaymentMethod,
     PixCharge,
 )
 from payment_service.models import (
@@ -82,6 +84,8 @@ def _order(record: OrderRecord, package_code: str, package_name: str) -> Order:
         provider=record.provider,
         provider_payment_id=record.provider_payment_id,
         pix_copy_paste=record.pix_copy_paste,
+        payment_method=PaymentMethod(record.payment_method),
+        checkout_url=record.checkout_url,
         idempotency_key=record.idempotency_key,
         billing=BillingSnapshot(
             name=record.billing_name,
@@ -162,6 +166,7 @@ class SqlAlchemyOrderRepository:
         idempotency_key: str,
         billing: BillingSnapshot,
         expires_at: datetime,
+        payment_method: PaymentMethod = PaymentMethod.PIX,
     ) -> Order:
         record = OrderRecord(
             id=order_id,
@@ -172,6 +177,7 @@ class SqlAlchemyOrderRepository:
             amount_cents=package.price_cents,
             status=OrderStatus.PENDING,
             provider=provider,
+            payment_method=payment_method.value,
             idempotency_key=idempotency_key,
             billing_name=billing.name,
             billing_email=billing.email,
@@ -235,6 +241,32 @@ class SqlAlchemyOrderRepository:
                 updated_at=utcnow(),
             )
         )
+
+    async def attach_checkout(
+        self, tenant_id: int, order_id: uuid.UUID, session: CheckoutSession
+    ) -> None:
+        await self._session.execute(
+            update(OrderRecord)
+            .where(OrderRecord.tenant_id == tenant_id, OrderRecord.id == order_id)
+            .values(checkout_url=session.checkout_url, updated_at=utcnow())
+        )
+
+    async def set_provider_payment_id(
+        self, tenant_id: int, order_id: uuid.UUID, provider_payment_id: str
+    ) -> bool:
+        result = cast(
+            CursorResult[Any],
+            await self._session.execute(
+                update(OrderRecord)
+                .where(
+                    OrderRecord.tenant_id == tenant_id,
+                    OrderRecord.id == order_id,
+                    OrderRecord.provider_payment_id.is_(None),
+                )
+                .values(provider_payment_id=provider_payment_id, updated_at=utcnow())
+            ),
+        )
+        return result.rowcount == 1
 
     async def transition(
         self,

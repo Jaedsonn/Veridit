@@ -14,6 +14,7 @@ from payment_service.adapters.mercadopago_provider import MercadoPagoProvider
 from payment_service.config import Settings
 from payment_service.domain import (
     Billing,
+    CheckoutRequest,
     PixChargeRequest,
     ProviderError,
     ProviderPaymentStatus,
@@ -290,3 +291,108 @@ def test_sandbox_needs_no_credentials() -> None:
     settings = _settings()
     assert settings.sandbox
     assert settings.webhook_url is None
+
+
+# --- Checkout Pro ---
+
+
+def _checkout_request(order_id: uuid.UUID) -> CheckoutRequest:
+    return CheckoutRequest(
+        order_id=order_id,
+        amount_cents=2500,
+        title="Veriditi – pacote Básico (5 créditos)",
+        payer_email="ana@example.com",
+        external_reference=f"7:{order_id}",
+        expires_at=datetime(2026, 12, 10, 16, 0, 0, tzinfo=UTC),
+    )
+
+
+def _checkout_provider(handler: Any, **kwargs: Any) -> MercadoPagoProvider:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return MercadoPagoProvider(
+        client,
+        access_token=TOKEN,
+        webhook_secret=SECRET,
+        notification_url="https://app.example/api/webhooks/payments/mercadopago",
+        public_base_url="https://app.example/",
+        clock=lambda: NOW,
+        **kwargs,
+    )
+
+
+_PREFERENCE = {
+    "id": "pref-123",
+    "init_point": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-123",
+    "sandbox_init_point": "https://sandbox.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-123",
+}
+
+
+async def test_create_checkout_sends_the_preference_documented_by_mercadopago() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json=_PREFERENCE)
+
+    order_id = uuid.uuid4()
+    session = await _checkout_provider(handler).create_checkout(_checkout_request(order_id))
+
+    assert session.preference_id == "pref-123"
+    assert session.checkout_url == _PREFERENCE["init_point"]
+    [req] = seen
+    assert (req.method, str(req.url)) == (
+        "POST",
+        "https://api.mercadopago.com/checkout/preferences",
+    )
+    assert req.headers["authorization"] == f"Bearer {TOKEN}"
+    body = json.loads(req.content)
+    assert body["items"] == [
+        {
+            "id": str(order_id),
+            "title": "Veriditi – pacote Básico (5 créditos)",
+            "quantity": 1,
+            "unit_price": 25.0,
+            "currency_id": "BRL",
+        }
+    ]
+    assert body["payer"] == {"email": "ana@example.com"}
+    assert body["external_reference"] == f"7:{order_id}"
+    back = f"https://app.example/creditos/pedidos/{order_id}"
+    assert body["back_urls"] == {"success": back, "pending": back, "failure": back}
+    assert body["auto_return"] == "approved"
+    assert body["notification_url"] == "https://app.example/api/webhooks/payments/mercadopago"
+    assert body["expires"] is True
+    assert body["expiration_date_to"] == "2026-12-10T16:00:00.000+00:00"
+
+
+async def test_create_checkout_uses_the_sandbox_init_point_when_configured() -> None:
+    provider = _checkout_provider(
+        lambda _r: httpx.Response(201, json=_PREFERENCE), use_sandbox_checkout=True
+    )
+    session = await provider.create_checkout(_checkout_request(uuid.uuid4()))
+    assert session.checkout_url == _PREFERENCE["sandbox_init_point"]
+
+
+async def test_create_checkout_needs_the_public_base_url_for_the_back_urls() -> None:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(201)))
+    provider = MercadoPagoProvider(client, access_token=TOKEN, webhook_secret=SECRET)
+    with pytest.raises(ProviderError, match="PUBLIC_BASE_URL"):
+        await provider.create_checkout(_checkout_request(uuid.uuid4()))
+
+
+async def test_create_checkout_without_init_point_is_a_provider_error() -> None:
+    provider = _checkout_provider(lambda _r: httpx.Response(201, json={"id": "p"}))
+    with pytest.raises(ProviderError):
+        await provider.create_checkout(_checkout_request(uuid.uuid4()))
+
+
+async def test_sandbox_checkout_points_to_the_simulated_payment_page() -> None:
+    from payment_service.adapters.sandbox_provider import SandboxPixProvider
+
+    provider = SandboxPixProvider(
+        pix_key="k", merchant_name="Veriditi", merchant_city="Salvador",
+        checkout_base_url="https://app.example/",
+    )  # fmt: skip
+    order_id = uuid.uuid4()
+    session = await provider.create_checkout(_checkout_request(order_id))
+    assert session.checkout_url == f"https://app.example/creditos/pedidos/{order_id}/pagar-simulado"

@@ -25,6 +25,7 @@ from payment_service.domain import (
     LedgerReason,
     Order,
     OrderStatus,
+    PaymentMethod,
     cep_digits,
     cpf_digits,
     phone_digits,
@@ -168,6 +169,8 @@ class OrderCreate(BaseModel):
 
     package_code: Annotated[str, StringConstraints(min_length=1, max_length=20)]
     billing: BillingIn
+    # PIX na plataforma (padrão, ADR-013) ou Checkout Pro do Mercado Pago (ADR-029)
+    payment_method: PaymentMethod = PaymentMethod.PIX
 
 
 class PackageOut(BaseModel):
@@ -222,6 +225,9 @@ class OrderOut(BaseModel):
     currency: str = "BRL"
     provider: str
     pix_copy_paste: str | None
+    payment_method: PaymentMethod
+    # Só no Checkout Pro: a web redireciona para cá (apenas hosts conhecidos, contra open redirect)
+    checkout_url: str | None
     # SVG do QR Code; só enquanto o pedido espera pagamento
     pix_qr_svg: str | None
     billing: BillingOut
@@ -240,6 +246,8 @@ class OrderOut(BaseModel):
             amount_cents=order.amount_cents,
             provider=order.provider,
             pix_copy_paste=order.pix_copy_paste,
+            payment_method=order.payment_method,
+            checkout_url=order.checkout_url if order.status is OrderStatus.PENDING else None,
             pix_qr_svg=qr_svg,
             billing=BillingOut(
                 name=b.name,

@@ -194,6 +194,14 @@ padrão e não precisa de nada disto.
 4. O `simulate-payment` deixa de existir (404) com o provedor real. Pague o PIX pelo app de teste do
    Mercado Pago; o aviso chega ao gateway, o payment consulta o pagamento e credita uma vez só.
 
+**Pagar no Mercado Pago (Checkout Pro, #115):** `POST /api/orders` aceita `payment_method` (`pix`,
+o padrão, ou `mercadopago`). No segundo, a resposta traz `checkout_url` (sem PIX copia-e-cola) e a web
+redireciona a pessoa para lá; ao pagar, ela volta para `/creditos/pedidos/{id}`. Voltar pela
+`back_url` **não credita**: quem credita é o webhook acima, que acha o pedido pelo
+`external_reference`. Com credenciais de teste, use `MERCADOPAGO_USE_SANDBOX_CHECKOUT=true`. No
+sandbox do Veriditi, o `checkout_url` aponta para `/creditos/pedidos/{id}/pagar-simulado` (#116). Uma
+tentativa recusada no Checkout Pro não encerra o pedido: a pessoa pode tentar outro cartão.
+
 Como funciona, em uma linha: o aviso só diz **qual** pagamento mudou; o status e o valor vêm de uma
 consulta autenticada, o pedido é achado pelo `external_reference` (`<tenant>:<pedido>`) e uma tabela de
 avisos (`payment_webhook_events`) mais um reconciliador a cada 30 s cobrem quedas do processo e do
@@ -234,6 +242,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `ORDER_TTL_MINUTES` | Validade do pedido e do PIX em minutos (30); com o Mercado Pago, no mínimo 30 | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
 | `MERCADOPAGO_ACCESS_TOKEN` | Access Token da aplicação (de teste até validar); só com `mercadopago` | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
 | `MERCADOPAGO_WEBHOOK_SECRET` | Assinatura secreta de "Webhooks" da aplicação; só com `mercadopago` | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
+| `MERCADOPAGO_USE_SANDBOX_CHECKOUT` | `true` com credenciais de teste: abre o `sandbox_init_point` no Checkout Pro | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
 | `PUBLIC_BASE_URL` | Origem pública do gateway, que monta a URL do webhook; só com `mercadopago` | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
 | `INTERNAL_API_TOKEN` | Token das chamadas internas (mínimo de 16 caracteres) | [Logs](#logs-e-x-request-id) |
 | `LOG_LEVEL` | Nível dos logs JSON | [Logs](#logs-e-x-request-id) |
