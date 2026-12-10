@@ -9,6 +9,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from notification_service.domain import NotificationStatus
 from veriditi_common.db import make_metadata
 from veriditi_common.db_types import BigIntPK, UTCDateTime, UtcNow, ascii_string, str_enum
+from veriditi_common.outbox import outbox_table
 
 IDEMPOTENCY_KEY_UNIQUE: Final = "uq_notifications_sent_idempotency_key"
 
@@ -42,3 +43,7 @@ class NotificationRecord(Base):
     message_id: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=UtcNow())
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+# Outbox de eventos de auditoria e e-mails (ADR-031): o relay do serviço publica no Redis Streams
+OUTBOX = outbox_table(Base.metadata, "notification")

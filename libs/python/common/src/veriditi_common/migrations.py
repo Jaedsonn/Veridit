@@ -102,3 +102,55 @@ def revoke_table_privileges(
     _execute(
         revoke_sql, bind, table=table, privileges=privileges, user=user, schema=schema, host=host
     )
+
+
+OUTBOX_PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE"]
+
+
+def create_outbox_table(bind: Connection, service: str, *, user: str) -> None:
+    """DDL congelada da `<serviço>_outbox` (ADR-031) e o GRANT só nela.
+
+    Escrita à mão, e não derivada de `veriditi_common.outbox.outbox_table`, para a migration não
+    mudar junto com a lib; o `alembic check` pega a divergência entre as duas.
+    """
+    import sqlalchemy as sa
+    from alembic import op
+    from sqlalchemy.dialects import mysql
+
+    table = f"{service}_outbox"
+    _check("tabela", table)
+    op.create_table(
+        table,
+        sa.Column("id", mysql.BIGINT(), autoincrement=True, nullable=False),
+        sa.Column(
+            "event_id", mysql.CHAR(36, charset="ascii", collation="ascii_bin"), nullable=False
+        ),
+        sa.Column(
+            "stream", mysql.VARCHAR(40, charset="ascii", collation="ascii_bin"), nullable=False
+        ),
+        sa.Column("payload", mysql.JSON(), nullable=False),
+        sa.Column(
+            "created_at",
+            mysql.DATETIME(fsp=6),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
+            nullable=False,
+        ),
+        sa.Column("published_at", mysql.DATETIME(fsp=6), nullable=True),
+        sa.Column("attempts", mysql.INTEGER(), server_default="0", nullable=False),
+        sa.PrimaryKeyConstraint("id", name=op.f(f"pk_{table}")),
+        sa.UniqueConstraint("event_id", name=op.f(f"uq_{table}_event_id")),
+        mysql_engine="InnoDB",
+        mysql_charset="utf8mb4",
+        mysql_collate="utf8mb4_0900_ai_ci",
+    )
+    op.create_index(op.f(f"ix_{table}_published_at_id"), table, ["published_at", "id"])
+    grant_table_privileges(bind, table=table, privileges=OUTBOX_PRIVILEGES, user=user)
+
+
+def drop_outbox_table(bind: Connection, service: str, *, user: str) -> None:
+    from alembic import op
+
+    table = f"{service}_outbox"
+    _check("tabela", table)
+    revoke_table_privileges(bind, table=table, privileges=OUTBOX_PRIVILEGES, user=user)
+    op.drop_table(table)

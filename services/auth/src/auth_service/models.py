@@ -31,6 +31,7 @@ from veriditi_common.db_types import (
     str_enum,
     utcnow,
 )
+from veriditi_common.outbox import outbox_table
 from veriditi_common.tenancy import ORG_TENANT_ID_FLOOR, Role
 
 
@@ -609,3 +610,7 @@ class OrganizationMembership(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utcnow, onupdate=utcnow, server_default=UtcNow(), nullable=False
     )
+
+
+# Outbox de eventos de auditoria e e-mails (ADR-031): o relay do serviço publica no Redis Streams
+OUTBOX = outbox_table(Base.metadata, "auth")

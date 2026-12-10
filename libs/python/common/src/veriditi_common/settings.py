@@ -44,6 +44,9 @@ class BaseServiceSettings(BaseSettings):
         return self.internal_api_token
 
 
+EventsTransport = Literal["outbox", "http"]
+
+
 class ServiceSettings(BaseServiceSettings):
     """Serviço com banco: runtime (DB_USER) só com DML e `migrator` com DDL para o Alembic"""
 
@@ -52,6 +55,11 @@ class ServiceSettings(BaseServiceSettings):
     db_name: str = "veriditi"  # o monitoring usa "veriditi_logs"
     db_user: str
     db_password: SecretStr | None = None
+    # Como auditoria e e-mails saem do serviço (ADR-031): outbox + Redis Streams (padrão) ou o HTTP
+    # fire-and-forget da ADR-016, para a transição
+    events_transport: EventsTransport = "outbox"
+    # O relay da outbox e os consumidores usam este Redis; obrigatório com `outbox`
+    redis_url: str | None = None
     db_migrator_user: str | None = None
     db_migrator_password: SecretStr | None = None
 

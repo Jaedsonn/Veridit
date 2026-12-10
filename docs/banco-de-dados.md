@@ -1204,7 +1204,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `payment_webhook_events` | veriditi | payment | `payment_svc` | SELECT, INSERT, UPDATE (**sem DELETE**; fila dos avisos do provedor, sem dado de cliente) | 2 (#23) |
 | `captures` | veriditi | capture | `capture_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: muda de status) | 2 |
 | `evidences`, `evidence_files` | veriditi | storage | `storage_svc` | SELECT, INSERT (provas nunca mudam) | 2 |
-| `<serviço>_outbox` | veriditi | cada produtor | o do serviço | SELECT, INSERT, UPDATE (o relay marca `published_at`) | 2 |
+| `<serviço>_outbox` | veriditi | cada produtor | o do serviço | SELECT, INSERT, UPDATE, DELETE (o relay marca `published_at`; a limpeza apaga o publicado há 7 dias) | 2 |
 | `audit_events` | veriditi_logs | monitoring | `veriditi_logs_writer` | SELECT, INSERT (**append-only**, ADR-015) | 1 |
 | `audit_chain_head` | veriditi_logs | monitoring | `veriditi_logs_writer` | SELECT, UPDATE (uma linha, criada pela migration; sem INSERT nem DELETE) | 2 |
 | `operational_logs` | veriditi_logs | monitoring | `veriditi_logs_writer` (+ usuário de limpeza com DELETE) | SELECT, INSERT | 2 |
@@ -1361,7 +1361,7 @@ Demanda de organizações (ADR-026, ADR-027; plano do #100):
 
 O DER da seção 3 é a referência. O DDL físico nasce em cada issue, que atualiza este documento no mesmo PR.
 
-- **Outbox** (#37): uma tabela por produtor (`auth_outbox`, `payment_outbox`, …), gravada na mesma transação da regra de negócio.
+- **Outbox** (#37): uma tabela por produtor (`auth_outbox`, `payment_outbox`, …), gravada na mesma transação da regra de negócio nos eventos de dinheiro do payment (D3) e em transação curta nos demais; o relay do produtor publica no Redis Streams ([ADR-031](adr/0031-outbox-e-redis-streams.md)).
   - Colunas: `id`, `event_id` UUID UQ, `event_type`, `payload` JSON, `occurred_at`, `published_at` NULL, `attempts`.
   - Índice `(published_at, id)` para o relay (`WHERE published_at IS NULL ORDER BY id LIMIT n`).
 - **Consumidores idempotentes**: `audit_events.event_id` e `notifications_sent.idempotency_key` já cumprem esse papel.
@@ -1456,7 +1456,7 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 - **Cursor por `id` e escritas concorrentes**: o `AUTO_INCREMENT` é reservado no INSERT e fica visível só no COMMIT, fora de ordem. Ler a cauda por `after_id` pode pular eventos confirmados depois. O #34 precisa de uma marca d'água atrasada (`received_at < now() - Δ`) ou de uma sequência gerada sob lock (§5.5).
 - **`pending` órfão em `notifications_sent`**: uma queda entre a reserva e o fim do envio bloqueia a chave para sempre, sem retomada (§5.4). Mitigado pelo `stop_grace_period`, pelo reenvio do código no auth e pela consulta de detecção; o outbox com payload do #37 resolve.
 - **Entrega duplicada de e-mail**: se o MTA aceitou o `DATA` e a conexão caiu antes do `250`, o retry reenvia. O Message-ID igual em todas as tentativas deixa o MTA ou o cliente deduplicar. "No máximo uma vez por chave" vale para POSTs repetidos; o SMTP fica em "pelo menos uma vez" dentro das 3 tentativas.
-- **Auditoria na Sprint 1** usa HTTP *fire-and-forget* (ADR-016). Um evento pode se perder se o monitoring estiver fora; a mitigação é o outbox (#37).
+- **Auditoria e e-mails** saem pela outbox e pelo Redis Streams (ADR-031): sobrevivem à queda do monitoring, do notification e do Redis. Com `EVENTS_TRANSPORT=http` volta o HTTP *fire-and-forget* da ADR-016, em que um evento pode se perder. O payload dos e-mails fica em repouso na outbox (7 dias) e no stream.
 - **Revisão do domínio jurídico e dos tenants** (DDL do diagrama testado num MySQL 8.4 descartável). O banco **não** garante, e ficam no código ou pedem decisão:
   - **OAB reivindicada por terceiro:** **resolvido no #64** (`0009`): a unicidade vale só para `verified`, e o número de outra conta entra como reivindicação pendente para o operador (§5.13).
   - **Suspensão e reativação:** **resolvido no #64**: a revisão do operador fecha e abre períodos em `oab_situation_periods` (com `suspended`, `licensed`, `cancelled` e `transferred`), sem DELETE, com a inscrição travada por `FOR UPDATE`.

@@ -40,7 +40,7 @@ Nenhuma ADR de desvio pode ser marcada como **Aceita** sem o registro do aceite.
 |---|---|---|---|---|---|
 | [014](0014-mysql-como-banco-de-dados-central.md) | MySQL 8.4 como Banco de Dados Central | Aceita | 010 | Em uso | #2 |
 | [015](0015-log-storage-em-database-mysql-separada.md) | Log Storage como database MySQL separada (`veriditi_logs`) | Aceita | 001, 010, 012 | Em uso: `audit_events` append-only (`SELECT, INSERT`); `operational_logs` na Sprint 2 | #3, #5 |
-| [016](0016-comunicacao-interna-http-fire-and-forget.md) | Comunicação interna por HTTP "fire-and-forget" na Sprint 1 | Aceita | 005, 012 | Em uso: consumidores no monitoring (#5) e no notification (#6); produtores a partir do #7 | #4, #5, #6 |
+| [016](0016-comunicacao-interna-http-fire-and-forget.md) | Comunicação interna por HTTP "fire-and-forget" na Sprint 1 | Substituída pela 031 | 005, 012 | Em uso: consumidores no monitoring (#5) e no notification (#6); produtores a partir do #7 | #4, #5, #6 |
 | [017](0017-aplicacao-web-nextjs-com-bff.md) | Aplicação Web em Next.js com padrão BFF | Aceita | 006 | Em uso | #12 |
 | [018](0018-api-gateway-como-servico-fastapi.md) | API Gateway como serviço FastAPI próprio | Aceita | 005 | Em uso (#11) | #11 |
 | [019](0019-minio-como-object-storage.md) | MinIO como Object Storage | Aceita | 004, 010 | Em uso: bucket `evidences` com Object Lock COMPLIANCE; MinIO compilado do código oficial | #26 |
@@ -55,6 +55,7 @@ Nenhuma ADR de desvio pode ser marcada como **Aceita** sem o registro do aceite.
 | [028](0028-justificativa-ausencia-do-novo-requisito-4.md) | Justificativa da ausência do novo requisito 4 | Aceita (aceite não registrado) | 003 | Fora do escopo: sem código | #98 |
 | [029](0029-dois-caminhos-de-pagamento-req06.md) | Dois caminhos de pagamento: PIX na plataforma e redirecionamento para o Mercado Pago (REQ06) | Proposta | 013, 025 | Planejada (Sprint 2) | #70, #115, #116 |
 | [030](0030-verificacao-da-oab.md) | Verificação da inscrição na OAB por conferência manual no CNA | Proposta | 001, 002, 024 | Em uso: CLI `auth_service.cli` e `oab_registrations.status` | #64 |
+| [031](0031-outbox-e-redis-streams.md) | Outbox transacional e Redis Streams para auditoria e e-mails | Proposta | 001, 003, 016 | Em uso: relay nos produtores e consumidores no monitoring e no notification | #37 |
 
 ## Numeração
 

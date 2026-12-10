@@ -36,12 +36,15 @@ from payment_service.ports import (
     OrderLocator,
     OrderRepository,
     PackageRepository,
+    TxOutbox,
     WalletRepository,
     WebhookEvent,
     WebhookEventRepository,
 )
+from veriditi_common.audit import AuditEvent
 from veriditi_common.db_types import utcnow
 from veriditi_common.logging import get_logger
+from veriditi_common.outbox import OutboxWriter
 
 MYSQL_DUPLICATE_ENTRY: Final = 1062
 
@@ -519,9 +522,21 @@ class SqlAlchemyWebhookEventRepository:
         return int(attempts or 0)
 
 
-class SqlAlchemyUnitOfWork:
-    def __init__(self, session: AsyncSession) -> None:
+class SqlAlchemyTxOutbox:
+    def __init__(self, session: AsyncSession, writer: OutboxWriter) -> None:
         self._session = session
+        self._writer = writer
+
+    async def add_audit(self, event: AuditEvent) -> None:
+        await self._writer.add_audit(self._session, event)
+
+
+class SqlAlchemyUnitOfWork:
+    def __init__(self, session: AsyncSession, outbox_writer: OutboxWriter | None = None) -> None:
+        self._session = session
+        self.outbox: TxOutbox | None = (
+            SqlAlchemyTxOutbox(session, outbox_writer) if outbox_writer is not None else None
+        )
         self.packages: PackageRepository = SqlAlchemyPackageRepository(session)
         self.orders: OrderRepository = SqlAlchemyOrderRepository(session)
         self.wallets: WalletRepository = SqlAlchemyWalletRepository(session)

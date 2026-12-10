@@ -15,6 +15,7 @@ from payment_service.use_cases.orders import Actor, ConfirmPayment, CreateOrder,
 from veriditi_common.audit import AuditLoggerDep
 from veriditi_common.middleware import client_ip
 from veriditi_common.notifications import NotifierDep
+from veriditi_common.outbox import OutboxWriter
 from veriditi_common.security import CurrentUser, require_permission
 from veriditi_common.tenancy import Permission
 
@@ -48,8 +49,10 @@ def get_qr_renderer(request: Request) -> QrRenderer:
     return renderer
 
 
-def get_uow(session: SessionDep) -> UnitOfWork:
-    return SqlAlchemyUnitOfWork(session)
+def get_uow(request: Request, session: SessionDep) -> UnitOfWork:
+    # Só com a outbox ligada no lifespan: os eventos de dinheiro entram na transação do negócio
+    writer: OutboxWriter | None = getattr(request.app.state, "outbox_writer", None)
+    return SqlAlchemyUnitOfWork(session, writer)
 
 
 def _actor(request: Request, user: CurrentUser) -> Actor:

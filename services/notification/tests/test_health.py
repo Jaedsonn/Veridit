@@ -46,8 +46,9 @@ def test_database_defaults_to_central_storage(settings: Settings) -> None:
     assert settings.database_url.endswith("/veriditi?charset=utf8mb4")
 
 
-def test_metadata_only_has_notifications_sent() -> None:
-    assert set(Base.metadata.tables) == {"notifications_sent"}
+def test_metadata_only_has_the_tables_of_the_service() -> None:
+    # A outbox (ADR-031) é do próprio serviço: ele também produz auditoria
+    assert set(Base.metadata.tables) == {"notifications_sent", "notification_outbox"}
 
 
 async def test_responses_carry_request_id(client: AsyncClient) -> None:
@@ -75,7 +76,11 @@ def test_monitoring_url_defaults_to_make_dev_port(settings: Settings) -> None:
 
 
 async def test_lifespan_creates_database_smtp_and_http_audit_logger(settings: Settings) -> None:
-    app = create_app(settings.model_copy(update={"monitoring_url": "http://monitoring.test"}))
+    app = create_app(
+        settings.model_copy(
+            update={"monitoring_url": "http://monitoring.test", "events_transport": "http"}
+        )
+    )
 
     assert isinstance(app.state.email_sender, SmtpEmailSender)
     async with app.router.lifespan_context(app):

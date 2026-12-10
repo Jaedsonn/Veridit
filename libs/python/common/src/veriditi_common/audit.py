@@ -283,6 +283,9 @@ def get_audit_logger(request: Request) -> AuditLogger:
     inner: AuditLogger | None = getattr(request.app.state, "audit_logger", None)
     if inner is None:
         raise RuntimeError("app.state.audit_logger não foi definido no lifespan")
+    if not getattr(inner, "defers", True):
+        # Outbox: a gravação já é a transação curta logo depois da regra, sem esperar a resposta
+        return inner
     return BackgroundAuditLogger(inner, request)
 
 

@@ -33,6 +33,7 @@ from payment_service.ports import (
     PaymentProvider,
     UnitOfWork,
 )
+from payment_service.use_cases.money_events import MoneyEvents
 from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 from veriditi_common.logging import get_logger
 from veriditi_common.notifications import NotificationRequest, NotificationTemplate, Notifier
@@ -63,6 +64,28 @@ class Origin:
     ip: str | None
 
 
+def _event(
+    origin: Origin,
+    action: str,
+    *,
+    resource_type: str,
+    resource_id: str,
+    outcome: AuditOutcome = AuditOutcome.SUCCESS,
+    metadata: dict[str, str | int] | None = None,
+) -> AuditEvent:
+    return AuditEvent(
+        service="payment",
+        action=action,
+        outcome=outcome,
+        actor_id=origin.actor_id,
+        actor_ip=ipaddress.ip_address(origin.ip) if origin.ip else None,
+        tenant_id=origin.tenant_id,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        metadata=dict(metadata or {}),
+    )
+
+
 async def _audit(
     audit: AuditLogger,
     origin: Origin,
@@ -74,16 +97,13 @@ async def _audit(
     metadata: dict[str, str | int] | None = None,
 ) -> None:
     await audit.record(
-        AuditEvent(
-            service="payment",
-            action=action,
-            outcome=outcome,
-            actor_id=origin.actor_id,
-            actor_ip=ipaddress.ip_address(origin.ip) if origin.ip else None,
-            tenant_id=origin.tenant_id,
+        _event(
+            origin,
+            action,
             resource_type=resource_type,
             resource_id=resource_id,
-            metadata=dict(metadata or {}),
+            outcome=outcome,
+            metadata=metadata,
         )
     )
 
@@ -515,38 +535,43 @@ class ConfirmPayment:
             )
         except DuplicateLedgerEntryError:
             return await self._already_paid(tenant_id, order_id)
-        await self._uow.commit()
-
-        await _audit(
-            self._audit,
-            origin,
-            "payment.order.paid",
-            resource_type="order",
-            resource_id=str(order.id),
-            metadata={**_order_metadata(order), "source": source},
-        )
-        if late:
-            await _audit(
-                self._audit,
+        # Eventos de dinheiro (D3): na mesma transação do crédito quando há outbox
+        events = MoneyEvents(self._uow, self._audit)
+        await events.stage(
+            _event(
                 origin,
-                "payment.order.paid_after_expiry",
+                "payment.order.paid",
                 resource_type="order",
                 resource_id=str(order.id),
-                metadata={**_order_metadata(order), "previous_status": from_status.value},
+                metadata={**_order_metadata(order), "source": source},
             )
-        await _audit(
-            self._audit,
-            origin,
-            "payment.credits.credited",
-            resource_type="wallet",
-            resource_id=str(tenant_id),
-            metadata={
-                "delta": entry.delta,
-                "balance_after": entry.balance_after,
-                "reason": entry.reason.value,
-                "order_id": str(order.id),
-            },
         )
+        if late:
+            await events.stage(
+                _event(
+                    origin,
+                    "payment.order.paid_after_expiry",
+                    resource_type="order",
+                    resource_id=str(order.id),
+                    metadata={**_order_metadata(order), "previous_status": from_status.value},
+                )
+            )
+        await events.stage(
+            _event(
+                origin,
+                "payment.credits.credited",
+                resource_type="wallet",
+                resource_id=str(tenant_id),
+                metadata={
+                    "delta": entry.delta,
+                    "balance_after": entry.balance_after,
+                    "reason": entry.reason.value,
+                    "order_id": str(order.id),
+                },
+            )
+        )
+        await self._uow.commit()
+        await events.flush()
         # Comprovante para o e-mail de faturamento informado na compra (Apêndice A)
         await self._notifier.send(
             NotificationRequest(

@@ -44,7 +44,8 @@ def _column_type() -> str:
 def _grants() -> set[str]:
     with _connect() as conn, conn.cursor() as cur:
         cur.execute("SHOW GRANTS")
-        return {str(row[0]) for row in cur.fetchall()}
+        # A outbox (0013) some neste downgrade: o que se compara são os grants das demais tabelas
+        return {str(row[0]) for row in cur.fetchall() if "auth_outbox" not in str(row[0])}
 
 
 def _seed(cur: pymysql.cursors.Cursor) -> tuple[int, int]:

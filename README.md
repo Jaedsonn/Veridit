@@ -233,6 +233,7 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `CAPTURE_URL` | URL do capture para o gateway no `make dev` (no compose, `http://capture:8000`) | [API Gateway](#api-gateway) |
 | `CAPTURE_DB_PASSWORD` | Senha do usuário de runtime do capture | [Banco](#banco) |
 | `REDIS_URL`, `REDIS_PORT` | Redis da fila `capture:jobs` (`make dev`) e a porta publicada em dev | [Captura de provas](#captura-de-provas) |
+| `EVENTS_TRANSPORT` | `outbox` (padrão) ou `http`: como auditoria e e-mails saem dos serviços | [Eventos](#eventos-outbox-redis-streams-e-dlq-37) |
 | `CAPTURE_PRICE_SCREENSHOT`, `CAPTURE_PRICE_VIDEO` | Créditos por captura de tela e por vídeo (1 e 3) | [Captura de provas](#captura-de-provas) |
 | `CAPTURE_CONCURRENCY` | Capturas simultâneas por worker, cada uma uma aba do Chromium (2) | [Captura de provas](#captura-de-provas) |
 | `CAPTURE_EGRESS_IP` | IP público de saída registrado no manifest; vazio usa o da interface | [Captura de provas](#captura-de-provas) |
@@ -486,6 +487,21 @@ quebram a requisição: aparecem no log com `audit_fallback=true` e
 | `LOG_LEVEL` | `DEBUG`, `INFO` (padrão), `WARNING` ou `ERROR` |
 | `INTERNAL_API_TOKEN` | Mínimo de 16 caracteres; gateway, auth, notification e monitoring não sobem sem ele |
 | `MONITORING_URL`, `NOTIFICATION_URL` | Só no `make dev`; o compose fixa `http://monitoring:8000` e `http://notification:8000` |
+
+### Eventos: outbox, Redis Streams e DLQ (#37)
+
+Auditoria e e-mails não saem mais por HTTP direto: cada produtor (auth, payment, capture e seu worker, storage, notification) grava o evento na tabela `<serviço>_outbox`, e um relay no próprio processo o publica no Redis Streams (`events.audit` para o monitoring, `events.notifications` para o notification). Os consumidores confirmam (`XACK`) só depois de gravar; um evento repetido é confirmado sem erro. No payment, os eventos de dinheiro entram na mesma transação do crédito/débito. Detalhes na [ADR-031](docs/adr/0031-outbox-e-redis-streams.md).
+
+- `EVENTS_TRANSPORT=outbox` (padrão) ou `http` (volta ao envio direto da ADR-016). Com `outbox`, `REDIS_URL` é obrigatório.
+- Relay parado: o log `outbox_stale` aparece quando a linha mais antiga não publicada passa de 5 min.
+- Mensagem que falha mais de 5 vezes vai para `<stream>.dlq`. Depois de corrigir a causa, devolva-as ao stream:
+
+```bash
+make dlq-replay stream=events.audit
+```
+
+  `n=100` limita a quantidade e `url=redis://...` aponta para outro Redis. Só as mensagens reenviadas saem da DLQ.
+- `make redis-test` roda os testes com um Redis descartável (`make db-test` também).
 
 ### Trilha de auditoria
 

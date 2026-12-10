@@ -25,6 +25,7 @@ from storage_service.domain import (
     StorageError,
     UnsupportedMediaTypeError,
 )
+from storage_service.models import OUTBOX
 from storage_service.ports import Clock, ObjectStore, Timeline, system_clock
 from veriditi_common.audit import AuditLogger, HttpAuditLogger
 from veriditi_common.db import Database
@@ -32,6 +33,7 @@ from veriditi_common.errors import error_body, install_error_handlers
 from veriditi_common.health import build_health_router
 from veriditi_common.logging import configure_logging
 from veriditi_common.middleware import RequestContextMiddleware
+from veriditi_common.outbox import compose_events
 from veriditi_common.security import install_internal_auth
 
 _STATUS: Final[dict[type[StorageError], int]] = {
@@ -67,9 +69,17 @@ def create_app(
             app.state.db = db or Database(resolved.database_url, echo=resolved.debug)
             stack.push_async_callback(app.state.db.dispose)
             app.state.http = await stack.enter_async_context(httpx.AsyncClient())
-            app.state.audit_logger = audit_logger or HttpAuditLogger(
-                app.state.http, resolved.monitoring_url, token
+            events = compose_events(
+                transport=resolved.events_transport,
+                redis_url=resolved.redis_url,
+                db=app.state.db,
+                table=OUTBOX,
+                service="storage",
+                http_audit=HttpAuditLogger(app.state.http, resolved.monitoring_url, token),
+                injected_audit=audit_logger,
             )
+            stack.push_async_callback(events.stop)
+            app.state.audit_logger = events.audit
             app.state.timeline = timeline or MonitoringTimeline(
                 app.state.http, resolved.monitoring_url, token
             )

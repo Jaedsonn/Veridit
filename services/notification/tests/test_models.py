@@ -12,8 +12,9 @@ from veriditi_common.db import Database
 from veriditi_common.db_types import utcnow
 
 
-def test_metadata_only_has_notifications_sent() -> None:
-    assert set(Base.metadata.tables) == {"notifications_sent"}
+def test_metadata_only_has_the_tables_of_the_service() -> None:
+    # A outbox (ADR-031) é do próprio serviço: ele também produz auditoria
+    assert set(Base.metadata.tables) == {"notifications_sent", "notification_outbox"}
 
 
 @pytest.mark.parametrize(

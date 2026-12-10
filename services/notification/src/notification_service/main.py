@@ -12,7 +12,9 @@ from notification_service.adapters.sqlalchemy_repo import SqlAlchemyNotification
 from notification_service.api import notifications, templates
 from notification_service.catalog import build_registry
 from notification_service.config import Settings, get_settings
-from notification_service.dependencies import get_session
+from notification_service.consumer import build_notification_consumer
+from notification_service.dependencies import build_send_notification, get_session
+from notification_service.models import OUTBOX
 from notification_service.ports import Clock, EmailSender, MessageIdFactory, Sleep
 from veriditi_common.audit import AuditLogger, HttpAuditLogger
 from veriditi_common.db import Database
@@ -21,7 +23,9 @@ from veriditi_common.errors import install_error_handlers
 from veriditi_common.health import build_health_router
 from veriditi_common.logging import configure_logging
 from veriditi_common.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
+from veriditi_common.outbox import compose_events
 from veriditi_common.security import install_internal_auth
+from veriditi_common.streams import consumer_name
 
 # O pedido real tem menos de 1 KiB; a folga cobre o data dos templates do #33
 MAX_BODY_BYTES: Final = 16 * 1024
@@ -64,12 +68,40 @@ def create_app(
         app.state.notifications = SqlAlchemyNotificationRepository(app.state.db.session_factory)
         # Um client por processo: o pool de conexões é reaproveitado entre requests
         app.state.http = httpx.AsyncClient()
-        app.state.audit_logger = audit_logger or HttpAuditLogger(
-            app.state.http, settings.monitoring_url, token
+        events = compose_events(
+            transport=settings.events_transport,
+            redis_url=settings.redis_url,
+            db=app.state.db,
+            table=OUTBOX,
+            service="notification",
+            http_audit=HttpAuditLogger(app.state.http, settings.monitoring_url, token),
+            injected_audit=audit_logger,
         )
-        yield
-        await app.state.http.aclose()
-        await app.state.db.dispose()
+        app.state.audit_logger = events.audit
+        # Consumidor do stream de e-mails: o mesmo caso de uso do POST /internal/notifications
+        consumer_task: asyncio.Task[None] | None = None
+        redis = None
+        if settings.redis_url:
+            from redis.asyncio import Redis
+
+            redis = Redis.from_url(settings.redis_url, decode_responses=True)
+            consumer = build_notification_consumer(
+                redis,
+                lambda scheduler: build_send_notification(app.state, scheduler),
+                consumer=consumer_name(settings.service_name),
+            )
+            consumer_task = asyncio.create_task(consumer.run(), name="notification-email-consumer")
+        try:
+            yield
+        finally:
+            if consumer_task is not None:
+                consumer_task.cancel()
+                await asyncio.gather(consumer_task, return_exceptions=True)
+            if redis is not None:
+                await redis.aclose()
+            await events.stop()
+            await app.state.http.aclose()
+            await app.state.db.dispose()
 
     app = FastAPI(title=f"{settings.service_name} service", lifespan=lifespan)
     app.state.settings = settings

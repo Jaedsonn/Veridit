@@ -31,6 +31,7 @@ from veriditi_common.db_types import (
     str_enum,
     utcnow,
 )
+from veriditi_common.outbox import outbox_table
 
 ORDER_IDEMPOTENCY_UNIQUE: Final = "uq_orders_tenant_id_idempotency_key"
 LEDGER_REFERENCE_UNIQUE: Final = "uq_credit_ledger_tenant_id_reason_reference_id"
@@ -198,3 +199,7 @@ class WebhookEventRecord(Base):
     processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     attempts: Mapped[int] = mapped_column(Integer(), server_default="0")
     last_error: Mapped[str | None] = mapped_column(String(200))
+
+
+# Outbox de eventos de auditoria e e-mails (ADR-031): o relay do serviço publica no Redis Streams
+OUTBOX = outbox_table(Base.metadata, "payment")

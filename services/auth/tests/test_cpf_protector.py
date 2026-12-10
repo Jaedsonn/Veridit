@@ -144,7 +144,7 @@ def test_empty_cpf_key_counts_as_missing(settings: Settings) -> None:
 async def test_app_exposes_the_protector_built_from_settings(
     settings: Settings, db: Database
 ) -> None:
-    app = create_app(settings=settings, db=db)
+    app = create_app(settings=settings.model_copy(update={"events_transport": "http"}), db=db)
 
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.cpf_protector, AesGcmCpfProtector)
