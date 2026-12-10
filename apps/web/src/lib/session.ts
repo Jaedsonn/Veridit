@@ -2,12 +2,19 @@ import "server-only";
 
 import { cookies } from "next/headers";
 
-import { ACCESS_COOKIE, REFRESH_COOKIE, sessionCookies, type TokenPair } from "./tokens";
+import { ACCESS_COOKIE, REFRESH_COOKIE, accessCookie, sessionCookies, type AccessTokenResult, type TokenPair } from "./tokens";
 
 /** Só funciona em Server Actions e Route Handlers (regra do Next para escrita de cookies). */
 export async function setSession(tokens: TokenPair): Promise<void> {
   const store = await cookies();
   for (const c of sessionCookies(tokens)) store.set(c.name, c.value, c.options);
+}
+
+/** Troca de contexto (#111): só o access token muda, o refresh continua o mesmo. */
+export async function setActiveTenantToken(tokens: AccessTokenResult): Promise<void> {
+  const store = await cookies();
+  const c = accessCookie(tokens);
+  store.set(c.name, c.value, c.options);
 }
 
 export async function clearSession(): Promise<void> {

@@ -7,10 +7,12 @@ import { useClientValidation } from "@/components/forms/use-client-validation";
 import { AuthHeader } from "@/components/layout/auth-card";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { CardFooter } from "@/components/ui/card";
 import { FormField } from "@/components/ui/form-field";
 import { LockIcon, MailIcon } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import { ResultState } from "@/components/ui/result-state";
+import { TextLink } from "@/components/ui/text-link";
 import { initialFormState } from "@/lib/form-state";
 import { forgotPasswordSchema } from "@/lib/validation/auth";
 
@@ -60,6 +62,9 @@ export function ForgotPasswordForm() {
           Enviar link
         </Button>
       </form>
+      <CardFooter className="mt-6 text-center">
+        Lembrou a senha? <TextLink href="/entrar">Entrar</TextLink>
+      </CardFooter>
     </>
   );
 }

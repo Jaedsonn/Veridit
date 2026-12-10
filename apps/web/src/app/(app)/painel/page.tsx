@@ -11,7 +11,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getBalance } from "@/lib/credits";
-import { getCurrentUser } from "@/lib/user";
+import { can } from "@/lib/permissions";
+import { getCurrentUser, tenantName } from "@/lib/user";
 
 export const metadata: Metadata = { title: "Painel · Veriditi" };
 
@@ -19,6 +20,21 @@ async function Greeting() {
   const user = await getCurrentUser();
   const first = user.name.trim().split(/\s+/)[0];
   return <>Olá, {first}!</>;
+}
+
+async function TenantBadge() {
+  const user = await getCurrentUser();
+  return <Badge variant="brand">{tenantName(user)}</Badge>;
+}
+
+async function BuyCreditsAction() {
+  const user = await getCurrentUser();
+  if (!can(user.active_tenant.role, "credits:purchase")) return null;
+  return (
+    <Link href="/creditos" className={buttonClasses("primary")}>
+      Comprar créditos
+    </Link>
+  );
 }
 
 async function CreditBalance() {
@@ -54,6 +70,11 @@ export default function PainelPage() {
           </Suspense>
         }
         description="Bem-vindo(a) ao Veriditi. Acompanhe seu saldo e suas provas digitais."
+        meta={
+          <Suspense fallback={null}>
+            <TenantBadge />
+          </Suspense>
+        }
       />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -70,9 +91,9 @@ export default function PainelPage() {
             </Suspense>
           </div>
           <div className="mt-auto flex flex-wrap gap-3">
-            <Link href="/creditos" className={buttonClasses("primary")}>
-              Comprar créditos
-            </Link>
+            <Suspense fallback={null}>
+              <BuyCreditsAction />
+            </Suspense>
             <Link href="/creditos/extrato" className={buttonClasses("secondary")}>
               Ver extrato
             </Link>

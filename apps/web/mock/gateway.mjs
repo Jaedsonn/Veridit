@@ -29,6 +29,29 @@ const DEMO_EVIDENCES = new Map([
 let nextId = 1;
 let nextRegistrationId = 1;
 
+// Contexto de tenant (#111): uma organização de demonstração, pra testar o seletor sem
+// precisar de telas de organização (ainda não existem no mock). Todo cadastro novo entra
+// nela como member, então dá pra ver o "Comprar créditos" sumir ao trocar de contexto.
+const DEMO_ORG = { id: 900001, legal_name: "Escritório Demo Ltda.", trade_name: "Escritório Demo" };
+const orgMembers = new Map([[DEMO_ORG.id, new Map()]]); // orgId -> Map(userId -> role)
+
+const organizationsOf = (userId) => {
+  const out = [];
+  for (const [orgId, members] of orgMembers) {
+    const role = members.get(userId);
+    if (role && orgId === DEMO_ORG.id) {
+      out.push({ id: DEMO_ORG.id, legal_name: DEMO_ORG.legal_name, trade_name: DEMO_ORG.trade_name, role });
+    }
+  }
+  return out;
+};
+
+const activeTenantOf = (userId, tenantId) => {
+  if (tenantId === userId) return { id: userId, kind: "personal", role: "admin" };
+  const role = orgMembers.get(tenantId)?.get(userId) ?? "admin";
+  return { id: tenantId, kind: "organization", role };
+};
+
 // MFA (#18): desafios do mfa_token, TOTP (RFC 6238) e códigos de recuperação
 const MFA_ENFORCED = process.env.MOCK_MFA_ENFORCED !== "0";
 const challenges = new Map(); // mfa_token -> { userId, kind, failures, exp, used }
@@ -121,7 +144,7 @@ const readBody = (req) =>
     });
   });
 
-const publicUser = (u) => ({
+const publicUser = (u, tenantId = u.id) => ({
   id: u.id,
   name: u.name,
   email: u.email,
@@ -133,6 +156,8 @@ const publicUser = (u) => ({
   oab: u.oabRegistrations.find((r) => r.kind === "principal" && r.status !== "rejected") ?? null,
   oab_registrations: u.oabRegistrations,
   mfa_enabled: Boolean(u.mfa?.enabled),
+  active_tenant: activeTenantOf(u.id, tenantId),
+  organizations: organizationsOf(u.id),
 });
 
 // Inscrição nova sempre pending (#64); a conferência é do operador, pela CLI do auth
@@ -167,19 +192,23 @@ const newCode = (email) => {
   console.log(`\n[mock] código de verificação para ${email}: ${code}\n`);
 };
 
-const issueTokens = (userId, family = randomUUID()) => {
+const issueTokens = (userId, family = randomUUID(), tenantId = userId) => {
   const at = randomBytes(24).toString("base64url");
   const rt = randomBytes(32).toString("base64url");
-  access.set(at, { userId, exp: Date.now() + ACCESS_TTL_S * 1000 });
+  access.set(at, { userId, tenantId, exp: Date.now() + ACCESS_TTL_S * 1000 });
   refresh.set(rt, { userId, family, revoked: false, exp: Date.now() + 7 * 86400_000 });
   return { access_token: at, refresh_token: rt, expires_in: ACCESS_TTL_S };
 };
 
-const authUser = (req) => {
+const accessEntryOf = (req) => {
   const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
   const entry = access.get(token);
-  if (!entry || entry.exp < Date.now()) return null;
-  return [...users.values()].find((u) => u.id === entry.userId) ?? null;
+  return entry && entry.exp >= Date.now() ? entry : null;
+};
+
+const authUser = (req) => {
+  const entry = accessEntryOf(req);
+  return entry ? (userById(entry.userId) ?? null) : null;
 };
 
 const passwordProblem = (p) => {
@@ -233,6 +262,7 @@ const routes = {
       oabRegistrations: oab ? [newRegistration(oab.number, oab.uf, oab.kind)] : [],
     };
     users.set(email, user);
+    orgMembers.get(DEMO_ORG.id).set(user.id, "member");
     newCode(email);
     send(res, 201, { id: user.id, email, status: user.status, user_type: user.userType });
   },
@@ -424,20 +454,40 @@ const routes = {
   },
 
   "GET /api/me": (req, res) => {
-    const user = authUser(req);
-    if (!user) return fail(res, 401, "unauthorized", "Não autenticado.");
-    send(res, 200, publicUser(user));
+    const entry = accessEntryOf(req);
+    const user = entry && userById(entry.userId);
+    if (!entry || !user) return fail(res, 401, "unauthorized", "Não autenticado.");
+    send(res, 200, publicUser(user, entry.tenantId));
   },
 
   "PATCH /api/me": async (req, res, b) => {
-    const user = authUser(req);
-    if (!user) return fail(res, 401, "unauthorized", "Não autenticado.");
+    const entry = accessEntryOf(req);
+    const user = entry && userById(entry.userId);
+    if (!entry || !user) return fail(res, 401, "unauthorized", "Não autenticado.");
     if (b.name !== undefined) {
       const name = String(b.name).trim();
       if (!name || name.length > 120) return invalid(res, "name", "Nome inválido.");
       user.name = name;
     }
-    send(res, 200, publicUser(user));
+    send(res, 200, publicUser(user, entry.tenantId));
+  },
+
+  // Troca o tenant ativo da sessão (#105/#111): só emite um access token novo.
+  "POST /api/auth/context": async (req, res, b) => {
+    const entry = accessEntryOf(req);
+    const user = entry && userById(entry.userId);
+    if (!entry || !user) return fail(res, 401, "unauthorized", "Não autenticado.");
+    const orgId = Number(b.organization_id);
+    if (!Number.isInteger(orgId) || orgId <= 0) return invalid(res, "organization_id", "Organização inválida.");
+    const refreshEntry = refresh.get(b.refresh_token);
+    if (!refreshEntry || refreshEntry.revoked || refreshEntry.exp < Date.now() || refreshEntry.userId !== user.id)
+      return fail(res, 401, "unauthorized", "Sessão inválida.");
+    if (orgId !== user.id && !orgMembers.get(orgId)?.has(user.id)) {
+      return fail(res, 403, "not_a_member", "Você não é membro desta organização.");
+    }
+    const at = randomBytes(24).toString("base64url");
+    access.set(at, { userId: user.id, tenantId: orgId, exp: Date.now() + ACCESS_TTL_S * 1000 });
+    send(res, 200, { access_token: at, token_type: "Bearer", expires_in: ACCESS_TTL_S });
   },
 
   "GET /api/me/oab-registrations": (req, res) => {

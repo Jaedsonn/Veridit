@@ -44,6 +44,7 @@ const CODE_MESSAGES: Record<string, string> = {
   order_not_payable: "Este pedido não aceita mais pagamento. Gere um novo PIX.",
   idempotency_key_reused: "Não foi possível criar o pedido. Recarregue a página e tente de novo.",
   payment_provider_unavailable: "Serviço de pagamento indisponível. Tente novamente em instantes.",
+  not_a_member: "Você não é membro desta organização.",
 };
 
 const STATUS_MESSAGES: Record<number, string> = {

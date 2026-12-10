@@ -57,6 +57,7 @@ export function RegisterForm() {
   // CPF do último envio: o erro do envio (inclusive "já cadastrado") some quando o CPF muda
   const [submittedCpf, setSubmittedCpf] = useState<string | null>(null);
   const [oabUf, setOabUf] = useState(v.oabUf ?? "");
+  const [oabNumber, setOabNumber] = useState(v.oabNumber ?? "");
 
   const cpfError = cpfLiveError(cpf, cpfBlurred) ?? (cpf === submittedCpf ? errors.cpf : undefined);
   const cpfOk = !cpfError && cpfDigits(cpf) !== null;
@@ -144,7 +145,8 @@ export function RegisterForm() {
                   pattern="[0-9]*"
                   autoComplete="off"
                   maxLength={6}
-                  defaultValue={v.oabNumber}
+                  value={oabNumber}
+                  onChange={(e) => setOabNumber(e.target.value)}
                 />
               </FormField>
               <FormField id="oabUf" label="UF:" error={errors.oabUf} required>

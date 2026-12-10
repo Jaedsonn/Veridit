@@ -4,8 +4,9 @@ export type Step = { id: string; label: string };
 
 /**
  * Indicador de etapas (padrão Path do SLDS). `current` é a posição, a partir de 1, da etapa
- * em andamento: as anteriores ficam `complete` e as seguintes `incomplete`. No celular só
- * a etapa atual mostra o nome. A etapa atual leva `aria-current="step"`.
+ * em andamento: as anteriores ficam `complete` e as seguintes `incomplete`. No celular os
+ * nomes ficam escondidos (só os círculos cabem) e um resumo textual aparece abaixo da
+ * trilha. A etapa atual leva `aria-current="step"`.
  */
 export function Stepper({
   steps,
@@ -16,6 +17,7 @@ export function Stepper({
   current: number;
   label?: string;
 }) {
+  const currentStep = steps[current - 1];
   return (
     <nav aria-label={label}>
       <ol className="flex items-center">
@@ -26,7 +28,7 @@ export function Stepper({
             <li
               key={step.id}
               aria-current={state === "current" ? "step" : undefined}
-              className={cn("flex items-center", i < steps.length - 1 && "flex-1")}
+              className={cn("flex min-w-0 items-center", i < steps.length - 1 && "flex-1")}
             >
               <span className="flex items-center gap-2">
                 <span
@@ -48,8 +50,8 @@ export function Stepper({
                 </span>
                 <span
                   className={cn(
-                    "text-sm font-bold",
-                    state === "current" ? "text-brand-strong" : "hidden text-on-surface-2 sm:inline",
+                    "hidden text-sm font-bold sm:inline",
+                    state === "current" ? "text-brand-strong" : "text-on-surface-2",
                   )}
                 >
                   {step.label}
@@ -60,13 +62,18 @@ export function Stepper({
               {i < steps.length - 1 && (
                 <span
                   aria-hidden="true"
-                  className={cn("mx-3 h-0.5 flex-1", position < current ? "bg-brand" : "bg-border-1")}
+                  className={cn("mx-3 h-0.5 min-w-4 flex-1", position < current ? "bg-brand" : "bg-border-1")}
                 />
               )}
             </li>
           );
         })}
       </ol>
+      {currentStep && (
+        <p aria-hidden="true" className="mt-2 text-sm font-bold text-brand-strong sm:hidden">
+          Etapa {current} de {steps.length} — {currentStep.label}
+        </p>
+      )}
     </nav>
   );
 }

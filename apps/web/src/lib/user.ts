@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { gatewayFetch } from "./gateway";
+import type { Role } from "./permissions";
 import type { OabKind, OabSituation, OabStatus, OabUf } from "./validation/oab";
 
 /**
@@ -25,6 +26,21 @@ export type OabRegistration = ProfileOab & {
   verified_at: string | null;
 };
 
+/** Tenant da sessão atual (#105): a conta pessoal ou uma organização. */
+export type ActiveTenant = {
+  id: number;
+  kind: "personal" | "organization";
+  role: Role;
+};
+
+/** Organização de que a pessoa é membro (#105), para o seletor de contexto. */
+export type ProfileOrganization = {
+  id: number;
+  legal_name: string;
+  trade_name: string | null;
+  role: Role;
+};
+
 /** Contrato de `GET /api/me` (#10; tipo, CPF mascarado e OAB na #60; inscrições na #64). */
 export type Profile = {
   id: number;
@@ -40,7 +56,16 @@ export type Profile = {
   /** Sem MFA a área logada manda para /mfa/configurar (#20). */
   mfa_enabled: boolean;
   oab_registrations: OabRegistration[];
+  active_tenant: ActiveTenant;
+  organizations: ProfileOrganization[];
 };
+
+/** Nome do tenant ativo para exibir na interface (#111). */
+export function tenantName(user: Pick<Profile, "name" | "active_tenant" | "organizations">): string {
+  if (user.active_tenant.kind === "personal") return user.name;
+  const org = user.organizations.find((o) => o.id === user.active_tenant.id);
+  return org?.trade_name ?? org?.legal_name ?? "Organização";
+}
 
 /**
  * Data Access Layer do usuário logado. `cache` evita buscar o perfil duas vezes

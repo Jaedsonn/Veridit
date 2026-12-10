@@ -12,10 +12,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getBalance, getPackages, type CreditPackage } from "@/lib/credits";
 import { creditsLabel, formatBRL } from "@/lib/money";
+import { can } from "@/lib/permissions";
+import { getCurrentUser, tenantName } from "@/lib/user";
 
 import { PurchaseStepper } from "./purchase-stepper";
 
 export const metadata: Metadata = { title: "Créditos · Veriditi" };
+
+async function TenantBadge() {
+  const user = await getCurrentUser();
+  return <Badge variant="brand">{tenantName(user)}</Badge>;
+}
 
 async function Balance() {
   const balance = await getBalance();
@@ -112,12 +119,40 @@ function PackagesFallback() {
   );
 }
 
+/** Esconde a compra de quem não tem `credits:purchase` (viewer/member, #111). */
+async function PurchaseSection() {
+  const user = await getCurrentUser();
+  if (!can(user.active_tenant.role, "credits:purchase")) {
+    return (
+      <p className="text-body-sm">Só quem administra esta organização pode comprar créditos.</p>
+    );
+  }
+  return (
+    <>
+      <div className="flex flex-col gap-4">
+        <h2 id="pacotes-title" className="text-section-title">
+          Escolha o pacote
+        </h2>
+        <PurchaseStepper current={1} />
+      </div>
+      <Suspense fallback={<PackagesFallback />}>
+        <Packages />
+      </Suspense>
+    </>
+  );
+}
+
 export default function CreditosPage() {
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
         title="Créditos"
         description="Cada registro de ocorrência usa créditos. Escolha um pacote, informe os dados de faturamento e pague com PIX."
+        meta={
+          <Suspense fallback={null}>
+            <TenantBadge />
+          </Suspense>
+        }
       />
       <Suspense
         fallback={
@@ -129,15 +164,9 @@ export default function CreditosPage() {
       >
         <Balance />
       </Suspense>
-      <section aria-labelledby="pacotes-title" className="flex flex-col gap-6">
-        <div className="flex flex-col gap-4">
-          <h2 id="pacotes-title" className="text-section-title">
-            Escolha o pacote
-          </h2>
-          <PurchaseStepper current={1} />
-        </div>
+      <section aria-label="Compra de créditos" className="flex flex-col gap-6">
         <Suspense fallback={<PackagesFallback />}>
-          <Packages />
+          <PurchaseSection />
         </Suspense>
       </section>
     </div>

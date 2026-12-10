@@ -13,6 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getStatement, type LedgerEntry } from "@/lib/credits";
 import { creditsLabel } from "@/lib/money";
+import { can } from "@/lib/permissions";
+import { getCurrentUser, tenantName } from "@/lib/user";
 
 export const metadata: Metadata = { title: "Extrato de créditos · Veriditi" };
 
@@ -64,6 +66,21 @@ const COLUMNS: DataTableColumn<LedgerEntry>[] = [
   },
 ];
 
+async function TenantBadge() {
+  const user = await getCurrentUser();
+  return <Badge variant="brand">{tenantName(user)}</Badge>;
+}
+
+async function BuyCreditsAction() {
+  const user = await getCurrentUser();
+  if (!can(user.active_tenant.role, "credits:purchase")) return null;
+  return (
+    <Link href="/creditos" className={buttonClasses("primary")}>
+      Comprar créditos
+    </Link>
+  );
+}
+
 async function Statement() {
   const { balance, entries } = await getStatement();
   return (
@@ -88,9 +105,9 @@ async function Statement() {
           title="Nenhum movimento ainda"
           description="As compras e os usos de créditos aparecem aqui."
           action={
-            <Link href="/creditos" className={buttonClasses("primary")}>
-              Comprar créditos
-            </Link>
+            <Suspense fallback={null}>
+              <BuyCreditsAction />
+            </Suspense>
           }
         />
       ) : (
@@ -112,10 +129,15 @@ export default function ExtratoPage() {
         title="Extrato de créditos"
         description="Compras, usos e estornos da sua carteira, do mais recente ao mais antigo."
         back={{ href: "/creditos", label: "Voltar para créditos" }}
+        meta={
+          <Suspense fallback={null}>
+            <TenantBadge />
+          </Suspense>
+        }
         actions={
-          <Link href="/creditos" className={buttonClasses("primary")}>
-            Comprar créditos
-          </Link>
+          <Suspense fallback={null}>
+            <BuyCreditsAction />
+          </Suspense>
         }
       />
       <Suspense
