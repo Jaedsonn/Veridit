@@ -81,3 +81,31 @@ export async function getEvidence(id: string): Promise<EvidenceDetail | null> {
   if (res.error.status === 404) return null;
   throw new Error(res.error.message);
 }
+
+/** Evento de `GET /api/evidences/{id}/audit` (RF20, #36). */
+export type TimelineEvent = { occurred_at: string; service: string; action: string; outcome: string };
+
+const ACTION_LABELS: Record<string, string> = {
+  "capture.capture.requested": "Captura solicitada",
+  "capture.capture.started": "Captura iniciada",
+  "capture.capture.completed": "Captura concluída",
+  "capture.capture.failed": "Captura falhou",
+  "storage.evidence.stored": "Prova armazenada",
+  "storage.evidence.viewed": "Prova visualizada",
+  "storage.evidence.downloaded": "Arquivo baixado",
+  "storage.evidence.integrity_violation": "Falha na conferência de integridade",
+  "payment.credits.debited": "Créditos debitados",
+  "payment.credits.refunded": "Créditos devolvidos",
+};
+
+export function actionLabel(action: string): string {
+  return ACTION_LABELS[action] ?? action;
+}
+
+/** A linha do tempo é complemento: se falhar, a página da prova segue (`null`). */
+export async function getTimeline(id: string): Promise<TimelineEvent[] | null> {
+  const res = await gatewayFetch<TimelineEvent[]>(`/api/evidences/${id}/audit`);
+  if (res.ok) return res.data;
+  if (res.error.status === 401) redirect("/sessao/expirada");
+  return null;
+}

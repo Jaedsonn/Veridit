@@ -8,11 +8,12 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { FileCheckIcon } from "@/components/ui/icons";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
-import { KIND_LABELS, getEvidence, isEvidenceKind } from "@/lib/evidences";
+import { KIND_LABELS, actionLabel, getEvidence, getTimeline, isEvidenceKind } from "@/lib/evidences";
 import { getMembers } from "@/lib/organizations";
 import { getCurrentUser } from "@/lib/user";
 
 import { CopyHash } from "./copy-hash";
+import { Preview } from "./preview";
 
 export const metadata: Metadata = { title: "Prova · Veriditi" };
 
@@ -40,7 +41,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 async function Evidence({ params }: { params: PageProps<"/provas/[id]">["params"] }) {
   const { id } = await params;
-  const [evidence, user] = await Promise.all([getEvidence(id), getCurrentUser()]);
+  const [evidence, user, timeline] = await Promise.all([getEvidence(id), getCurrentUser(), getTimeline(id)]);
   if (!evidence) notFound();
 
   // Responsável: o e-mail só vem para o próprio autor; na organização o nome sai dos membros.
@@ -114,17 +115,50 @@ async function Evidence({ params }: { params: PageProps<"/provas/[id]">["params"
                     {f.content_type} · {formatSize(f.size_bytes)}
                   </span>
                 </span>
-                <a
-                  href={`/provas/${evidence.evidence_id}/arquivo?tipo=${f.kind}`}
-                  className={buttonClasses("secondary")}
-                >
-                  Baixar arquivo
-                </a>
+                <span className="flex flex-wrap items-center gap-2">
+                  {(f.kind === "screenshot" || f.kind === "video") && (
+                    <Preview evidenceId={evidence.evidence_id} kind={f.kind} />
+                  )}
+                  <a
+                    href={`/provas/${evidence.evidence_id}/arquivo?tipo=${f.kind}`}
+                    className={buttonClasses("secondary")}
+                  >
+                    Baixar arquivo
+                  </a>
+                </span>
               </div>
               <CopyHash hash={f.sha256} label={`o hash do arquivo ${f.kind}`} />
             </li>
           ))}
         </ul>
+      </Card>
+
+      <Card aria-labelledby="linha-title" className="flex flex-col gap-4">
+        <CardHeader
+          titleId="linha-title"
+          title="Linha do tempo"
+          description="Pedido, armazenamento, visualizações e downloads desta prova."
+          divider
+        />
+        {timeline === null ? (
+          <p className="text-body-sm">Linha do tempo indisponível no momento.</p>
+        ) : timeline.length === 0 ? (
+          <p className="text-body-sm">Nenhum evento registrado ainda.</p>
+        ) : (
+          <ol className="flex flex-col gap-3 text-sm">
+            {timeline.map((e, i) => (
+              <li key={`${e.occurred_at}-${i}`} className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
+                <time dateTime={e.occurred_at} className="text-on-surface-2 tabular-nums sm:w-44 sm:shrink-0">
+                  {dateTime.format(new Date(e.occurred_at))}
+                </time>
+                <span className="font-medium">
+                  {actionLabel(e.action)}
+                  {e.outcome === "failure" && <> (sem sucesso)</>}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
       </Card>
     </div>
   );
