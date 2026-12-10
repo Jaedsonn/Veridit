@@ -11,7 +11,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Plataforma",
     items: [
       { href: "/painel", label: "Painel", icon: <HomeIcon /> },
-      { href: null, label: "Minhas provas", icon: <FileCheckIcon /> }, // Sprint 2 (#32)
+      { href: "/provas", label: "Minhas provas", icon: <FileCheckIcon /> },
     ],
   },
   {

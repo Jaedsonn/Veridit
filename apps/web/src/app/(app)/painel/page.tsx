@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getBalance } from "@/lib/credits";
+import { KIND_LABELS, getEvidencePage, isEvidenceKind } from "@/lib/evidences";
 import { can } from "@/lib/permissions";
 import { getCurrentUser, tenantName } from "@/lib/user";
 
@@ -45,6 +46,43 @@ async function MembersAction() {
     <Link href={`/organizacoes/${id}/membros`} className={buttonClasses("secondary")}>
       Gerenciar membros
     </Link>
+  );
+}
+
+const shortDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" });
+
+/** As 3 últimas provas do contexto ativo (#32); vazio e erro não derrubam o painel (RNF02). */
+async function LatestEvidences() {
+  let items;
+  try {
+    items = (await getEvidencePage({ limit: 3 })).items;
+  } catch {
+    return <p className="text-body-sm">Provas indisponíveis no momento.</p>;
+  }
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        titleAs="h3"
+        icon={<FileCheckIcon />}
+        title="Nenhuma prova ainda"
+        description="Quando a captura estiver disponível, suas provas aparecerão aqui com o hash SHA-256 para conferência."
+      />
+    );
+  }
+  return (
+    <ul className="flex flex-col divide-y divide-border-1 rounded-3 border border-border-1">
+      {items.map((e) => (
+        <li key={e.evidence_id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate font-medium">{e.title ?? "Sem título"}</span>
+            <span className="truncate text-xs text-on-surface-2">
+              {e.kinds.filter(isEvidenceKind).map((k) => KIND_LABELS[k]).join(", ")}
+            </span>
+          </span>
+          <span className="shrink-0 text-xs text-on-surface-2">{shortDate.format(new Date(e.created_at))}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -120,14 +158,15 @@ export default function PainelPage() {
             title="Minhas provas"
             icon={<FileCheckIcon />}
             description="Capturas de tela e gravações com hash e trilha de auditoria."
-            action={<Badge>em breve</Badge>}
+            action={
+              <Link href="/provas" className={buttonClasses("secondary")}>
+                Ver todas
+              </Link>
+            }
           />
-          <EmptyState
-            titleAs="h3"
-            icon={<FileCheckIcon />}
-            title="Nenhuma prova ainda"
-            description="Quando a captura estiver disponível, suas provas aparecerão aqui com o hash SHA-256 para conferência."
-          />
+          <Suspense fallback={<Skeleton className="h-28 rounded-3" />}>
+            <LatestEvidences />
+          </Suspense>
           <Button disabled className="mt-auto self-start">
             Iniciar uma gravação
           </Button>
