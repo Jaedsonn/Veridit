@@ -5,7 +5,7 @@ import { ACCESS_COOKIE, REFRESH_COOKIE, refreshTokens, sessionCookies } from "@/
 const GATEWAY_URL = process.env.GATEWAY_URL ?? "http://localhost:8080";
 
 /** Rotas do grupo (app): exigem sessão. */
-const PROTECTED = ["/capturas", "/provas", "/painel", "/perfil", "/creditos", "/organizacoes"];
+const PROTECTED = ["/capturas", "/provas", "/painel", "/perfil", "/creditos", "/organizacoes", "/atividades"];
 /** Telas de entrada: quem já está logado vai direto ao painel. */
 const GUEST_ONLY = ["/entrar", "/cadastro"];
 
@@ -69,6 +69,7 @@ export const config = {
     "/perfil/:path*",
     "/creditos/:path*",
     "/organizacoes/:path*",
+    "/atividades/:path*",
     "/entrar",
     "/cadastro",
   ],

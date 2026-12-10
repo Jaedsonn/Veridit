@@ -3,7 +3,7 @@ import { Suspense } from "react";
 
 import type { NavGroup } from "@/components/layout/app-nav";
 import { AppShell } from "@/components/layout/app-shell";
-import { BuildingIcon, CoinsIcon, FileCheckIcon, HomeIcon, UserIcon } from "@/components/ui/icons";
+import { BuildingIcon, CoinsIcon, FileCheckIcon, HistoryIcon, HomeIcon, UserIcon } from "@/components/ui/icons";
 import { getCurrentUser } from "@/lib/user";
 
 const NAV_GROUPS: NavGroup[] = [
@@ -19,6 +19,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/creditos", label: "Créditos", icon: <CoinsIcon /> },
       { href: "/organizacoes", label: "Organizações", icon: <BuildingIcon /> },
+      { href: "/atividades", label: "Atividades", icon: <HistoryIcon /> },
       { href: "/perfil", label: "Perfil", icon: <UserIcon /> },
     ],
   },
