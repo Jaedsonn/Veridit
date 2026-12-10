@@ -78,7 +78,9 @@ async def test_members_list_and_open_every_evidence_of_the_organization(
 
 
 @pytest.mark.parametrize(
-    "path", ["", "/download?file=screenshot", "/package", "/audit"], ids=lambda p: p or "detalhe"
+    "path",
+    ["", "/download?file=screenshot", "/package", "/audit", "/report"],
+    ids=lambda p: p or "detalhe",
 )
 @pytest.mark.parametrize(
     "headers",

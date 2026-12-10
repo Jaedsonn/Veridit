@@ -16,6 +16,7 @@ class Settings(ServiceSettings):
     db_user: str = "storage_svc"
 
     # Porta do `make dev`; no compose é http://monitoring:8000
+    auth_url: str = "http://localhost:8001"
     monitoring_url: str = "http://localhost:8003"
     # Vai no README do pacote da prova, para conferir em /verificar
     web_url: str = "http://localhost:3000"

@@ -855,8 +855,13 @@ Todos os membros veem as provas do tenant; a de outro tenant responde igual à i
 | `GET /api/evidences?cursor=&kind=&limit=` | Provas do tenant, mais recentes primeiro: título, URL, início, fim, tipos, hash da prova e `created_by_user_id` (REQ12) |
 | `GET /api/evidences/{id}` | Detalhe com o número de imagens e vídeos, o autor (`created_by_user_id`; `owner_email` só para o próprio autor, senão `null`), os hashes e o fim da retenção (REQ13) |
 | `GET /api/evidences/{id}/download?file=screenshot\|video\|html\|manifest` | O arquivo, com `X-Content-SHA256` e `Content-Disposition` |
-| `GET /api/evidences/{id}/package` | `.zip` com os arquivos, o `manifest.json`, um `README.txt` de como conferir (`sha256sum`, `Get-FileHash`) e a `linha-do-tempo.json` |
+| `GET /api/evidences/{id}/report` | PDF do registro com o CPF mascarado, restrito ao autor no tenant ativo. O header `X-Content-SHA256` traz o hash do PDF. |
+| `GET /api/evidences/{id}/package` | `.zip` com os arquivos verificados, manifesto, README, linha do tempo, `relatorio.pdf` e `relatorio.pdf.sha256` |
 | `GET /api/evidences/{id}/audit` | Linha do tempo da prova, da trilha de auditoria (#34) |
+
+O ZIP compartilhado na organização inclui uma versão técnica do relatório com o ID do autor.
+O ZIP solicitado pelo próprio autor inclui nome e CPF mascarado quando o Auth está disponível.
+Use `sha256sum -c relatorio.pdf.sha256` no diretório extraído para conferir o PDF do pacote.
 
 Todo arquivo é lido do bucket para um temporário enquanto o SHA-256 é recalculado. Só com
 o hash igual ao do banco algo é entregue; diferente, a resposta é
@@ -907,7 +912,7 @@ ficam indisponíveis.
 | as mesmas | POST, PATCH, DELETE (prefixo) | protegida | 30 por IP por minuto, num bucket só para todas |
 | `/api/audit/me` | GET | protegida | — (upstream monitoring, #34) |
 | `/api/audit/tenant` | GET | protegida | — (upstream monitoring, #110; só `admin` do tenant ativo) |
-| `/api/evidences` (e `/{id}`, `/download`, `/package`, `/audit`) | GET | protegida | — (upstream storage, #28) |
+| `/api/evidences` (e `/{id}`, `/download`, `/package`, `/audit`, `/report`) | GET | protegida | — (upstream storage, #28) |
 | `/api/verify` | POST | pública | 30 por IP por minuto; corpo até 200 MB só aqui |
 | `/api/captures` (e `/{id}`, `/prices`) | GET, POST | protegida | 60 por IP por minuto; repassa o `Idempotency-Key` |
 | `/api/me/password` | POST | protegida | — |

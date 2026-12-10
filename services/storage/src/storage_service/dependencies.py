@@ -7,9 +7,10 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from storage_service.adapters.hashing import sha256_hasher
+from storage_service.adapters.report import render_report
 from storage_service.adapters.sqlalchemy_repo import SqlAlchemyEvidenceRepository
 from storage_service.config import Settings
-from storage_service.ports import Clock, EvidenceRepository, ObjectStore, Timeline
+from storage_service.ports import Clock, EvidenceRepository, ObjectStore, ReportProfile, Timeline
 from storage_service.use_cases.query import EvidenceQueries, VerifyHash
 from storage_service.use_cases.store_evidence import StoreEvidence
 from veriditi_common.audit import AuditLoggerDep
@@ -76,6 +77,11 @@ def get_timeline(request: Request) -> Timeline:
     return timeline
 
 
+def get_report_profile(request: Request) -> ReportProfile:
+    profile: ReportProfile = request.app.state.report_profile
+    return profile
+
+
 def get_evidence_queries(
     repository: RepositoryDep,
     store: ObjectStoreDep,
@@ -83,9 +89,18 @@ def get_evidence_queries(
     clock: ClockDep,
     settings: SettingsDep,
     timeline: Annotated[Timeline, Depends(get_timeline)],
+    profile: Annotated[ReportProfile, Depends(get_report_profile)],
 ) -> EvidenceQueries:
     return EvidenceQueries(
-        repository, store, audit, sha256_hasher, clock, timeline, web_url=settings.web_url
+        repository,
+        store,
+        audit,
+        sha256_hasher,
+        clock,
+        timeline,
+        report_profile=profile,
+        render_report=render_report,
+        web_url=settings.web_url,
     )
 
 

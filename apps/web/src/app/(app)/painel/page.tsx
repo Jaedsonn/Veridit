@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonClasses } from "@/components/ui/button";
+import { buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CoinsIcon, FileCheckIcon } from "@/components/ui/icons";
@@ -11,6 +12,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getBalance } from "@/lib/credits";
+import { evidenceDate, evidenceTitle } from "@/lib/evidence";
+import { getEvidencePage } from "@/lib/evidence-api";
 import { can } from "@/lib/permissions";
 import { getCurrentUser, tenantName } from "@/lib/user";
 
@@ -71,6 +74,28 @@ function BalanceFallback() {
   );
 }
 
+async function RecentEvidence() {
+  const result = await getEvidencePage({ limit: 3 });
+  if (!result.ok) {
+    if (result.error.status === 401) redirect("/sessao/expirada");
+    return <p className="text-body-sm">As provas estão indisponíveis no momento.</p>;
+  }
+  const { items } = result.data;
+  if (items.length === 0) return <EmptyState titleAs="h3" icon={<FileCheckIcon />} title="Nenhuma prova ainda" />;
+  return (
+    <ul className="divide-y divide-border-1">
+      {items.map((proof) => (
+        <li key={proof.evidence_id} className="flex flex-wrap gap-x-3 gap-y-1 py-3">
+          <Link href={`/provas/${proof.evidence_id}`} className="min-w-0 flex-1 break-words font-bold text-brand-strong hover:underline">
+            {evidenceTitle(proof)}
+          </Link>
+          <time className="text-body-sm" dateTime={proof.finished_at}>{evidenceDate(proof.finished_at)}</time>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function PainelPage() {
   return (
     <div className="flex flex-col gap-8">
@@ -120,17 +145,14 @@ export default function PainelPage() {
             title="Minhas provas"
             icon={<FileCheckIcon />}
             description="Capturas de tela e gravações com hash e trilha de auditoria."
-            action={<Badge>em breve</Badge>}
           />
-          <EmptyState
-            titleAs="h3"
-            icon={<FileCheckIcon />}
-            title="Nenhuma prova ainda"
-            description="Quando a captura estiver disponível, suas provas aparecerão aqui com o hash SHA-256 para conferência."
-          />
-          <Button disabled className="mt-auto self-start">
-            Iniciar uma gravação
-          </Button>
+          <Suspense fallback={<Spinner label="Carregando últimas provas" />}>
+            <RecentEvidence />
+          </Suspense>
+          <div className="mt-auto flex flex-wrap gap-3">
+            <Link href="/capturas/nova" className={buttonClasses()}>Novo registro</Link>
+            <Link href="/provas" className={buttonClasses("secondary")}>Ver todas</Link>
+          </div>
         </Card>
       </div>
     </div>

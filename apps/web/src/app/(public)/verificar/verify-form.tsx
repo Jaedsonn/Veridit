@@ -153,7 +153,7 @@ function VerifyFormInner({ onReset }: { onReset: () => void }) {
           >
             <FileCheckIcon className="size-8 text-on-surface-3" />
             <span className="font-bold text-on-surface-1">Arraste o arquivo aqui ou clique para escolher</span>
-            <span className="text-body-sm">Imagem, vídeo ou pacote da prova, até 200 MB</span>
+            <span className="text-body-sm">Imagem, vídeo ou manifesto da prova, até 200 MB</span>
             <input
               ref={inputRef}
               id={dropId}
@@ -165,7 +165,7 @@ function VerifyFormInner({ onReset }: { onReset: () => void }) {
           </label>
           <p id={`${dropId}-privacy`} className="flex items-start gap-2 text-body-sm">
             <LockIcon className="mt-0.5 size-4 text-on-surface-3" />
-            O arquivo não sai do seu computador: só o hash é enviado para a verificação.
+            Só o hash é enviado. Para conferir um ZIP, extraia e verifique os arquivos do pacote.
           </p>
           <div aria-live="polite">
             {hashing && <Spinner label="Calculando o hash do arquivo" />}

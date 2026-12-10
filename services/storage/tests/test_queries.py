@@ -109,7 +109,9 @@ async def test_detail_has_counts_owner_hashes_and_retention(
 
 
 @pytest.mark.parametrize(
-    "path", ["", "/download?file=screenshot", "/package", "/audit"], ids=lambda p: p or "detalhe"
+    "path",
+    ["", "/download?file=screenshot", "/package", "/audit", "/report"],
+    ids=lambda p: p or "detalhe",
 )
 async def test_other_people_cannot_reach_my_evidence(client: AsyncClient, path: str) -> None:
     stored = await _store(client, 7, {"screenshot": (PNG, "image/png")})
@@ -196,8 +198,13 @@ async def test_package_has_files_manifest_readme_and_timeline(
             "manifest.json",
             "README.txt",
             "linha-do-tempo.json",
+            "relatorio.pdf",
+            "relatorio.pdf.sha256",
         }
         assert zf.read("screenshot.png") == PNG
+        pdf = zf.read("relatorio.pdf")
+        assert pdf.startswith(b"%PDF-")
+        assert _sha(pdf) in zf.read("relatorio.pdf.sha256").decode()
         assert _sha(zf.read("manifest.json")) == stored["manifest_sha256"]
         readme = zf.read("README.txt").decode()
         assert _sha(PNG) in readme

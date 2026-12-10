@@ -13,6 +13,7 @@ type GatewayInit = {
   body?: unknown;
   /** Envia `Authorization: Bearer` a partir do cookie (padrão: true). */
   auth?: boolean;
+  signal?: AbortSignal;
   /** Headers extras que o gateway repassa (ex.: `Idempotency-Key` dos pedidos, #22). */
   headers?: Record<string, string>;
 };
@@ -35,58 +36,61 @@ async function send(path: string, init: GatewayInit, token: string | undefined, 
   if (init.body !== undefined) reqHeaders["Content-Type"] = "application/json";
   if (token) reqHeaders.Authorization = `Bearer ${token}`;
 
-  return fetch(new URL(path, GATEWAY_URL), {
-    method: init.method ?? "GET",
-    headers: reqHeaders,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
-    cache: "no-store",
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GATEWAY_TIMEOUT_MS);
+  try {
+    return await fetch(new URL(path, GATEWAY_URL), {
+      method: init.method ?? "GET",
+      headers: reqHeaders,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
+      cache: "no-store",
+      redirect: "manual",
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/**
- * Cliente do API Gateway — só roda no servidor (BFF, ADR-017).
- * Em 401 numa rota autenticada, tenta renovar a sessão UMA vez e repete a chamada.
- */
-export async function gatewayFetch<T = unknown>(path: string, init: GatewayInit = {}): Promise<ApiResult<T>> {
+/** Reutilizado nas rotas de arquivo para manter o corpo em streaming. */
+export async function gatewayResponse(path: string, init: GatewayInit = {}): Promise<Response> {
   const useAuth = init.auth ?? true;
   const store = await cookies();
   const extra = await forwardedHeaders();
+  const token = useAuth ? store.get(ACCESS_COOKIE)?.value : undefined;
+  const refresh = useAuth ? store.get(REFRESH_COOKIE)?.value : undefined;
 
-  try {
-    let token = useAuth ? store.get(ACCESS_COOKIE)?.value : undefined;
-    const refresh = useAuth ? store.get(REFRESH_COOKIE)?.value : undefined;
+  let res: Response | undefined;
+  if (!useAuth || token) res = await send(path, init, token, extra);
 
-    let res: Response | undefined;
-    if (!useAuth || token) res = await send(path, init, token, extra);
-
-    if (useAuth && (!res || res.status === 401) && refresh) {
-      const tokens = await refreshTokens(GATEWAY_URL, refresh, extra);
-      if (tokens) {
-        try {
-          for (const c of sessionCookies(tokens)) store.set(c.name, c.value, c.options);
-        } catch {
-          // Server Component: cookies não podem ser escritos durante o render.
-          // O proxy.ts renova a sessão antes de chegar aqui na navegação normal.
-        }
-        token = tokens.access_token;
-        res = await send(path, init, token, extra);
+  if (useAuth && (!res || res.status === 401) && refresh) {
+    const tokens = await refreshTokens(GATEWAY_URL, refresh, extra);
+    if (tokens) {
+      try {
+        for (const c of sessionCookies(tokens)) store.set(c.name, c.value, c.options);
+      } catch {
+        // O proxy renova antes do render de um Server Component, que não pode escrever cookies.
       }
+      await res?.body?.cancel();
+      return send(path, init, tokens.access_token, extra);
     }
+  }
+  return res ?? new Response(null, { status: 401 });
+}
 
-    if (!res) {
-      return { ok: false, error: parseApiError(401, null) };
-    }
-
+export async function gatewayFetch<T = unknown>(path: string, init: GatewayInit = {}): Promise<ApiResult<T>> {
+  try {
+    const res = await gatewayResponse(path, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+    });
     const text = await res.text();
     const body: unknown = text ? safeJson(text) : null;
-
     if (!res.ok) {
       return { ok: false, error: parseApiError(res.status, body, res.headers.get("retry-after")) };
     }
     return { ok: true, status: res.status, data: body as T };
   } catch {
-    // Timeout ou gateway fora do ar: a web continua de pé e mostra uma mensagem (RNF02).
     return { ok: false, error: unavailableError() };
   }
 }

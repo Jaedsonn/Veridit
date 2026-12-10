@@ -10,6 +10,7 @@ from storage_service.adapters.memory_timeline import InMemoryTimeline
 from storage_service.config import MIB, Settings
 from storage_service.main import create_app
 from storage_service.models import Base
+from storage_service.ports import ReportAuthor
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.security import (
@@ -90,6 +91,10 @@ def timeline() -> InMemoryTimeline:
     return InMemoryTimeline()
 
 
+async def report_profile(user_id: int, _email: str) -> ReportAuthor:
+    return ReportAuthor(f"Autora {user_id}", "***.123.456-**")
+
+
 @pytest.fixture
 async def app(
     settings: Settings,
@@ -100,7 +105,13 @@ async def app(
     timeline: InMemoryTimeline,
 ) -> AsyncIterator[FastAPI]:
     application = create_app(
-        settings, db, audit, object_store=store, clock=clock, timeline=timeline
+        settings,
+        db,
+        audit,
+        object_store=store,
+        clock=clock,
+        timeline=timeline,
+        report_profile=report_profile,
     )
     async with application.router.lifespan_context(application):
         yield application

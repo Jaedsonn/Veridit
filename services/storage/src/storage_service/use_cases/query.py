@@ -11,6 +11,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import UTC
+from hashlib import sha256
 from ipaddress import ip_address
 from typing import IO, Final
 
@@ -22,6 +23,7 @@ from storage_service.domain import (
     FileNotInEvidenceError,
     HashMatch,
     IntegrityViolationError,
+    ReportProfileUnavailableError,
     StoredFile,
     key_belongs_to,
 )
@@ -30,6 +32,9 @@ from storage_service.ports import (
     EvidenceRepository,
     HasherFactory,
     ObjectStore,
+    ReportAuthor,
+    ReportProfile,
+    ReportRenderer,
     Timeline,
     TimelineEntry,
 )
@@ -37,6 +42,7 @@ from veriditi_common.audit import AuditEvent, AuditLogger, AuditOutcome
 
 # Até 8 MiB fica em memória; acima, o temporário vai para o disco
 SPOOL_BYTES: Final = 8 * 1024 * 1024
+MAX_REPORT_IMAGE_BYTES: Final = 8 * 1024 * 1024
 
 README: Final = """Prova digital registrada pelo Veriditi
 =====================================
@@ -63,6 +69,9 @@ Windows (PowerShell):
 Também é possível conferir em {web_url}/verificar, que calcula o hash no navegador
 sem enviar o arquivo.
 
+Confira o PDF com relatorio.pdf.sha256 (sha256sum -c relatorio.pdf.sha256).
+O hash do PDF corresponde à versão deste pacote.
+
 linha-do-tempo.json traz os eventos de auditoria da prova (pedido, armazenamento e
 downloads), da trilha encadeada por hash do Veriditi.
 """
@@ -84,11 +93,26 @@ class VerifiedFile:
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceReport:
+    content: bytes
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class Actor:
     user_id: int
     # Tenant ativo da requisição: só as provas dele são visíveis (#109)
     tenant_id: int
     ip: str | None
+    email: str
+
+
+def _final_url(content: IO[bytes], default: str) -> str:
+    try:
+        url = json.load(content)["details"].get("final_url")
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return default
+    return url if isinstance(url, str) and url else default
 
 
 def _filename(evidence: Evidence, file: StoredFile) -> str:
@@ -105,6 +129,8 @@ class EvidenceQueries:
         clock: Clock,
         timeline: Timeline,
         *,
+        report_profile: ReportProfile,
+        render_report: ReportRenderer,
         web_url: str,
     ) -> None:
         self._repository = repository
@@ -113,6 +139,8 @@ class EvidenceQueries:
         self._hasher = hasher
         self._clock = clock
         self._timeline = timeline
+        self._report_profile = report_profile
+        self._render_report = render_report
         self._web_url = web_url
 
     async def list_for_tenant(
@@ -141,16 +169,71 @@ class EvidenceQueries:
         )
         return verified
 
+    async def report(self, actor: Actor, evidence_id: uuid.UUID) -> EvidenceReport:
+        evidence = await self._owned(actor, evidence_id)
+        if evidence.created_by_user_id != actor.user_id:
+            raise EvidenceNotFoundError()
+
+        author = await self._report_profile(actor.user_id, actor.email)
+        manifest = evidence.file(EvidenceKind.MANIFEST)
+        if manifest is None:
+            raise FileNotInEvidenceError()
+        verified = await self._verified(actor, evidence, manifest)
+        with verified.content:
+            final_url = _final_url(verified.content, evidence.url)
+
+        screenshot = evidence.file(EvidenceKind.SCREENSHOT)
+        preview = None
+        if screenshot is not None and screenshot.size_bytes <= MAX_REPORT_IMAGE_BYTES:
+            verified = await self._verified(actor, evidence, screenshot)
+            with verified.content:
+                preview = verified.content.read(MAX_REPORT_IMAGE_BYTES + 1)
+
+        return await self._generate_report(actor, evidence, final_url, author, preview)
+
+    async def _generate_report(
+        self,
+        actor: Actor,
+        evidence: Evidence,
+        final_url: str,
+        author: ReportAuthor | None,
+        preview: bytes | None,
+    ) -> EvidenceReport:
+        content = await self._render_report(evidence, final_url, author, preview)
+        digest = sha256(content).hexdigest()
+        await self._record(actor, evidence, "storage.evidence.report_generated", sha256=digest)
+        return EvidenceReport(content, digest)
+
+    async def _archive_author(self, actor: Actor, evidence: Evidence) -> ReportAuthor | None:
+        if actor.user_id != evidence.created_by_user_id:
+            return None
+        try:
+            return await self._report_profile(actor.user_id, actor.email)
+        except ReportProfileUnavailableError:
+            # A indisponibilidade do cadastro não interrompe o download dos arquivos da prova.
+            return None
+
     async def package(self, actor: Actor, evidence_id: uuid.UUID) -> VerifiedFile:
         """`.zip` com os arquivos conferidos, o manifest, um README e a linha do tempo"""
         evidence = await self._owned(actor, evidence_id)
         archive = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES)  # noqa: SIM115
+        final_url = evidence.url
+        preview = None
         try:
             with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for file in evidence.files:
                     verified = await self._verified(actor, evidence, file)
                     try:
                         name = file.object_key.rsplit("/", 1)[-1]
+                        if file.kind is EvidenceKind.MANIFEST:
+                            final_url = _final_url(verified.content, evidence.url)
+                            verified.content.seek(0)
+                        elif (
+                            file.kind is EvidenceKind.SCREENSHOT
+                            and file.size_bytes <= MAX_REPORT_IMAGE_BYTES
+                        ):
+                            preview = verified.content.read(MAX_REPORT_IMAGE_BYTES + 1)
+                            verified.content.seek(0)
                         with zf.open(name, "w", force_zip64=True) as entry:
                             while chunk := verified.content.read(1024 * 1024):
                                 entry.write(chunk)
@@ -158,11 +241,15 @@ class EvidenceQueries:
                         verified.close()
                 zf.writestr("README.txt", self._readme(evidence))
                 zf.writestr("linha-do-tempo.json", await self._timeline_json(evidence))
+                author = await self._archive_author(actor, evidence)
+                report = await self._generate_report(actor, evidence, final_url, author, preview)
+                zf.writestr("relatorio.pdf", report.content)
+                zf.writestr("relatorio.pdf.sha256", f"{report.sha256}  relatorio.pdf\n")
+            await self._record(actor, evidence, "storage.evidence.downloaded", file="package")
         except BaseException:
             archive.close()
             raise
         archive.seek(0)
-        await self._record(actor, evidence, "storage.evidence.downloaded", file="package")
         return VerifiedFile(file=None, content=archive, filename=f"veriditi-{evidence.id}.zip")
 
     async def timeline(self, actor: Actor, evidence_id: uuid.UUID) -> list[TimelineEntry]:
