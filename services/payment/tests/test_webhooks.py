@@ -13,6 +13,8 @@ from sqlalchemy import select
 
 from payment_service.adapters.sandbox_provider import SandboxPixProvider
 from payment_service.domain import (
+    CheckoutRequest,
+    CheckoutSession,
     OrderStatus,
     PixCharge,
     PixChargeRequest,
@@ -49,6 +51,9 @@ class StubProvider:
 
     async def create_pix_charge(self, request: PixChargeRequest) -> PixCharge:
         return await self._inner.create_pix_charge(request)
+
+    async def create_checkout(self, request: CheckoutRequest) -> CheckoutSession:
+        return await self._inner.create_checkout(request)
 
     def verify_webhook(
         self, headers: Mapping[str, str], query: Mapping[str, str]

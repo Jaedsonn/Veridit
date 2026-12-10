@@ -110,6 +110,7 @@ async def test_create_order_returns_pix_and_masks_cpf(
         "credits": 20,
         "amount_cents": 8000,
         "provider": "sandbox",
+        "payment_method": "pix",
     }
     assert "52998224725" not in str(event.model_dump())
 

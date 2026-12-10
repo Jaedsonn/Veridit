@@ -101,6 +101,8 @@ class OrderRecord(Base):
     provider: Mapped[str] = mapped_column(ascii_string(30))
     provider_payment_id: Mapped[str | None] = mapped_column(ascii_string(80))
     pix_copy_paste: Mapped[str | None] = mapped_column(Text())
+    payment_method: Mapped[str] = mapped_column(ascii_string(20), server_default="pix")
+    checkout_url: Mapped[str | None] = mapped_column(String(500))
     idempotency_key: Mapped[str] = mapped_column(ascii_string(80))
     billing_name: Mapped[str] = mapped_column(String(120))
     billing_email: Mapped[str] = mapped_column(String(255))

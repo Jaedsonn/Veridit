@@ -9,6 +9,8 @@ from collections.abc import Mapping
 from typing import Final
 
 from payment_service.domain import (
+    CheckoutRequest,
+    CheckoutSession,
     PixCharge,
     PixChargeRequest,
     ProviderError,
@@ -64,7 +66,15 @@ def build_br_code(
 class SandboxPixProvider:
     name = "sandbox"
 
-    def __init__(self, *, pix_key: str, merchant_name: str, merchant_city: str) -> None:
+    def __init__(
+        self,
+        *,
+        pix_key: str,
+        merchant_name: str,
+        merchant_city: str,
+        checkout_base_url: str = "http://localhost:3000",
+    ) -> None:
+        self._checkout_base_url = checkout_base_url.rstrip("/")
         self._pix_key = pix_key
         self._merchant_name = merchant_name
         self._merchant_city = merchant_city
@@ -81,6 +91,13 @@ class SandboxPixProvider:
         )
         return PixCharge(
             provider_payment_id=f"sandbox-{request.order_id.hex}", copy_paste=copy_paste
+        )
+
+    async def create_checkout(self, request: CheckoutRequest) -> CheckoutSession:
+        # Página da própria web que chama o simulate-payment (#116): nada sai do ambiente
+        return CheckoutSession(
+            checkout_url=f"{self._checkout_base_url}/creditos/pedidos/{request.order_id}/pagar-simulado",
+            preference_id=f"sandbox-pref-{request.order_id.hex}",
         )
 
     def verify_webhook(

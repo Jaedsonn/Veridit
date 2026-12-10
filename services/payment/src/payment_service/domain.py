@@ -26,6 +26,13 @@ class OrderStatus(enum.StrEnum):
     FAILED = "failed"
 
 
+class PaymentMethod(enum.StrEnum):
+    """Como a pessoa paga (ADR-029): PIX dentro da plataforma ou Checkout Pro do Mercado Pago"""
+
+    PIX = "pix"
+    MERCADOPAGO = "mercadopago"
+
+
 class LedgerReason(enum.StrEnum):
     PURCHASE = "purchase"
     # Débito de uma captura e o estorno dele quando a captura falha (#24)
@@ -119,6 +126,9 @@ class Order:
     provider: str
     provider_payment_id: str | None
     pix_copy_paste: str | None
+    payment_method: PaymentMethod
+    # Só no Checkout Pro: para onde redirecionar a pessoa
+    checkout_url: str | None
     idempotency_key: str
     billing: BillingSnapshot
     expires_at: datetime
@@ -159,6 +169,24 @@ class PixChargeRequest:
     # Volta no webhook e no GET do pagamento: é como o pedido é achado sem confiar no corpo do aviso
     external_reference: str
     expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CheckoutRequest:
+    """Pedido de uma página de pagamento do provedor (Checkout Pro); o valor vem sempre do banco"""
+
+    order_id: uuid.UUID
+    amount_cents: int
+    title: str
+    payer_email: str
+    external_reference: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CheckoutSession:
+    checkout_url: str
+    preference_id: str
 
 
 class ProviderPaymentStatus(enum.StrEnum):

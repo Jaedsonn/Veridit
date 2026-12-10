@@ -51,6 +51,7 @@ async def create_order(
         package_code=payload.package_code,
         billing=payload.billing.to_domain(),
         idempotency_key=idempotency_key,
+        payment_method=payload.payment_method,
     )
     if not created:
         response.status_code = status.HTTP_200_OK

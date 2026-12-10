@@ -20,6 +20,8 @@ from typing import Any, Final
 import httpx
 
 from payment_service.domain import (
+    CheckoutRequest,
+    CheckoutSession,
     PixCharge,
     PixChargeRequest,
     ProviderError,
@@ -70,8 +72,12 @@ class MercadoPagoProvider:
         webhook_secret: str,
         api_url: str = "https://api.mercadopago.com",
         notification_url: str | None = None,
+        public_base_url: str | None = None,
+        use_sandbox_checkout: bool = False,
         clock: Clock = system_clock,
     ) -> None:
+        self._public_base_url = public_base_url.rstrip("/") if public_base_url else None
+        self._use_sandbox_checkout = use_sandbox_checkout
         self._client = client
         self._token = access_token
         self._secret = webhook_secret.encode()
@@ -136,6 +142,41 @@ class MercadoPagoProvider:
         except (KeyError, TypeError) as exc:
             raise ProviderError("mercadopago não devolveu o PIX copia-e-cola") from exc
         return PixCharge(provider_payment_id=payment_id, copy_paste=qr_code)
+
+    async def create_checkout(self, request: CheckoutRequest) -> CheckoutSession:
+        """Checkout Pro: uma preference com um item, e a pessoa paga na página do Mercado Pago.
+
+        O valor vem do pacote no banco (`request.amount_cents`), nunca do cliente. O retorno pela
+        `back_url` só leva a pessoa de volta ao pedido: quem credita é o webhook.
+        """
+        if self._public_base_url is None:
+            raise ProviderError("PUBLIC_BASE_URL é necessário para as back_urls do Checkout Pro")
+        back_url = f"{self._public_base_url}/creditos/pedidos/{request.order_id}"
+        body: dict[str, Any] = {
+            "items": [
+                {
+                    "id": str(request.order_id),
+                    "title": request.title,
+                    "quantity": 1,
+                    "unit_price": float(Decimal(request.amount_cents) / 100),
+                    "currency_id": "BRL",
+                }
+            ],
+            "payer": {"email": request.payer_email},
+            "external_reference": request.external_reference,
+            "back_urls": {"success": back_url, "pending": back_url, "failure": back_url},
+            "auto_return": "approved",
+            "expires": True,
+            "expiration_date_to": _format_expiration(request.expires_at),
+        }
+        if self._notification_url:
+            body["notification_url"] = self._notification_url
+        data = await self._request("POST", "/checkout/preferences", body=body)
+        key = "sandbox_init_point" if self._use_sandbox_checkout else "init_point"
+        try:
+            return CheckoutSession(checkout_url=str(data[key]), preference_id=str(data["id"]))
+        except KeyError as exc:
+            raise ProviderError(f"mercadopago não devolveu {key}") from exc
 
     async def fetch_payment(self, provider_payment_id: str) -> ProviderPayment:
         if not provider_payment_id.isascii() or not provider_payment_id.isalnum():

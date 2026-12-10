@@ -9,6 +9,7 @@ from datetime import timedelta
 from payment_service.domain import (
     Billing,
     BillingSnapshot,
+    CheckoutRequest,
     IdempotencyKeyReusedError,
     LedgerReason,
     Order,
@@ -16,6 +17,7 @@ from payment_service.domain import (
     OrderNotPayableError,
     OrderStatus,
     PackageNotFoundError,
+    PaymentMethod,
     PixChargeRequest,
     ProviderError,
     ProviderPayment,
@@ -92,6 +94,7 @@ def _order_metadata(order: Order) -> dict[str, str | int]:
         "credits": order.credits,
         "amount_cents": order.amount_cents,
         "provider": order.provider,
+        "payment_method": order.payment_method.value,
     }
 
 
@@ -142,19 +145,28 @@ class CreateOrder:
         self._clock = clock
         self._ttl = timedelta(minutes=ttl_minutes)
 
-    async def _replay(self, actor: Actor, key: str, package_code: str) -> Order | None:
+    async def _replay(
+        self, actor: Actor, key: str, package_code: str, method: PaymentMethod
+    ) -> Order | None:
         existing = await self._uow.orders.get_by_idempotency_key(actor.tenant_id, key)
         if existing is None:
             return None
-        if existing.package_code != package_code:
+        # A mesma chave com outro pacote ou outro método é outro pedido: nunca devolve o antigo
+        if existing.package_code != package_code or existing.payment_method is not method:
             raise IdempotencyKeyReusedError()
         return existing
 
     async def execute(
-        self, actor: Actor, *, package_code: str, billing: Billing, idempotency_key: str
+        self,
+        actor: Actor,
+        *,
+        package_code: str,
+        billing: Billing,
+        idempotency_key: str,
+        payment_method: PaymentMethod = PaymentMethod.PIX,
     ) -> tuple[Order, bool]:
         """(pedido, criado agora); repetir a chave devolve o mesmo pedido sem nova cobrança"""
-        if replay := await self._replay(actor, idempotency_key, package_code):
+        if replay := await self._replay(actor, idempotency_key, package_code, payment_method):
             return replay, False
 
         package = await self._uow.packages.get_active_by_code(package_code)
@@ -172,26 +184,41 @@ class CreateOrder:
                 idempotency_key=idempotency_key,
                 billing=BillingSnapshot.of(billing),
                 expires_at=self._clock() + self._ttl,
+                payment_method=payment_method,
             )
         except DuplicateOrderError:
             # Clique duplo: a outra requisição gravou a mesma chave primeiro
-            replay = await self._replay(actor, idempotency_key, package_code)
+            replay = await self._replay(actor, idempotency_key, package_code, payment_method)
             if replay is None:
                 raise
             return replay, False
         await self._uow.commit()
 
+        reference = make_external_reference(actor.tenant_id, order.id)
+        description = f"Veriditi – pacote {package.name} ({package.credits} créditos)"
         try:
-            charge = await self._provider.create_pix_charge(
-                PixChargeRequest(
-                    order_id=order.id,
-                    amount_cents=order.amount_cents,
-                    description=f"Veriditi – pacote {package.name} ({package.credits} créditos)",
-                    payer=billing,
-                    external_reference=make_external_reference(actor.tenant_id, order.id),
-                    expires_at=order.expires_at,
+            if payment_method is PaymentMethod.MERCADOPAGO:
+                session = await self._provider.create_checkout(
+                    CheckoutRequest(
+                        order_id=order.id,
+                        amount_cents=order.amount_cents,
+                        title=description,
+                        payer_email=billing.email,
+                        external_reference=reference,
+                        expires_at=order.expires_at,
+                    )
                 )
-            )
+            else:
+                charge = await self._provider.create_pix_charge(
+                    PixChargeRequest(
+                        order_id=order.id,
+                        amount_cents=order.amount_cents,
+                        description=description,
+                        payer=billing,
+                        external_reference=reference,
+                        expires_at=order.expires_at,
+                    )
+                )
         except ProviderError as exc:
             log.error("payment_provider_failed", order_id=str(order.id), error=str(exc))
             await self._uow.orders.transition(
@@ -212,7 +239,10 @@ class CreateOrder:
             )
             raise ProviderUnavailableError() from exc
 
-        await self._uow.orders.attach_charge(actor.tenant_id, order.id, charge)
+        if payment_method is PaymentMethod.MERCADOPAGO:
+            await self._uow.orders.attach_checkout(actor.tenant_id, order.id, session)
+        else:
+            await self._uow.orders.attach_charge(actor.tenant_id, order.id, charge)
         await self._uow.commit()
         await _audit(
             self._audit,
@@ -394,6 +424,12 @@ class ConfirmPayment:
                 },
             )
             return NoticeOutcome.AMOUNT_MISMATCH
+        # Checkout Pro: o pedido não tinha id de pagamento (ele só existe depois que a pessoa paga).
+        # Grava agora; um segundo pagamento diferente passa a cair no reference_mismatch
+        if order.provider_payment_id is None and await self._uow.orders.set_provider_payment_id(
+            order.tenant_id, order.id, payment.provider_payment_id
+        ):
+            await self._uow.commit()
         try:
             confirmation = await self._confirm(origin, order.id, source=source, from_provider=True)
         except OrderNotPayableError:
@@ -404,6 +440,10 @@ class ConfirmPayment:
         self, origin: Origin, order: Order, payment: ProviderPayment
     ) -> NoticeOutcome:
         if order.status is not OrderStatus.PENDING:
+            return NoticeOutcome.IGNORED
+        if order.payment_method is PaymentMethod.MERCADOPAGO:
+            # No Checkout Pro uma tentativa recusada não encerra a preference: a pessoa pode tentar
+            # outro cartão. O pedido só vence por tempo ou é creditado quando alguma tentativa passa
             return NoticeOutcome.IGNORED
         if not await self._uow.orders.transition(
             order.tenant_id,
