@@ -109,7 +109,9 @@ async function Evidences({ kind, cursor }: { kind?: EvidenceKind; cursor?: strin
       header: "Título",
       cell: (e) => (
         <span className="flex flex-col">
-          <span className="font-medium">{e.title ?? "Sem título"}</span>
+          <Link href={`/provas/${e.evidence_id}`} className="font-medium text-brand-strong hover:underline">
+            {e.title ?? "Sem título"}
+          </Link>
           <span className="max-w-xs truncate text-xs text-on-surface-2" title={e.url}>
             {e.url}
           </span>
@@ -193,6 +195,11 @@ export default function ProvasPage(props: PageProps<"/provas">) {
           <Suspense fallback={null}>
             <TenantBadge />
           </Suspense>
+        }
+        actions={
+          <Link href="/capturas/nova" className={buttonClasses("primary")}>
+            Nova captura
+          </Link>
         }
       />
       <Suspense fallback={<Skeleton className="h-72 rounded-4" />}>

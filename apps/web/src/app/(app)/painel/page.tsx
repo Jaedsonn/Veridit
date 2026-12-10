@@ -3,7 +3,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonClasses } from "@/components/ui/button";
+import { buttonClasses } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CoinsIcon, FileCheckIcon } from "@/components/ui/icons";
@@ -167,9 +168,9 @@ export default function PainelPage() {
           <Suspense fallback={<Skeleton className="h-28 rounded-3" />}>
             <LatestEvidences />
           </Suspense>
-          <Button disabled className="mt-auto self-start">
-            Iniciar uma gravação
-          </Button>
+          <Link href="/capturas/nova" className={cn(buttonClasses("primary"), "mt-auto self-start")}>
+            Nova captura
+          </Link>
         </Card>
       </div>
     </div>

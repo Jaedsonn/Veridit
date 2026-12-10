@@ -47,3 +47,37 @@ export async function getEvidencePage(opts: {
   if (res.error.status === 401) redirect("/sessao/expirada");
   throw new Error(res.error.message);
 }
+
+export type StoredFile = {
+  kind: string;
+  sha256: string;
+  size_bytes: number;
+  content_type: string;
+  version_id: string;
+};
+
+/** `GET /api/evidences/{id}` (REQ13). */
+export type EvidenceDetail = EvidenceSummary & {
+  retention_until: string;
+  images: number;
+  videos: number;
+  /** Só vem quando quem vê é o próprio autor; para os demais, o nome sai dos membros. */
+  owner_email: string | null;
+  files: StoredFile[];
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string): boolean {
+  return UUID_RE.test(value);
+}
+
+/** `null` quando não existe ou é de outro tenant (o serviço responde 404 nos dois casos). */
+export async function getEvidence(id: string): Promise<EvidenceDetail | null> {
+  if (!isUuid(id)) return null;
+  const res = await gatewayFetch<EvidenceDetail>(`/api/evidences/${id}`);
+  if (res.ok) return res.data;
+  if (res.error.status === 401) redirect("/sessao/expirada");
+  if (res.error.status === 404) return null;
+  throw new Error(res.error.message);
+}
