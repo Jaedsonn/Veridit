@@ -377,7 +377,10 @@ class SwitchContext:
                 raise NotAMemberError()
             switched = await self._refresh_tokens.switch_tenant(
                 token_id=token_id,
-                user_id=user.id, family_id=family_id, tenant_id=tenant.tenant_id, now=now
+                user_id=user.id,
+                family_id=family_id,
+                tenant_id=tenant.tenant_id,
+                now=now,
             )
             if not switched:
                 await self._orgs.rollback()
