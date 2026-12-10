@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { RadioGroup } from "@/components/ui/radio-group";
 import { Select } from "@/components/ui/select";
 import { initialFormState } from "@/lib/form-state";
 import { UFS, billingSchema, formatCepInput, formatPhoneInput } from "@/lib/validation/billing";
@@ -122,6 +123,27 @@ export function BillingForm({ packageCode, idempotencyKey, defaults }: Props) {
           </FormField>
         </div>
       </fieldset>
+
+      <div aria-hidden="true" className="border-t border-border-1" />
+
+      <FormField id="paymentMethod" group label="Forma de pagamento:" error={errors.paymentMethod} required>
+        <RadioGroup
+          name="paymentMethod"
+          defaultValue={v.paymentMethod === "mercadopago" ? "mercadopago" : "pix"}
+          options={[
+            {
+              value: "pix",
+              label: "PIX na plataforma",
+              description: "Você paga com o QR Code ou o código PIX, sem sair do Veriditi.",
+            },
+            {
+              value: "mercadopago",
+              label: "Pagar no Mercado Pago",
+              description: "Você vai ao ambiente do Mercado Pago e volta quando o pagamento for confirmado.",
+            },
+          ]}
+        />
+      </FormField>
 
       <Button type="submit" pending={pending} pendingLabel="Criando pedido" fullWidth>
         Continuar para o pagamento

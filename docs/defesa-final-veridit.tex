@@ -1,0 +1,584 @@
+% =====================================================================
+%  Veridit (repositório Jaedsonn/Veridit) -- Defesa Final (Sprint 2)
+%  MATA62 -- Engenharia de Software I -- Prof. Dr. Eduardo Almeida
+%
+%  Fontes usadas para o conteúdo (conferidas em main, 3d55be4, 10/12/2026):
+%   - Evolução Sprint 1 (5f14a16, 19/11/2026) -> Sprint 2 (main, 10/12/2026);
+%   - Monorepo com 7 serviços (auth, gateway, payment, notification,
+%     monitoring, storage, capture) + apps/web + lib veriditi_common;
+%   - docs/requisitos.md (27 RFs, 9 RNFs) e docs/adr/ (ADRs 001--031);
+%   - contagens por \code{git grep}/\code{ls} nos dois commits (mesmo método).
+%  Compilar: pdflatex defesa-final-veridit.tex (2x, por causa do sumário)
+% =====================================================================
+\documentclass[aspectratio=169,10pt,xcolor=table]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+% Tipografia moderna (pdflatex): Fira Sans no texto, Fira Mono no código
+\usepackage[sfdefault,lining]{FiraSans}
+\usepackage[scaled=0.86]{FiraMono}
+\usepackage{fontawesome5}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{pifont}
+\usepackage{booktabs,tabularx,array}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz, datetime, textpos}
+\usepackage{natbib}
+\usetikzlibrary{arrows.meta,positioning}
+
+\renewcommand*\familydefault{\sfdefault}
+\linespread{1.12}
+\yyyymmdddate \renewcommand{\dateseparator}{.}
+
+% Paleta do Tema DCC/UFBA
+\definecolor{DCCRedHard}{RGB}{255,0,0}
+\definecolor{DCCBlueHard}{RGB}{91,155,213}
+\definecolor{DCCYellowHard}{RGB}{255,192,0}
+\definecolor{DCCGreenHard}{RGB}{112,173,71}
+
+\definecolor{DCCBlueSoft}{RGB}{161,197,230}
+\definecolor{DCCYellowSoft}{RGB}{254,230,158}
+\definecolor{DCCGreenSoft}{RGB}{199,226,182}
+
+\definecolor{MedianLightBlue}{RGB}{148,182,210}
+\definecolor{MedianOrange}{RGB}{221,128,71}
+\definecolor{MedianLightOrange}{RGB}{216,178,92}
+\definecolor{MedianUltraLightOrange}{RGB}{245,236,215}
+
+% Paleta Complementar para Código, Tabelas e Destaques
+\definecolor{azul}{HTML}{1F3A5F}
+\definecolor{azulclaro}{HTML}{EEF3F9}
+\definecolor{cinzacod}{HTML}{F5F7FA}
+\definecolor{alerta}{HTML}{B45309}
+
+% Paleta do miolo moderno (cards, ícones, texto secundário)
+\definecolor{cardbg}{HTML}{F8FAFC}
+\definecolor{cardaccent}{HTML}{EEF4FB}
+\definecolor{tinta}{HTML}{0F172A}
+\definecolor{muted}{HTML}{64748B}
+\definecolor{okgreen}{HTML}{16A34A}
+\definecolor{pendamber}{HTML}{D97706}
+\definecolor{warnred}{HTML}{DC2626}
+
+% Configuração de Cores e Fontes Beamer
+\setbeamercolor*{title page header}{fg=black}
+\setbeamercolor*{title}{fg=black}
+\setbeamercolor*{author}{fg=black}
+\setbeamercolor*{date}{fg=black}
+\setbeamercolor*{item}{fg=DCCBlueHard}
+\setbeamercolor*{frametitle}{fg=tinta}
+\setbeamercolor*{normal text}{fg=tinta}
+\setbeamercolor*{block title}{fg=white, bg=MedianOrange}
+\setbeamercolor*{block title example}{fg=white, bg=MedianLightOrange}
+\setbeamercolor*{block body}{bg=MedianUltraLightOrange}
+\setbeamercolor*{block body example}{bg=MedianUltraLightOrange}
+\setbeamercolor*{section in toc}{fg=black}
+\setbeamercolor*{section page}{fg=white}
+
+\setbeamerfont{section page}{size=\LARGE}
+\setbeamerfont{title}{size=\LARGE,series=\bfseries}
+\setbeamerfont{author}{size=\normalsize}
+\setbeamerfont{date}{size=\small}
+\setbeamerfont{frametitle}{size=\fontsize{18}{21},series=\bfseries}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{section in toc}[sections numbered]
+\setbeamertemplate{subsection in toc}[subsections numbered]
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\textcolor{DCCBlueHard}{\scriptsize\faChevronRight}}}
+\setbeamertemplate{itemize subitem}{\raisebox{0.15ex}{\textcolor{muted}{\tiny\faMinus}}}
+\setbeamertemplate{itemize subsubitem}{\raisebox{0.15ex}{\textcolor{muted}{\tiny\faMinus}}}
+\setbeamertemplate{enumerate item}{\textcolor{DCCBlueHard}{\bfseries\insertenumlabel.}}
+\setbeamertemplate{frametitle continuation}[from second]
+\setbeamertemplate{footline}[frame number]
+
+% Ajuste de margem esquerda para não colidir com a barra lateral colorida do DCC
+\setbeamersize{text margin left=2cm, text margin right=1cm}
+\setlength{\leftmargini}{1.5em}
+\setlength{\leftmarginii}{1.3em}
+\setlength{\labelsep}{0.5em}
+
+\newenvironment{xplainframe}{\bgroup\setbeamertemplate{background}{}\begin{frame}[plain]}{\end{frame}\egroup}
+
+% Background TikZ (Barras do DCC/UFBA)
+\setbeamertemplate{background}{
+  \begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle(\the\paperwidth,\the\paperheight);
+  \ifnum\thepage>1\relax% Slides internos
+      \fill[color=DCCRedHard] (0,0.923\paperheight) rectangle (0.046\paperwidth,0.713\paperheight);
+      \fill[color=DCCBlueHard] (0,0.709\paperheight) rectangle (0.046\paperwidth,0.499\paperheight);
+      \fill[color=DCCYellowHard] (0,0.494\paperheight) rectangle (0.046\paperwidth,0.283\paperheight);
+      \fill[color=DCCGreenHard] (0,0.279\paperheight) rectangle (0.046\paperwidth,0.069\paperheight);
+
+      \fill[color=white] (0.053\paperwidth,1\paperheight) rectangle (0.056\paperwidth,0\paperheight);
+
+      \fill[left color=DCCBlueSoft, right color=white] (0.046\paperwidth,1\paperheight) rectangle (0.056\paperwidth,0.667\paperheight);
+      \fill[left color=DCCYellowSoft, right color=white] (0.046\paperwidth,0.667\paperheight) rectangle (0.056\paperwidth,0.333\paperheight);
+      \fill[left color=DCCGreenSoft, right color=white] (0.046\paperwidth,0.333\paperheight) rectangle (0.056\paperwidth,0\paperheight);
+  \else% Capa
+      \fill[color=DCCRedHard] (0.139\paperwidth,0.51\paperheight) rectangle (0.316\paperwidth,0.537\paperheight);
+      \fill[color=DCCBlueHard] (0.319\paperwidth,0.51\paperheight) rectangle (0.495\paperwidth,0.537\paperheight);
+      \fill[color=DCCYellowHard] (0.498\paperwidth,0.51\paperheight) rectangle (0.673\paperwidth,0.537\paperheight);
+      \fill[color=DCCGreenHard] (0.677\paperwidth,0.51\paperheight) rectangle (0.853\paperwidth,0.537\paperheight);
+
+      \IfFileExists{imgs/dcc.png}{
+        \node[inner sep=0pt] (dcc1) at (0.125\textwidth,0.25\textheight){\includegraphics[height=0.35\textheight]{imgs/dcc.png}};
+        \node[inner sep=0pt] (dcc2) at (1\textwidth,0.25\textheight){\includegraphics[height=0.35\textheight]{imgs/dcc.png}};
+      }{}
+  \fi
+  \end{tikzpicture}
+}
+
+\setbeamertemplate{title page}{
+    \begin{textblock*}{12cm}(0cm,-1cm)
+    \begin{beamercolorbox}[wd=12cm,sep=0cm]{title page header}
+        \usebeamerfont{title}\centering\usebeamercolor{title}\inserttitle%
+    \end{beamercolorbox}%
+    \end{textblock*}
+
+    \begin{textblock*}{\textwidth}(-0.5cm,2.1cm)
+        \begin{beamercolorbox}{author}
+          \usebeamerfont{author}\centering\insertauthor \\
+        \end{beamercolorbox}
+    \end{textblock*}
+}
+
+% Abertura de seção
+\newcommand{\sectionframe}{{
+    \setbeamertemplate{background}{
+        \begin{tikzpicture}
+            \useasboundingbox (0,0) rectangle(\the\paperwidth,\the\paperheight);
+            \fill[azul] (0.046\paperwidth,0) rectangle (\paperwidth,\paperheight);
+            \fill[DCCRedHard]    (0,0.923\paperheight) rectangle (0.046\paperwidth,0.713\paperheight);
+            \fill[DCCBlueHard]   (0,0.709\paperheight) rectangle (0.046\paperwidth,0.499\paperheight);
+            \fill[DCCYellowHard] (0,0.494\paperheight) rectangle (0.046\paperwidth,0.283\paperheight);
+            \fill[DCCGreenHard]  (0,0.279\paperheight) rectangle (0.046\paperwidth,0.069\paperheight);
+            \node[text=white, opacity=0.07, anchor=east, inner sep=0pt]
+              at (0.95\paperwidth,0.5\paperheight) {\fontsize{150}{150}\selectfont\faBalanceScale};
+        \end{tikzpicture}
+    }
+    \begin{frame}[plain,c]
+      \sectionpage
+    \end{frame}
+}}
+
+\setbeamertemplate{section page}{
+    \begin{minipage}{0.85\textwidth}\raggedright\hyphenpenalty=10000\exhyphenpenalty=10000
+        {\color{DCCBlueSoft}\small\bfseries SEÇÃO \insertsectionnumber}\par
+        \vspace{8pt}
+        {\color{white}\fontsize{28}{34}\selectfont\bfseries\insertsectionhead\par}
+        \vspace{12pt}
+        {\color{DCCRedHard}\rule{0.9cm}{3pt}}\hspace{2pt}%
+        {\color{DCCBlueHard}\rule{0.9cm}{3pt}}\hspace{2pt}%
+        {\color{DCCYellowHard}\rule{0.9cm}{3pt}}\hspace{2pt}%
+        {\color{DCCGreenHard}\rule{0.9cm}{3pt}}
+    \end{minipage}
+}
+
+\setbeamertemplate{frametitle}{
+    \vspace{0.3cm}
+    \begin{beamercolorbox}{frametitle}
+        \insertframetitle\par
+    \end{beamercolorbox}
+    \vspace*{0.4cm}
+}
+
+% Configuração de Tabelas e Caixas
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\newtcolorbox{destaque}{colback=cardaccent, colframe=DCCBlueHard, boxrule=0pt,
+  leftrule=3pt, arc=4pt, left=10pt, right=10pt, top=6pt, bottom=6pt,
+  before upper=\raggedright}
+
+\tcbset{cardcor/.store in=\cardcor, cardcor=DCCBlueHard}
+\newtcolorbox{card}[2][]{enhanced, cardcor=DCCBlueHard, #1,
+  width=\linewidth, colback=cardbg, frame hidden, arc=8pt, boxsep=2pt,
+  left=8pt, right=8pt, top=7pt, bottom=7pt,
+  fontupper=\footnotesize, before upper={{\color{\cardcor}\bfseries\small #2}\par\vspace{5pt}}}
+
+\newcommand{\kpi}[3][DCCBlueHard]{%
+  \begin{tcolorbox}[enhanced, width=\linewidth, colback=cardbg, frame hidden, arc=8pt,
+    halign=center, boxsep=2pt, left=3pt, right=3pt, top=5pt, bottom=5pt]
+    {\fontsize{15}{17}\selectfont\bfseries\color{#1}#2}\\[2pt]
+    {\scriptsize\color{muted}#3}
+  \end{tcolorbox}}
+
+\newenvironment{iconlist}{%
+  \begin{itemize}\setlength\itemsep{3.5pt}\setlength\parskip{0pt}}{\end{itemize}}
+
+\newcommand{\okmark}{\textcolor{okgreen}{\faCheckCircle}}
+\newcommand{\pendmark}{\textcolor{pendamber}{\faClock[regular]}}
+\newcommand{\warnmark}{\textcolor{warnred}{\faExclamationTriangle}}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  backgroundcolor=\color{cinzacod},
+  frame=single, rulecolor=\color{black!15},
+  breaklines=true, columns=fixed, basewidth=0.52em, keepspaces=true,
+  xleftmargin=4pt, xrightmargin=4pt, aboveskip=6pt, belowskip=6pt,
+  upquote=true
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\arq}[1]{{\scriptsize\textcolor{azul}{\texttt{#1}}}}
+\tikzset{
+  box/.style={draw=azul, rounded corners=2pt, align=center, font=\scriptsize,
+              minimum height=0.72cm, inner sep=3pt},
+  s1/.style={box, fill=DCCGreenSoft},
+  s2/.style={box, fill=DCCBlueSoft},
+  infra/.style={box, fill=DCCYellowSoft},
+  ext/.style={box, fill=white, dashed},
+  arr/.style={-{Stealth[length=2mm]}, thick, azul},
+  async/.style={-{Stealth[length=2mm]}, thick, dashed, MedianOrange}
+}
+
+% ---------------------------------------------------------------------
+\title{Veridit: Entrega Final, Arquitetura e Demonstração\\[2pt]
+  {\normalsize\mdseries Defesa do Projeto -- Engenharia de Software I (MATA62)}}
+\author{\textbf{Equipe 03:} Felipe Silva da Anunciação $\cdot$ Jaedson Barbosa Macedo\\
+  Lucas Pereira Rapozo $\cdot$ Nadson de Santana Sousa\\[4pt]
+  {\small\color{muted} Docente: Prof. Dr. Eduardo Almeida -- IC/UFBA}}
+\date{\today}
+
+\begin{document}
+
+% =====================================================================
+\begin{frame}[plain,c]
+  \titlepage
+\end{frame}
+
+\begin{frame}{Roteiro da Defesa}
+  \setlength{\leftmargini}{1.1em}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.32\textwidth}
+      \begin{card}[cardcor=DCCBlueHard, equal height group=roteiro]{\faChartLine\ 1. Evolução (S1 $\rightarrow$ S2)}
+        \begin{iconlist}
+          \item Avanço quantitativo e funcional entre as entregas.
+          \item Pipeline probatório, segurança e multi-tenant.
+          \item Testes, CI e o que ainda está em aberto.
+        \end{iconlist}
+      \end{card}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{card}[cardcor=azul, equal height group=roteiro]{\faProjectDiagram\ 2. Arquitetura e ADRs}
+        \begin{iconlist}
+          \item Visão final dos 7 serviços, fila e custódia imutável.
+          \item Decisões consolidadas (\textbf{ADRs 001--031}).
+          \item Isolamento multi-tenant, RBAC e validação OAB.
+        \end{iconlist}
+      \end{card}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{card}[cardcor=okgreen, equal height group=roteiro]{\faPlayCircle\ 3. Demo ao Vivo}
+        \begin{iconlist}
+          \item Fluxo completo de ponta a ponta em execução.
+          \item Captura assíncrona, custódia MinIO e relatório PDF.
+          \item Verificação via SHA-256 e trilha de auditoria.
+        \end{iconlist}
+      \end{card}
+    \end{column}
+  \end{columns}
+
+  \vspace{6pt}
+  \begin{destaque}
+    \scriptsize \textbf{Foco da Apresentação:} consolidar em formato executivo o que foi construído e decidido, reservando a maior parte do tempo para a \textbf{demonstração prática do sistema}.
+  \end{destaque}
+\end{frame}
+
+% =====================================================================
+\section{Relatório de Evolução (Sprint 1 $\rightarrow$ Sprint 2)}
+\sectionframe
+
+\begin{frame}{Relatório Comparativo: Indicadores Gerais}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.235\textwidth}\kpi[okgreen]{25 / 27}{RFs entregues (RF19 e a tela de histórico do RF20 em aberto)}\end{column}
+    \begin{column}{0.235\textwidth}\kpi[DCCBlueHard]{7 Serviços}{+ Web BFF + Lib comum}\end{column}
+    \begin{column}{0.235\textwidth}\kpi[okgreen]{1.448 testes}{funções de teste; CI exige cobertura $\geq$ 70\%}\end{column}
+    \begin{column}{0.235\textwidth}\kpi[azul]{31 ADRs}{+5 decisões na Sprint 2}\end{column}
+  \end{columns}
+
+  \vspace{5pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.315\textwidth}\kpi[DCCBlueHard]{27 RFs / 9 RNFs}{especificados (eram 22 / 8)}\end{column}
+    \begin{column}{0.315\textwidth}\kpi[okgreen]{Object Lock}{custódia WORM + Hash Chain}\end{column}
+    \begin{column}{0.315\textwidth}\kpi[azul]{23 Tabelas}{35 migrations (eram 10 e 11)}\end{column}
+  \end{columns}
+
+  \vspace{6pt}
+  \begin{destaque}
+    \scriptsize Entre o fechamento da Sprint 1 (19/11) e a entrega final (10/12), a arquitetura evoluiu de um núcleo transacional (autenticação, créditos, auditoria) para uma plataforma distribuída com captura, custódia imutável, multi-tenancy e validação OAB. O que falta está listado com transparência no slide de qualidade.
+  \end{destaque}
+\end{frame}
+
+\begin{frame}{Relatório Comparativo: Evolução Arquitetural}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.06}
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabularx}{\textwidth}{@{}p{3.55cm} c Y c@{}}
+    \toprule
+    \textbf{Dimensão Arquitetural} & \textbf{Sprint 1 (19/11)} & \textbf{Entrega Final (S2)} & \textbf{Evolução} \\
+    \midrule
+    \rowcolor{azulclaro}
+    Requisitos (RFs / RNFs) & 22 RFs / 8 RNFs & 27 RFs / 9 RNFs (\code{+RF23--RF27, +RNF09}) & \textbf{+5 RFs} \\
+    Infraestrutura \& Fila & MySQL central & + Redis (\code{arq}, Streams), MinIO S3, K8s (minikube) & \textbf{Assíncrono} \\
+    \rowcolor{azulclaro}
+    Serviços no monorepo & 5 serviços & 7 (\code{+storage, +capture}) & \textbf{+2 domínios} \\
+    Migrations / Tabelas MySQL & 11 / 10 & 35 / 23 & \textbf{+13 tabelas} \\
+    \rowcolor{azulclaro}
+    Integridade \& Tenancy & Append-only & Hash Chain + Tenants / RBAC / OAB & \textbf{Verificável} \\
+    Rotas Gateway (\code{/api}) / Web & 13 / 14 & 29 / 25 (páginas e \emph{route handlers}) & \textbf{+16 / +11} \\
+    \rowcolor{azulclaro}
+    Funções de teste / Jobs de CI & 796 / 5 & 1.448 / 6 (\code{+object-storage}; \code{+cd.yml}) & \textbf{+652 testes} \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\begin{frame}{Relatório de Entregas: Pipeline Probatório (RF12--RF17, RF27)}
+  \begin{card}[cardcor=okgreen]{\faCheckDouble\ Fluxo Completo de Coleta, Custódia e Verificação}
+    \small
+    \begin{iconlist}
+      \item[\okmark] \textbf{Captura Assíncrona (RF12--RF14):} solicitação autenticada $\rightarrow$ débito atômico de créditos do tenant $\rightarrow$ enfileiramento no Redis (\code{arq}) $\rightarrow$ execução isolada em worker Playwright; telas \code{/capturas/nova} e acompanhamento com \emph{polling}.
+      \item[\okmark] \textbf{Evidência Técnica Rica:} captura de screenshot \emph{full-page} com HTML e metadados, e gravação de vídeo WebM com faixa de URL e relógio UTC.
+      \item[\okmark] \textbf{Custódia Imutável (RF15--RF16):} gravação no MinIO com \emph{Object Lock} em modo \code{COMPLIANCE}, SHA-256 em streaming e manifest canônico com metadados TLS; download conferido pelo hash antes de entregar.
+      \item[\okmark] \textbf{Verificação Pública e Relatório (RF17, RF27):} consulta pública da integridade (o hash do arquivo é calculado no navegador) e relatório PDF do registro, também incluído no pacote \code{.zip}.
+    \end{iconlist}
+  \end{card}
+\end{frame}
+
+\begin{frame}{Relatório de Entregas: Segurança, Auditoria \& Organizações}
+  \begin{card}[cardcor=DCCBlueHard]{\faShieldAlt\ Governança, Multi-Tenant (RF23--RF26) e Resiliência}
+    \small
+    \begin{iconlist}
+      \item[\okmark] \textbf{Autenticação Multifator (RF04):} TOTP (aplicativo autenticador), código por e-mail e códigos de recuperação no login.
+      \item[\okmark] \textbf{Auditoria Criptográfica (RF18, RF20):} trilha \code{audit\_events} com encadeamento por hash e âncora diária (\code{audit\_chain\_head}) enviada por e-mail aos administradores; consulta em \code{/api/audit/me} e, por organização, em \code{/api/audit/tenant}.
+      \item[\okmark] \textbf{Organizações \& Multi-Tenant (RF23--RF26):} telas de organizações e membros (criar, adicionar, trocar papel e remover), seletor de contexto, RBAC (\code{admin}/\code{member}), carteira e provas compartilhadas por organização e verificação temporal de OAB.
+      \item[\okmark] \textbf{Confiabilidade:} \emph{outbox} transacional com Redis Streams para auditoria e e-mails (ADR-031) e pagamento por PIX sandbox ou Mercado Pago (ADR-029).
+    \end{iconlist}
+  \end{card}
+\end{frame}
+
+\begin{frame}{Qualidade Verificada: Testes por Serviço (RNF05)}
+  \small
+  \renewcommand{\arraystretch}{1.18}
+  \setlength{\tabcolsep}{8pt}
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l c c@{}}
+    \toprule
+    \textbf{Alvo / Serviço} & \textbf{Funções de teste} & \textbf{Meta mínima (RNF05)} \\
+    \midrule
+    \rowcolor{azulclaro}
+    \code{auth} & 351 & \okmark\ ($\geq 70\%$ no CI) \\
+    \code{veriditi\_common} & 263 & \okmark\ ($\geq 70\%$ no CI) \\
+    \rowcolor{azulclaro}
+    \code{gateway} & 255 & \okmark\ ($\geq 70\%$ no CI) \\
+    \code{notification} & 161 & \okmark\ ($\geq 70\%$ no CI) \\
+    \rowcolor{azulclaro}
+    \code{payment} & 139 & \okmark\ ($\geq 70\%$ no CI) \\
+    \code{monitoring} & 119 & \okmark\ ($\geq 70\%$ no CI) \\
+    \rowcolor{azulclaro}
+    \code{storage} & 51 & \okmark\ ($\geq 70\%$ no CI) \\
+    \code{capture} & 46 & \okmark\ ($\geq 70\%$ no CI) \\
+    \rowcolor{azulclaro}
+    \code{apps/web} (vitest) & 63 casos (194 execuções) & \okmark\ lint, typecheck e build no CI \\
+    \bottomrule
+  \end{tabular*}
+
+  \vspace{3pt}
+  {\scriptsize\color{muted} Contagem de funções \code{test\_*} (pytest) e casos \code{it()} (vitest) em \code{main}; parametrizações elevam o total executado. A cobertura medida por serviço sai de \code{make cov}.}
+\end{frame}
+
+\begin{frame}{Qualidade Verificada: CI/CD e Pendências Abertas}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.54\textwidth}
+      \begin{card}[cardcor=azul]{\faCogs\ Infraestrutura, CI/CD}
+        \small
+        \begin{iconlist}
+          \item[\okmark] \textbf{CI com 6 jobs:} \code{lint}, \code{tests}, \code{database}, \code{object-storage}, \code{web} e \code{images}.
+          \item[\okmark] \textbf{MinIO real no CI:} o job \code{object-storage} valida a retenção WORM (\emph{Object Lock COMPLIANCE}) em cada Pull Request.
+          \item[\okmark] \textbf{Banco real:} o job \code{database} roda as migrations e os testes de contrato em MySQL.
+          \item[\okmark] \textbf{Entrega:} workflow \code{cd.yml} e manifestos Kubernetes em \code{deploy/minikube/}.
+        \end{iconlist}
+      \end{card}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{card}[cardcor=pendamber]{\faClock[regular]\ Em aberto (transparência)}
+        \small
+        \begin{iconlist}
+          \item[\pendmark] \textbf{RF19:} limpeza/retenção de logs operacionais (\#35).
+          \item[\pendmark] \textbf{RF20:} tela de histórico de atividades (\#36).
+          \item[\pendmark] \textbf{E2E Playwright} do web e teste de carga (\#38).
+          \item[\pendmark] \textbf{Rate limit distribuído} em Redis (\#63).
+          \item[\pendmark] \textbf{Deploy público} da Fase 1 (\#17): hoje o deploy é no minikube, acessível ao time via Tailscale.
+          \item[\pendmark] \textbf{Suíte de isolamento} entre tenants (\#113).
+        \end{iconlist}
+      \end{card}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\section{Arquitetura Final e Decisões (ADRs)}
+\sectionframe
+
+\begin{frame}{Arquitetura Completa em Produção (7 Serviços)}
+  \centering
+  \begin{tikzpicture}[x=0.86cm,y=0.80cm]
+    \node[ext, minimum width=1.6cm] (user) at (0,3.1) {Usuário\\(Web)};
+    \node[s1,  minimum width=2.2cm] (web)  at (2.5,3.1) {Web App\\Next.js (BFF)};
+    \node[s1,  minimum width=2.0cm] (gw)   at (5.2,3.1) {API Gateway\\\code{:8080}};
+
+    \node[s1, minimum width=2.4cm] (auth) at (8.4,4.9) {Auth / IAM + OAB\\(Multi-tenant)};
+    \node[s1, minimum width=2.4cm] (pay)  at (8.4,3.75) {Payment\\(Carteira / PIX)};
+    \node[s2, minimum width=2.4cm] (cap)  at (8.4,2.6) {Capture\\(API + Playwright)};
+    \node[s2, minimum width=2.4cm] (sto)  at (8.4,1.45) {Storage\\(Manifest / Hash / PDF)};
+
+    \node[s1,    minimum width=2.3cm] (db)    at (12.0,4.35) {MySQL 8.4\\(23 tabelas)};
+    \node[infra, minimum width=2.3cm] (redis) at (12.0,2.85) {Redis\\(Fila \code{arq}, Streams)};
+    \node[s2,    minimum width=2.3cm] (minio) at (12.0,1.45) {MinIO S3\\(Object Lock)};
+
+    \node[s1, minimum width=2.2cm] (notif) at (2.5,0.15) {Notification\\(E-mail / Âncora)};
+    \node[s1, minimum width=2.5cm] (mon)   at (5.3,0.15) {Monitoring\\(Hash Chain)};
+
+    \draw[arr] (user) -- (web);
+    \draw[arr] (web) -- (gw);
+    \foreach \s in {auth,pay,cap,sto} \draw[arr] (gw.east) -- (\s.west);
+    \draw[arr] (auth.east) -- (db.west);
+    \draw[arr] (pay.east) -- (db.west);
+    \draw[arr] (cap.east) -- (redis.west);
+    \draw[arr] (sto.east) -- (minio.west);
+    \draw[async, rounded corners=4pt] (cap.north) -- ++(0,0.35) -| (13.65,0.15) -- (mon.east);
+    \draw[async] (mon.west) -- (notif.east);
+    \node[font=\tiny, MedianOrange, align=center, anchor=south] at (10.2,0.18) {Outbox + Redis Streams $\rightarrow$ \code{veriditi\_logs} encadeado};
+  \end{tikzpicture}
+
+  \vspace{2pt}
+  \scriptsize
+  \tikz[baseline=-0.6ex]\node[s1,minimum height=0.28cm,minimum width=0.45cm]{}; Núcleo da Sprint 1 + IAM/Multi-Tenant \quad
+  \tikz[baseline=-0.6ex]\node[s2,minimum height=0.28cm,minimum width=0.45cm]{}; Pipeline Probatório (S2) \quad
+  \tikz[baseline=-0.6ex]\node[infra,minimum height=0.28cm,minimum width=0.45cm]{}; Mensageria
+\end{frame}
+
+\begin{frame}{SOLID na Prática (ADRs 005, 016, 019, 031)}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.1}
+  \begin{tabularx}{\textwidth}{@{}l Y Y@{}}
+    \toprule
+    \textbf{Princípio} & \textbf{Onde está no código} & \textbf{Ganho concreto} \\
+    \midrule
+    \rowcolor{azulclaro}
+    \textbf{S}RP & \code{PasswordPolicy}, \code{Argon2PasswordHasher}, \code{canonical\_json} (manifest do storage) & Uma regra muda num só lugar; o hash da prova depende só de uma função. \\
+    \textbf{O}CP & \code{SecondFactor} (TOTP, e-mail, recuperação), tabela \code{ROUTES} do gateway, \code{ROLE\_PERMISSIONS} & Segundo fator, rota ou papel novo é uma classe ou linha a mais, sem mexer no que funciona. \\
+    \rowcolor{azulclaro}
+    \textbf{L}SP & \code{ObjectStore}: \code{S3ObjectStore} (MinIO) e \code{InMemoryObjectStore}; \code{AuditLogger} HTTP e em memória & O teste troca o MinIO por memória sem mudar o caso de uso. \\
+    \textbf{I}SP & Portas separadas: \code{Hasher}, \code{ObjectStore}, \code{EvidenceRepository}; \code{PasswordHasher} $\neq$ \code{TokenIssuer} & Cada caso de uso depende só do que chama; os \emph{fakes} de teste são pequenos. \\
+    \rowcolor{azulclaro}
+    \textbf{D}IP & Casos de uso recebem \emph{ports}; os adaptadores são montados nas dependências do FastAPI & Troca de provedor (S3, SMTP, PIX) sem alterar o domínio. \\
+    \bottomrule
+  \end{tabularx}
+
+  \vspace{4pt}
+  \begin{destaque}
+    \scriptsize Estrutura \emph{Ports \& Adapters} em cada serviço, na arquitetura baseada em serviços (\textbf{ADR-005}); comunicação interna \emph{fire-and-forget} (\textbf{ADR-016}); \textbf{ADR-019} (MinIO atrás de uma porta) e \textbf{ADR-031} (\emph{outbox} como novo transporte do \code{AuditLogger}/\code{Notifier}). Detalhes e links para o código em \code{docs/solid.md}.
+  \end{destaque}
+\end{frame}
+
+\begin{frame}{Deploy: CI $\rightarrow$ CD no minikube}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.56\textwidth}
+      \begin{card}[cardcor=azul]{\faRocket\ Do \emph{push} ao ambiente}
+        \small
+        \begin{iconlist}
+          \item[\okmark] \textbf{CI na \code{main}:} \code{lint}, \code{tests}, \code{database}, \code{object-storage}, \code{web} e \code{images}.
+          \item[\okmark] \textbf{CD automático (\code{cd.yml}):} dispara quando o CI da \code{main} passa, num \emph{runner} \emph{self-hosted}, e executa o \code{deploy.sh} (build das imagens e \code{kubectl apply} na ordem certa).
+          \item[\okmark] \textbf{Kubernetes de um nó (minikube):} MySQL, Redis e MinIO com disco persistente, 7 serviços, \emph{worker} de captura, web e Mailpit.
+          \item[\okmark] \textbf{Migrations como \emph{jobs}:} \code{alembic upgrade head} de cada serviço antes de subir as aplicações (ADR-023).
+          \item[\okmark] \textbf{HTTPS pelo Tailscale:} Ingress com TLS e renovação diária do certificado.
+        \end{iconlist}
+      \end{card}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \begin{card}[cardcor=DCCBlueHard]{\faDocker\ Os dois ambientes}
+        \small
+        \begin{iconlist}
+          \item \textbf{Local:} \code{make up} (Docker Compose) com os 7 serviços e a web.
+          \item \textbf{Time:} minikube em \code{deploy/minikube/}, atualizado a cada \emph{push} na \code{main}.
+          \item \textbf{Segredos} fora do Git; \code{.env.example} só preenche o que falta.
+        \end{iconlist}
+      \end{card}
+      \vspace{3pt}
+      \begin{destaque}
+        \scriptsize O \textbf{deploy público} da Fase 1 (\#17) segue em aberto; o ambiente do time já roda o stack completo.
+      \end{destaque}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Mapa de Decisões Arquiteturais (ADRs 001--031)}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabularx}{\textwidth}{@{}l p{3.2cm} Y c@{}}
+    \toprule
+    \textbf{ADRs} & \textbf{Domínio Arquitetural} & \textbf{Decisão Consolidada} & \\
+    \midrule
+    \rowcolor{azulclaro}
+    001--013 & Requisitos \& Base & Auditabilidade, segurança, confiabilidade e recuperabilidade; arquitetura baseada em serviços, aplicação web, MFA, hash das provas e pagamento por serviço externo. & \okmark \\
+    014--018 & Fundação & MySQL 8.4 central, database separada de logs (\code{veriditi\_logs}), comunicação interna HTTP \emph{fire-and-forget}, Next.js com BFF (JWT em cookie \code{httpOnly}) e Gateway FastAPI. & \okmark \\
+    \rowcolor{azulclaro}
+    019--023 & Custódia \& Dados & MinIO S3 com \emph{Object Lock COMPLIANCE}, posse por serviço no MySQL, datas UTC/\code{DATETIME(6)}, convenções do modelo físico e migrations por serviço. & \okmark \\
+    024--025 & Privacidade \& Pagamento & Cifragem de CPF em repouso (AES-GCM + índice HMAC) e provedor PIX sandbox com faturamento. & \okmark \\
+    \rowcolor{azulclaro}
+    \textbf{026--028} & \textbf{Organizações (S2)} & \textbf{Bancos com organizações, tabelas compartilhadas particionadas por tenant e a instalação on-premise declarada fora do escopo.} & \okmark \\
+    \textbf{029--031} & \textbf{Pagamento, OAB e Outbox (S2)} & \textbf{Dois caminhos de pagamento (PIX e Mercado Pago), verificação temporal da OAB e \emph{outbox} com Redis Streams.} & \okmark \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+% =====================================================================
+\section{Demonstração ao Vivo}
+\sectionframe
+
+\begin{frame}[fragile]{Roteiro da Demonstração (Sistema Completo)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.43\textwidth}
+      \begin{card}[cardcor=azul, top=5pt, bottom=5pt]{\faTerminal\ Ambiente em Execução}
+\begin{lstlisting}[aboveskip=2pt, belowskip=3pt]
+make up          # 7 servicos + web
+make audit-tail  # trilha hash chain
+\end{lstlisting}
+        \begin{itemize}\setlength\itemsep{1.5pt}\setlength\parskip{0pt}
+          \item \textbf{Web App:} \code{localhost:3000}
+          \item \textbf{API Gateway:} \code{localhost:8080}
+          \item \textbf{MinIO Console:} \code{localhost:9001}
+          \item \textbf{Mailpit (E-mails):} \code{localhost:8025}
+        \end{itemize}
+      \end{card}
+      \vspace{3pt}
+      \begin{destaque}
+        \scriptsize \textbf{Foco:} demonstrar o ciclo completo de geração, custódia e verificação pública de uma evidência digital.
+      \end{destaque}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \footnotesize\textbf{Fluxo que vamos executar ao vivo:}
+      \begin{enumerate}\setlength\itemsep{2.5pt}
+        \item \textbf{Acesso \& Segurança:} login com MFA e troca de contexto entre conta pessoal e organização (seletor e papéis).
+        \item \textbf{Organização:} criar a organização, adicionar um membro e conferir o que cada papel enxerga.
+        \item \textbf{Carteira \& Créditos:} saldo compartilhado, compra por PIX (só \code{admin}) e extrato com a coluna \emph{Quem}.
+        \item \textbf{Captura de Prova:} nova captura (screenshot ou vídeo) e acompanhamento do andamento.
+        \item \textbf{Custódia \& Relatório:} detalhe da prova com hash, download conferido, relatório PDF e pacote \code{.zip}.
+        \item \textbf{Verificação Pública \& Auditoria:} validação via SHA-256 na rota pública e inspeção da cadeia de hashes.
+      \end{enumerate}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[plain]
+  \centering
+  \vfill
+  {\LARGE\bfseries\textcolor{azul}{Demonstração ao Vivo}}\\[8pt]
+  {\large Obrigado! Perguntas?}\\[14pt]
+  \small\code{github.com/Jaedsonn/Veridit}
+  \vfill
+\end{frame}
+
+\end{document}
