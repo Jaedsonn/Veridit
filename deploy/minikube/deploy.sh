@@ -141,8 +141,8 @@ if [ $LOAD = 1 ]; then
     | xargs -r minikube image rm >/dev/null 2>&1 || true
 fi
 # Cache de build cresce a cada deploy (GBs) e enche o disco que o nó do minikube divide com o
-# notebook; guarda só o das últimas 48h, o bastante para o próximo build ser rápido
-docker builder prune -f --filter until=48h >/dev/null 2>&1 || true
+# notebook; limita a 3GB (o mais recente fica, então o próximo build continua rápido)
+docker builder prune -f --max-used-space 3GB >/dev/null 2>&1 || true
 
 kubectl -n $NS get pods
 echo

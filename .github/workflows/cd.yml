@@ -29,7 +29,20 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
+      # Dois merges seguidos disparam dois CIs, que podem terminar fora de ordem: sem isto, o
+      # CI do commit mais antigo termina por último e o deploy dele sobrescreve o mais novo
+      - name: Pular se já existe commit mais novo na main
+        id: latest
+        run: |
+          git fetch -q --depth=1 origin main
+          tip=$(git rev-parse FETCH_HEAD)
+          if [ "$(git rev-parse HEAD)" != "$tip" ]; then
+            echo "HEAD $(git rev-parse --short HEAD) não é a ponta da main (${tip:0:7}): o CD dela faz o deploy"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Deploy
+        if: steps.latest.outputs.skip != 'true'
         run: bash deploy/minikube/deploy.sh "$(git rev-parse --short HEAD)"
 
       - name: Estado do cluster em caso de falha
