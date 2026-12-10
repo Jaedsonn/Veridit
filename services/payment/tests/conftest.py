@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -9,7 +9,13 @@ from sqlalchemy import Connection, MetaData
 
 from payment_service.adapters.sandbox_provider import SandboxPixProvider
 from payment_service.config import Settings
-from payment_service.domain import PixCharge, PixChargeRequest, ProviderError
+from payment_service.domain import (
+    PixCharge,
+    PixChargeRequest,
+    ProviderError,
+    ProviderPayment,
+    WebhookNotice,
+)
 from payment_service.main import create_app
 from payment_service.models import Base, CreditPackageRecord
 from veriditi_common.audit import InMemoryAuditLogger
@@ -80,6 +86,14 @@ class FlakyProvider:
         if self.down:
             raise ProviderError("timeout")
         return await self._inner.create_pix_charge(request)
+
+    def verify_webhook(
+        self, headers: Mapping[str, str], query: Mapping[str, str]
+    ) -> WebhookNotice | None:
+        return self._inner.verify_webhook(headers, query)
+
+    async def fetch_payment(self, provider_payment_id: str) -> ProviderPayment:
+        return await self._inner.fetch_payment(provider_payment_id)
 
 
 @pytest.fixture

@@ -121,6 +121,7 @@ def upstream_headers(
     request_id: str,
     internal_token: SecretStr,
     extra: frozenset[str] = frozenset(),
+    renamed: tuple[tuple[str, str], ...] = (),
 ) -> list[tuple[bytes, bytes]]:
     """Allowlist do cliente + headers do gateway, sempre sobrescrevendo"""
     allowed = (FORWARDED_REQUEST_HEADERS | {h.lower() for h in extra}) - SPOOFABLE_REQUEST_HEADERS
@@ -129,6 +130,12 @@ def upstream_headers(
         for name, value in client_headers.raw
         if name.decode("latin-1").lower() in allowed
     ]
+    for source, target in renamed:
+        headers += [
+            (target.encode(), value)
+            for name, value in client_headers.raw
+            if name.decode("latin-1").lower() == source.lower()
+        ][:1]
     headers += [
         (b"x-internal-token", internal_token.get_secret_value().encode()),
         (b"x-request-id", request_id.encode()),
@@ -264,6 +271,7 @@ class ReverseProxy:
             request_id=current_request_id() or str(uuid.uuid4()),
             internal_token=self._token,
             extra=route.extra_request_headers,
+            renamed=route.renamed_request_headers,
         )
         content: bytes | AsyncIterable[bytes] | None = None
         if body is not None:

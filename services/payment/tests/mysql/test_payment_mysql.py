@@ -3,7 +3,8 @@ mínimo, crédito único e débitos concorrentes na carteira do tenant"""
 
 import asyncio
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,18 @@ from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 
+from payment_service.adapters.sandbox_provider import SandboxPixProvider
+from payment_service.adapters.sqlalchemy_repo import SqlAlchemyUnitOfWork
 from payment_service.config import Settings, get_settings
+from payment_service.domain import (
+    PixCharge,
+    PixChargeRequest,
+    ProviderPayment,
+    ProviderPaymentStatus,
+    WebhookNotice,
+)
 from payment_service.main import create_app
+from payment_service.reconciler import process_notice
 from veriditi_common.audit import InMemoryAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.security import INTERNAL_TOKEN_HEADER, TENANT_ID_HEADER, TENANT_ROLE_HEADER
@@ -124,6 +135,7 @@ def test_seed_has_the_d2_packages(migrated: Config) -> None:
         "DELETE FROM credit_ledger",
         "DELETE FROM orders",
         "DELETE FROM credit_wallets",
+        "DELETE FROM payment_webhook_events",
     ],
 )
 def test_runtime_user_has_least_privilege(migrated: Config, statement: str) -> None:
@@ -613,3 +625,115 @@ def test_runtime_still_cannot_rewrite_the_partitioned_ledger(
         with pytest.raises(pymysql.err.OperationalError) as exc:
             cur.execute(statement)
     assert exc.value.args[0] == TABLE_ACCESS_DENIED
+
+
+# Fila de avisos do provedor (#23)
+
+
+class _ApprovingProvider:
+    """Aprova qualquer pagamento pelo valor do pedido; a cobrança vem do sandbox"""
+
+    name = "mercadopago"
+
+    def __init__(self) -> None:
+        self.amount_cents = 2500
+        self.reference: str | None = None
+        self._inner = SandboxPixProvider(
+            pix_key="pagamentos@veriditi.app", merchant_name="Veriditi", merchant_city="Salvador"
+        )
+
+    async def create_pix_charge(self, request: PixChargeRequest) -> PixCharge:
+        self.reference = request.external_reference
+        return await self._inner.create_pix_charge(request)
+
+    def verify_webhook(
+        self, headers: Mapping[str, str], query: Mapping[str, str]
+    ) -> WebhookNotice | None:
+        return WebhookNotice(query["data.id"]) if headers.get("x-test") == "ok" else None
+
+    async def fetch_payment(self, provider_payment_id: str) -> ProviderPayment:
+        await asyncio.sleep(0.05)  # alarga a janela em que as réplicas disputam a linha
+        return ProviderPayment(
+            provider_payment_id,
+            ProviderPaymentStatus.APPROVED,
+            self.amount_cents,
+            self.reference,
+        )
+
+
+async def test_upsert_of_a_notice_reopens_the_row_and_keeps_one_row_per_payment(
+    migrated: Config,
+) -> None:
+    db = Database(
+        Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            db_host=HOST,
+            db_port=PORT,
+            db_password=RUNTIME_PASSWORD,  # type: ignore[arg-type]
+            internal_api_token=TOKEN,  # type: ignore[arg-type]
+        ).database_url
+    )
+    first_at = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    try:
+        async for session in db.session():
+            repo = SqlAlchemyUnitOfWork(session).webhooks
+            event_id = await repo.record("mercadopago", "9001", now=first_at)
+            event = await repo.claim(event_id)
+            assert event is not None
+            await repo.mark_processed(event, now=first_at)
+            assert await repo.claim(event_id) is None  # já processada
+
+            again = await repo.record("mercadopago", "9001", now=first_at + timedelta(seconds=7))
+            assert again == event_id  # a mesma linha, reaberta
+            reopened = await repo.claim(event_id)
+            assert reopened is not None
+            assert reopened.received_at == first_at + timedelta(seconds=7)
+            await session.rollback()
+    finally:
+        await db.dispose()
+
+    with _runtime() as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*), MAX(processed_at IS NULL) FROM payment_webhook_events")
+        assert cur.fetchone() == (1, 1)
+
+
+async def test_concurrent_processing_of_one_notice_credits_once(migrated: Config) -> None:
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        db_host=HOST,
+        db_port=PORT,
+        db_password=RUNTIME_PASSWORD,  # type: ignore[arg-type]
+        internal_api_token=TOKEN,  # type: ignore[arg-type]
+    )
+    provider = _ApprovingProvider()
+    db = Database(settings.database_url)
+    app = create_app(settings, db, InMemoryAuditLogger(), provider=provider)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        headers = gateway_headers(41, "a@x.com")
+        created = await client.post(
+            "/orders",
+            json={"package_code": "basico", "billing": BILLING},
+            headers={**headers, "Idempotency-Key": "key-mysql-41"},
+        )
+        order_id = created.json()["id"]
+        with _runtime() as conn, conn.cursor() as cur:
+            cur.execute("SELECT provider_payment_id FROM orders WHERE id = %s", (order_id,))
+            ((pid,),) = cur.fetchall()
+
+        res = await client.post(
+            f"/webhooks/payments/mercadopago?data.id={pid}", headers={"x-test": "ok"}
+        )
+        assert res.status_code == 200
+        with _runtime() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE payment_webhook_events SET processed_at = NULL")
+            cur.execute("SELECT id FROM payment_webhook_events")
+            ((event_id,),) = cur.fetchall()
+
+        # Várias réplicas (e a tarefa adiada) disputam o mesmo aviso
+        await asyncio.gather(*(process_notice(app, event_id) for _ in range(6)))
+
+        assert _ledger_matches_wallet(41) == (5, 5)
+        assert (await client.get("/credits/balance", headers=headers)).json()["balance"] == 5

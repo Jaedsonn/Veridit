@@ -62,3 +62,14 @@ spec:
             - { name: NOTIFICATION_URL, value: "http://notification:8000" }
             - name: PAYMENT_PROVIDER
               valueFrom: { secretKeyRef: { name: veriditi-env, key: PAYMENT_PROVIDER } }
+            # Só preenchidos com PAYMENT_PROVIDER=mercadopago; optional mantém o sandbox subindo
+            - name: MERCADOPAGO_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef: { name: veriditi-env, key: MERCADOPAGO_ACCESS_TOKEN, optional: true }
+            - name: MERCADOPAGO_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef: { name: veriditi-env, key: MERCADOPAGO_WEBHOOK_SECRET, optional: true }
+            - name: PUBLIC_BASE_URL
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: PUBLIC_BASE_URL, optional: true } }
+            - name: ORDER_TTL_MINUTES
+              valueFrom: { secretKeyRef: { name: veriditi-env, key: ORDER_TTL_MINUTES, optional: true } }

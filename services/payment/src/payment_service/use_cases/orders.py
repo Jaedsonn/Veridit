@@ -1,5 +1,6 @@
 """Compra de créditos (REQ05): pedido com faturamento, cobrança PIX e confirmação"""
 
+import enum
 import ipaddress
 import uuid
 from dataclasses import dataclass
@@ -17,7 +18,11 @@ from payment_service.domain import (
     PackageNotFoundError,
     PixChargeRequest,
     ProviderError,
+    ProviderPayment,
+    ProviderPaymentStatus,
     ProviderUnavailableError,
+    make_external_reference,
+    parse_external_reference,
 )
 from payment_service.ports import (
     Clock,
@@ -183,6 +188,8 @@ class CreateOrder:
                     amount_cents=order.amount_cents,
                     description=f"Veriditi – pacote {package.name} ({package.credits} créditos)",
                     payer=billing,
+                    external_reference=make_external_reference(actor.tenant_id, order.id),
+                    expires_at=order.expires_at,
                 )
             )
         except ProviderError as exc:
@@ -229,6 +236,24 @@ class GetOrder:
         return await _expire_if_overdue(self._uow, self._audit, self._clock, actor.origin, order)
 
 
+class NoticeOutcome(enum.StrEnum):
+    """O que um aviso do provedor resultou no pedido (testes e log do reconciliador)"""
+
+    CREDITED = "credited"
+    ALREADY_PAID = "already_paid"
+    FAILED = "failed"
+    AMOUNT_MISMATCH = "amount_mismatch"
+    REFERENCE_MISMATCH = "reference_mismatch"
+    REFUNDED = "refunded"
+    UNKNOWN_ORDER = "unknown_order"
+    IGNORED = "ignored"
+
+
+# Pedidos que o provedor ainda pode creditar: o dinheiro entrou, mesmo com o pedido vencido (D1) ou
+# marcado como falho por um aviso fora de ordem. Só a confirmação do provedor faz estas transições
+_PAYABLE_BY_PROVIDER = (OrderStatus.PENDING, OrderStatus.EXPIRED, OrderStatus.FAILED)
+
+
 @dataclass(frozen=True, slots=True)
 class Confirmation:
     order: Order
@@ -262,7 +287,7 @@ class ConfirmPayment:
     async def execute_by_provider_payment_id(
         self, provider_payment_id: str, *, source: str
     ) -> Confirmation:
-        """Confirmação do provedor (webhook do PIX, #23), sem usuário nem tenant no pedido HTTP.
+        """Confirmação do provedor sem passar pelas regras de status (testes e reprocessamento).
 
         O tenant vem da própria linha do pedido, achada pelo id do provedor (varre as 8
         partições; o spike da #101 não mediu diferença no volume previsto, então não há tabela
@@ -274,6 +299,132 @@ class ConfirmPayment:
         origin = Origin(tenant_id=located.tenant_id, actor_id=None, ip=None)
         return await self._confirm(origin, located.order_id, source=source)
 
+    async def execute_from_provider(
+        self, payment: ProviderPayment, *, source: str
+    ) -> NoticeOutcome:
+        """Aplica ao pedido o estado do pagamento consultado no provedor (webhook, #23).
+
+        O que vale é o status de agora, não a ordem dos avisos. Nada é confiado do corpo do aviso:
+        o pedido vem do `external_reference` (nosso formato, uma partição) ou, sem ele, do id do
+        provedor.
+        """
+        order = await self._find_order(payment)
+        if order is None:
+            log.warning("provider_payment_without_order", payment_status=payment.status.value)
+            return NoticeOutcome.UNKNOWN_ORDER
+        origin = Origin(tenant_id=order.tenant_id, actor_id=None, ip=None)
+        if order.provider_payment_id and order.provider_payment_id != payment.provider_payment_id:
+            # A referência aponta para um pedido que pertence a outro pagamento: forjada ou trocada
+            log.error("webhook_reference_mismatch", order_id=str(order.id))
+            await _audit(
+                self._audit,
+                origin,
+                "payment.webhook.reference_mismatch",
+                outcome=AuditOutcome.FAILURE,
+                resource_type="order",
+                resource_id=str(order.id),
+                metadata={"provider": order.provider},
+            )
+            return NoticeOutcome.REFERENCE_MISMATCH
+
+        match payment.status:
+            case ProviderPaymentStatus.APPROVED:
+                return await self._apply_approved(origin, order, payment, source=source)
+            case ProviderPaymentStatus.REJECTED | ProviderPaymentStatus.CANCELLED:
+                return await self._fail_pending(origin, order, payment)
+            case ProviderPaymentStatus.REFUNDED:
+                if order.status is OrderStatus.PAID:
+                    log.error("provider_refunded_paid_order", order_id=str(order.id))
+                    await _audit(
+                        self._audit,
+                        origin,
+                        "payment.order.refunded_by_provider",
+                        outcome=AuditOutcome.FAILURE,
+                        resource_type="order",
+                        resource_id=str(order.id),
+                        metadata=_order_metadata(order),
+                    )
+                    return NoticeOutcome.REFUNDED
+                return NoticeOutcome.IGNORED
+            case _:
+                return NoticeOutcome.IGNORED
+
+    async def _find_order(self, payment: ProviderPayment) -> Order | None:
+        parsed = parse_external_reference(payment.external_reference)
+        if parsed is not None:
+            return await self._uow.orders.get(*parsed)
+        located = await self._uow.orders.locate_by_provider_payment_id(payment.provider_payment_id)
+        if located is None:
+            return None
+        return await self._uow.orders.get(located.tenant_id, located.order_id)
+
+    async def _apply_approved(
+        self, origin: Origin, order: Order, payment: ProviderPayment, *, source: str
+    ) -> NoticeOutcome:
+        if order.status is OrderStatus.PAID:
+            return NoticeOutcome.ALREADY_PAID
+        if payment.amount_cents != order.amount_cents:
+            # Dinheiro de outro valor entrou: não credita, falha o pedido e deixa o rastro
+            log.error(
+                "payment_amount_mismatch",
+                order_id=str(order.id),
+                expected=order.amount_cents,
+                received=payment.amount_cents,
+            )
+            if await self._uow.orders.transition(
+                order.tenant_id,
+                order.id,
+                from_status=order.status,
+                to_status=OrderStatus.FAILED,
+            ):
+                await self._uow.commit()
+            else:
+                await self._uow.rollback()
+            await _audit(
+                self._audit,
+                origin,
+                "payment.order.amount_mismatch",
+                outcome=AuditOutcome.FAILURE,
+                resource_type="order",
+                resource_id=str(order.id),
+                metadata={
+                    **_order_metadata(order),
+                    "expected_cents": order.amount_cents,
+                    "received_cents": payment.amount_cents,
+                },
+            )
+            return NoticeOutcome.AMOUNT_MISMATCH
+        try:
+            confirmation = await self._confirm(origin, order.id, source=source, from_provider=True)
+        except OrderNotPayableError:
+            return NoticeOutcome.IGNORED
+        return NoticeOutcome.CREDITED if confirmation.credited_now else NoticeOutcome.ALREADY_PAID
+
+    async def _fail_pending(
+        self, origin: Origin, order: Order, payment: ProviderPayment
+    ) -> NoticeOutcome:
+        if order.status is not OrderStatus.PENDING:
+            return NoticeOutcome.IGNORED
+        if not await self._uow.orders.transition(
+            order.tenant_id,
+            order.id,
+            from_status=OrderStatus.PENDING,
+            to_status=OrderStatus.FAILED,
+        ):
+            await self._uow.rollback()
+            return NoticeOutcome.IGNORED
+        await self._uow.commit()
+        await _audit(
+            self._audit,
+            origin,
+            "payment.order.failed",
+            outcome=AuditOutcome.FAILURE,
+            resource_type="order",
+            resource_id=str(order.id),
+            metadata={**_order_metadata(order), "reason": f"provider_{payment.status.value}"},
+        )
+        return NoticeOutcome.FAILED
+
     async def _already_paid(self, tenant_id: int, order_id: uuid.UUID) -> Confirmation:
         order = await _load(self._uow, tenant_id, order_id)
         if order.status is not OrderStatus.PAID:
@@ -281,21 +432,32 @@ class ConfirmPayment:
         balance = await self._uow.wallets.balance(tenant_id)
         return Confirmation(order=order, balance=balance, credited_now=False)
 
-    async def _confirm(self, origin: Origin, order_id: uuid.UUID, *, source: str) -> Confirmation:
+    async def _confirm(
+        self, origin: Origin, order_id: uuid.UUID, *, source: str, from_provider: bool = False
+    ) -> Confirmation:
         tenant_id = origin.tenant_id
         order = await _load(self._uow, tenant_id, order_id)
         if order.status is OrderStatus.PAID:
             return await self._already_paid(tenant_id, order_id)
-        order = await _expire_if_overdue(self._uow, self._audit, self._clock, origin, order)
-        if order.status is not OrderStatus.PENDING:
-            raise OrderNotPayableError()
+        if from_provider:
+            # O dinheiro já entrou: pedido vencido (só preguiça) ou falho também é creditado (D1)
+            if order.status not in _PAYABLE_BY_PROVIDER:
+                raise OrderNotPayableError()
+        else:
+            order = await _expire_if_overdue(self._uow, self._audit, self._clock, origin, order)
+            if order.status is not OrderStatus.PENDING:
+                raise OrderNotPayableError()
+        from_status = order.status
+        late = from_provider and (
+            from_status is not OrderStatus.PENDING or order.is_overdue(self._clock())
+        )
 
         await self._uow.wallets.ensure(tenant_id)
         paid_at = self._clock()
         paid = await self._uow.orders.transition(
             tenant_id,
             order.id,
-            from_status=OrderStatus.PENDING,
+            from_status=from_status,
             to_status=OrderStatus.PAID,
             paid_at=paid_at,
         )
@@ -323,6 +485,15 @@ class ConfirmPayment:
             resource_id=str(order.id),
             metadata={**_order_metadata(order), "source": source},
         )
+        if late:
+            await _audit(
+                self._audit,
+                origin,
+                "payment.order.paid_after_expiry",
+                resource_type="order",
+                resource_id=str(order.id),
+                metadata={**_order_metadata(order), "previous_status": from_status.value},
+            )
         await _audit(
             self._audit,
             origin,

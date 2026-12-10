@@ -5,6 +5,8 @@ from datetime import datetime
 from typing import Any, Final, cast
 
 from sqlalchemy import CursorResult, Row, select, update
+from sqlalchemy.dialects import mysql as mysql_dialect
+from sqlalchemy.dialects import sqlite as sqlite_dialect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +26,7 @@ from payment_service.models import (
     CreditPackageRecord,
     CreditWalletRecord,
     OrderRecord,
+    WebhookEventRecord,
 )
 from payment_service.ports import (
     DuplicateLedgerEntryError,
@@ -32,6 +35,8 @@ from payment_service.ports import (
     OrderRepository,
     PackageRepository,
     WalletRepository,
+    WebhookEvent,
+    WebhookEventRepository,
 )
 from veriditi_common.db_types import utcnow
 from veriditi_common.logging import get_logger
@@ -391,12 +396,104 @@ class SqlAlchemyWalletRepository:
         return [_entry(r) for r in (await self._session.scalars(stmt)).all()]
 
 
+class SqlAlchemyWebhookEventRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def record(self, provider: str, provider_payment_id: str, *, now: datetime) -> int:
+        values = {
+            "provider": provider,
+            "provider_payment_id": provider_payment_id,
+            "received_at": now,
+        }
+        # Reabre a linha: um aviso novo do mesmo pagamento (mudou de status) precisa ser processado
+        if self._session.get_bind().dialect.name == "mysql":
+            stmt: Any = mysql_dialect.insert(WebhookEventRecord).values(**values)
+            stmt = stmt.on_duplicate_key_update(
+                processed_at=None, received_at=stmt.inserted.received_at, attempts=0
+            )
+        else:
+            stmt = sqlite_dialect.insert(WebhookEventRecord).values(**values)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["provider", "provider_payment_id"],
+                set_={"processed_at": None, "received_at": now, "attempts": 0},
+            )
+        await self._session.execute(stmt)
+        event_id = await self._session.scalar(
+            select(WebhookEventRecord.id).where(
+                WebhookEventRecord.provider == provider,
+                WebhookEventRecord.provider_payment_id == provider_payment_id,
+            )
+        )
+        await self._session.commit()
+        if event_id is None:
+            raise RuntimeError("aviso gravado mas não encontrado")
+        return int(event_id)
+
+    async def claim(self, event_id: int) -> WebhookEvent | None:
+        record = await self._session.scalar(
+            select(WebhookEventRecord)
+            .where(WebhookEventRecord.id == event_id, WebhookEventRecord.processed_at.is_(None))
+            .with_for_update(skip_locked=True)
+        )
+        if record is None:
+            await self._session.rollback()
+            return None
+        return WebhookEvent(
+            id=record.id,
+            provider=record.provider,
+            provider_payment_id=record.provider_payment_id,
+            received_at=record.received_at,
+            attempts=record.attempts,
+        )
+
+    async def pending_ids(
+        self, *, received_before: datetime, limit: int, max_attempts: int
+    ) -> list[int]:
+        stmt = (
+            select(WebhookEventRecord.id)
+            .where(
+                WebhookEventRecord.processed_at.is_(None),
+                WebhookEventRecord.received_at < received_before,
+                WebhookEventRecord.attempts < max_attempts,
+            )
+            .order_by(WebhookEventRecord.id)
+            .limit(limit)
+        )
+        return [int(i) for i in (await self._session.scalars(stmt)).all()]
+
+    async def mark_processed(self, event: WebhookEvent, *, now: datetime) -> None:
+        await self._session.execute(
+            update(WebhookEventRecord)
+            .where(
+                WebhookEventRecord.id == event.id,
+                # Outro aviso chegou durante o processamento: a linha continua pendente
+                WebhookEventRecord.received_at == event.received_at,
+            )
+            .values(processed_at=now, last_error=None)
+        )
+        await self._session.commit()
+
+    async def mark_failed(self, event_id: int, error: str) -> int:
+        await self._session.execute(
+            update(WebhookEventRecord)
+            .where(WebhookEventRecord.id == event_id)
+            .values(attempts=WebhookEventRecord.attempts + 1, last_error=error[:200])
+        )
+        attempts = await self._session.scalar(
+            select(WebhookEventRecord.attempts).where(WebhookEventRecord.id == event_id)
+        )
+        await self._session.commit()
+        return int(attempts or 0)
+
+
 class SqlAlchemyUnitOfWork:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self.packages: PackageRepository = SqlAlchemyPackageRepository(session)
         self.orders: OrderRepository = SqlAlchemyOrderRepository(session)
         self.wallets: WalletRepository = SqlAlchemyWalletRepository(session)
+        self.webhooks: WebhookEventRepository = SqlAlchemyWebhookEventRepository(session)
 
     async def commit(self) -> None:
         await self._session.commit()

@@ -27,6 +27,17 @@ O REQ05 do Documento de Requisitos (comprar créditos) foi antecipado para a Spr
 - (−) Nenhum dinheiro real circula até a #23. A tela avisa "Ambiente de demonstração" quando o provedor é o sandbox.
 - (−) Uma nota fiscal futura que precise do CPF completo terá de buscá-lo no provedor ou no perfil (auth), e não no pedido.
 
+## Atualização (2026-12-10, #23): Mercado Pago ao lado do sandbox
+
+O provedor real entra como segundo adapter da mesma porta, escolhido por `PAYMENT_PROVIDER=mercadopago`; o sandbox segue como padrão e o `simulate-payment` continua só nele. Decisões:
+
+1. **`MercadoPagoProvider`** (`adapters/mercadopago_provider.py`): `POST /v1/payments` com `payment_method_id: "pix"`, `X-Idempotency-Key` = id do pedido e `external_reference` = `<tenant>:<pedido>`; `GET /v1/payments/{id}` para consultar. Valor em reais sempre via `Decimal`, nunca `float`. O CPF não vai ao provedor nesta fase (só o e-mail do pagador), o que corrige a previsão do item 3 da Decisão acima.
+2. **Webhook assinado** (`POST /webhooks/payments/{provider}`, público no gateway): confere o HMAC-SHA256 do manifesto `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` em tempo constante, recusa `ts` com mais de 5 minutos (replay) e **ignora o corpo**. O aviso só diz qual pagamento mudou; status e valor vêm da consulta. O gateway repassa o `x-request-id` do provedor como `x-provider-request-id`, porque ele sempre troca o `x-request-id` pelo próprio e o do provedor faz parte do manifesto assinado.
+3. **Fila durável sem fila nova:** a tabela `payment_webhook_events` (uma linha por pagamento, reaberta a cada aviso novo) é a fila. A resposta sai logo (`200`); o processamento roda depois da resposta (`try_defer`) e um reconciliador no `lifespan` refaz, a cada 30 s e com `SKIP LOCKED`, o que ficou pendente (até 10 tentativas por aviso).
+4. **Pagamento aprovado de pedido vencido é creditado** (o dinheiro entrou e o vencimento é preguiçoso). A transição `expired|failed → paid` só existe na confirmação do provedor, com a auditoria `payment.order.paid_after_expiry`; usuário e `simulate-payment` continuam sem ela. Estorno automático ficou descartado: exigiria a API de estorno e trabalho manual.
+5. **Valor diferente do pedido** falha o pedido sem creditar (`payment.order.amount_mismatch`). **Referência de outro pedido** (o `provider_payment_id` gravado não bate) não credita ninguém (`payment.webhook.reference_mismatch`). `rejected` e `cancelled` falham o pedido pendente; `refunded` de pedido pago só gera auditoria e `log.error` (estorno de crédito fora do escopo).
+6. A configuração falha na partida se faltarem token, segredo ou `PUBLIC_BASE_URL`, ou se `ORDER_TTL_MINUTES` for menor que 30 (mínimo do PIX deles).
+
 ## Alternativas consideradas
 
 - **Sandbox do Mercado Pago:** exige conta e credenciais de teste no ambiente de cada desenvolvedor e no CI. Entra com a #23.

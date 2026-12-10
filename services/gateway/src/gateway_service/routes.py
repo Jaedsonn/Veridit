@@ -21,6 +21,9 @@ VERIFY_LIMIT: Final = RateLimit("verify", 30, 60.0)
 CAPTURE_LIMIT: Final = RateLimit("captures", 60, 60.0)
 # Cada pedido gera uma cobrança no provedor: limita rajadas de cliques e scripts (REQ05)
 ORDER_LIMIT: Final = RateLimit("orders", 10, 60.0)
+# Webhook do provedor de pagamento (#23): público e sem JWT (a assinatura é conferida no payment).
+# O limite por IP só barra inundação: os avisos do provedor saem de poucos IPs
+WEBHOOK_LIMIT: Final = RateLimit("payment_webhook", 120, 60.0)
 # Escrita em organizações (#106): freia quem testa e-mails no "adicionar membro"
 # (docs/banco-de-dados.md §15)
 ORGANIZATION_LIMIT: Final = RateLimit("organizations", 30, 60.0)
@@ -141,6 +144,19 @@ ROUTES: Final[tuple[Route, ...]] = (
         prefix=True,
         rate_limits=(ORDER_LIMIT,),
         extra_request_headers=frozenset({"idempotency-key"}),
+    ),
+    # O gateway só repassa os headers de assinatura do Mercado Pago e a query (`data.id`);
+    # quem valida é o payment, que não aceita este caminho sem a assinatura
+    Route(
+        "/api/webhooks/payments/mercadopago",
+        "payment",
+        "/webhooks/payments/mercadopago",
+        public=True,
+        rate_limits=(WEBHOOK_LIMIT,),
+        extra_request_headers=frozenset({"x-signature"}),
+        # O gateway troca o x-request-id pelo próprio; o do Mercado Pago entra no manifesto
+        # assinado e segue com outro nome
+        renamed_request_headers=(("x-request-id", "x-provider-request-id"),),
     ),
     # Capturas (#29): POST cria (com Idempotency-Key), GET lista; /{id} e /prices pelo prefixo
     Route(

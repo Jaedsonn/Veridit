@@ -347,6 +347,10 @@ services:
       MONITORING_URL: http://monitoring:8000
       NOTIFICATION_URL: http://notification:8000
       PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-sandbox}
+      ORDER_TTL_MINUTES: ${ORDER_TTL_MINUTES:-30}
+      MERCADOPAGO_ACCESS_TOKEN: ${MERCADOPAGO_ACCESS_TOKEN:-}
+      MERCADOPAGO_WEBHOOK_SECRET: ${MERCADOPAGO_WEBHOOK_SECRET:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
     healthcheck: *ready
     depends_on:
       payment-migrate:

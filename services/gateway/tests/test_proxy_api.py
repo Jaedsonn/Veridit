@@ -100,8 +100,8 @@ async def test_each_route_reaches_auth_without_api_prefix(
 
 
 def test_routing_test_covers_the_whole_table() -> None:
-    # Os 4 de /api/organizations são percorridos na seção 9
-    assert sum(len(r.methods) for r in ROUTES) == 34
+    # Os 4 de /api/organizations são percorridos na seção 9; o webhook, em test_payment_webhook_*
+    assert sum(len(r.methods) for r in ROUTES) == 35
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -958,6 +958,50 @@ async def test_idempotency_key_is_forwarded_only_on_orders(
 
     assert orders.calls.last.request.headers["idempotency-key"] == "key-00000001"
     assert "idempotency-key" not in me.calls.last.request.headers
+
+
+async def test_payment_webhook_is_public_and_forwards_only_the_signature_headers_and_query(
+    client: AsyncClient, payment_mock: respx.MockRouter
+) -> None:
+    route = payment_mock.post("/webhooks/payments/mercadopago").respond(200, json={})
+
+    resp = await client.post(
+        "/api/webhooks/payments/mercadopago?data.id=123",
+        headers={
+            "x-signature": "ts=1,v1=abc",
+            "x-request-id": "req-1",
+            "x-idempotency-key": "nao-passa",
+            "x-user-id": "999",
+            "cookie": "sessao=1",
+        },
+        json={"id": 123},
+    )
+
+    assert resp.status_code == 200
+    sent = route.calls.last.request
+    assert sent.url.query == b"data.id=123"
+    assert sent.headers["x-signature"] == "ts=1,v1=abc"
+    # O x-request-id do cliente é do provedor (entra no manifesto assinado); o do gateway é outro
+    assert sent.headers["x-provider-request-id"] == "req-1"
+    assert sent.headers["x-request-id"] != "req-1"
+    # Sem JWT: nenhuma identidade do cliente passa, e o que não está na lista fica de fora
+    assert "x-user-id" not in sent.headers
+    assert "x-idempotency-key" not in sent.headers
+    assert "cookie" not in sent.headers
+
+
+async def test_payment_webhook_is_rate_limited_per_ip(
+    client: AsyncClient, payment_mock: respx.MockRouter
+) -> None:
+    payment_mock.post("/webhooks/payments/mercadopago").respond(200, json={})
+
+    codes = [
+        (await client.post("/api/webhooks/payments/mercadopago?data.id=1")).status_code
+        for _ in range(121)
+    ]
+
+    assert codes[:120] == [200] * 120
+    assert codes[120] == 429
 
 
 async def test_orders_are_rate_limited(

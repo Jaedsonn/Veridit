@@ -1,5 +1,6 @@
 """App factory do serviço de Pagamento e tradução dos erros de domínio para HTTP"""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Final
@@ -8,9 +9,10 @@ import httpx
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from payment_service.adapters.mercadopago_provider import MercadoPagoProvider
 from payment_service.adapters.qr import SegnoQrRenderer
 from payment_service.adapters.sandbox_provider import SandboxPixProvider
-from payment_service.api import credits, internal_credits, orders, packages
+from payment_service.api import credits, internal_credits, orders, packages, webhooks
 from payment_service.config import Settings, get_settings
 from payment_service.dependencies import get_session
 from payment_service.domain import (
@@ -25,6 +27,7 @@ from payment_service.domain import (
     ProviderUnavailableError,
 )
 from payment_service.ports import Clock, PaymentProvider, QrRenderer, system_clock
+from payment_service.reconciler import reconcile_loop
 from veriditi_common.audit import AuditLogger, HttpAuditLogger
 from veriditi_common.db import Database
 from veriditi_common.errors import error_body, install_error_handlers
@@ -49,8 +52,18 @@ _STATUS: Final[dict[type[PaymentError], int]] = {
 }
 
 
-def _build_provider(settings: Settings) -> PaymentProvider:
-    # O provedor real (#23) entra aqui, escolhido por PAYMENT_PROVIDER
+def _build_provider(settings: Settings, client: httpx.AsyncClient, clock: Clock) -> PaymentProvider:
+    """Escolhido por PAYMENT_PROVIDER; o Settings já recusou o mercadopago sem credencial"""
+    if settings.payment_provider == "mercadopago":
+        assert settings.mercadopago_access_token and settings.mercadopago_webhook_secret  # noqa: S101
+        return MercadoPagoProvider(
+            client,
+            access_token=settings.mercadopago_access_token.get_secret_value(),
+            webhook_secret=settings.mercadopago_webhook_secret.get_secret_value(),
+            api_url=settings.mercadopago_api_url,
+            notification_url=settings.webhook_url,
+            clock=clock,
+        )
     return SandboxPixProvider(
         pix_key=settings.pix_key,
         merchant_name=settings.pix_merchant_name,
@@ -72,6 +85,9 @@ def create_app(
     resolved = settings or get_settings()
     configure_logging(resolved.service_name, level=resolved.log_level)
     token = resolved.internal_token
+    resolved_clock = clock or system_clock
+    # Cliente do provedor, separado do cliente interno (outro destino, outro timeout)
+    provider_http = httpx.AsyncClient()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -83,16 +99,22 @@ def create_app(
         app.state.notifier = notifier or HttpNotifier(
             app.state.http, resolved.notification_url, token
         )
+        reconciler = asyncio.create_task(reconcile_loop(app), name="payment-reconciler")
         try:
             yield
         finally:
+            reconciler.cancel()
+            await asyncio.gather(reconciler, return_exceptions=True)
             await app.state.http.aclose()
+            await provider_http.aclose()
             await app.state.db.dispose()
 
     app = FastAPI(title=f"{resolved.service_name} service", lifespan=lifespan)
     app.state.settings = resolved
-    app.state.clock = clock or system_clock
-    app.state.payment_provider = provider or _build_provider(resolved)
+    app.state.clock = resolved_clock
+    app.state.payment_provider = provider or _build_provider(
+        resolved, provider_http, resolved_clock
+    )
     app.state.qr_renderer = qr_renderer or SegnoQrRenderer()
     install_error_handlers(app)
     install_internal_auth(app, token)
@@ -109,6 +131,7 @@ def create_app(
     app.include_router(orders.router)
     app.include_router(credits.router)
     app.include_router(internal_credits.router)
+    app.include_router(webhooks.router)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_BODY_BYTES)
     # Último add_middleware para envolver toda a pilha e drenar tarefas adiadas no finally
     app.add_middleware(RequestContextMiddleware)

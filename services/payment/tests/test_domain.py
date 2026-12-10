@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 
@@ -98,7 +99,14 @@ async def test_sandbox_provider_charge_is_tied_to_the_order() -> None:
         street="Rua", number="1", complement=None, district="Centro", city="Salvador", state="BA",
     )  # fmt: skip
     charge = await provider.create_pix_charge(
-        PixChargeRequest(order_id=order_id, amount_cents=8000, description="x", payer=billing)
+        PixChargeRequest(
+            order_id=order_id,
+            amount_cents=8000,
+            description="x",
+            payer=billing,
+            external_reference=f"7:{order_id}",
+            expires_at=datetime(2026, 11, 19, 12, 30, tzinfo=UTC),
+        )
     )
     assert charge.provider_payment_id == f"sandbox-{order_id.hex}"
     assert order_id.hex[:25].upper() in charge.copy_paste

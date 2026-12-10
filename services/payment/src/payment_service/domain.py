@@ -156,6 +156,52 @@ class PixChargeRequest:
     amount_cents: int
     description: str
     payer: Billing
+    # Volta no webhook e no GET do pagamento: é como o pedido é achado sem confiar no corpo do aviso
+    external_reference: str
+    expires_at: datetime
+
+
+class ProviderPaymentStatus(enum.StrEnum):
+    APPROVED = "approved"
+    PENDING = "pending"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+    REFUNDED = "refunded"
+    OTHER = "other"
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderPayment:
+    """O pagamento como o provedor o vê agora (consultado na hora, nunca lido do webhook)"""
+
+    provider_payment_id: str
+    status: ProviderPaymentStatus
+    amount_cents: int
+    external_reference: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class WebhookNotice:
+    """Aviso com assinatura válida: só diz qual pagamento mudou; o resto se consulta"""
+
+    provider_payment_id: str
+
+
+def make_external_reference(tenant_id: int, order_id: uuid.UUID) -> str:
+    return f"{tenant_id}:{order_id}"
+
+
+def parse_external_reference(value: str | None) -> tuple[int, uuid.UUID] | None:
+    """(tenant, pedido) de uma referência no nosso formato; None para qualquer outra coisa"""
+    if not value:
+        return None
+    tenant, sep, order = value.partition(":")
+    if not sep or not tenant.isascii() or not tenant.isdigit():
+        return None
+    try:
+        return int(tenant), uuid.UUID(order)
+    except ValueError:
+        return None
 
 
 # Erros de domínio: o main.py traduz cada um para HTTP
