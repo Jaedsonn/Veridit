@@ -102,15 +102,11 @@ class FakeCredits:
 class FakeQueue:
     down: bool = False
     jobs: list[tuple[str, str | None]] = field(default_factory=list)
-    job_tenants: list[int] = field(default_factory=list)
 
-    async def enqueue(
-        self, capture_id: object, *, tenant_id: int, notify_email: str | None
-    ) -> None:
+    async def enqueue(self, capture_id: object, *, notify_email: str | None) -> None:
         if self.down:
             raise DependencyUnavailableError()
         self.jobs.append((str(capture_id), notify_email))
-        self.job_tenants.append(tenant_id)
 
 
 @dataclass

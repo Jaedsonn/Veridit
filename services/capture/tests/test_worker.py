@@ -91,7 +91,6 @@ class Harness:
         capture_id: uuid.UUID,
         attempt: int = 1,
         limit_s: float = 5,
-        tenant_id: int | None = 7,
     ) -> None:
         async with self.db.session_factory() as session:
             await ProcessCapture(
@@ -109,12 +108,11 @@ class Harness:
                 attempt=attempt,
                 max_tries=2,
                 notify_email="ana@x.com",
-                tenant_id=tenant_id,
             )
 
     async def capture(self, capture_id: uuid.UUID) -> Any:
         async with self.db.session_factory() as session:
-            return await SqlAlchemyCaptureRepository(session).get(capture_id)
+            return await SqlAlchemyCaptureRepository(session).get_any(capture_id)
 
     def actions(self) -> list[str]:
         return [e.action for e in self.audit.events]
@@ -190,7 +188,8 @@ async def test_failure_refunds_the_organization_wallet_that_paid(
     harness.strategy.fail_times = 5
     capture_id = await harness.request(tenant_id=org)
 
-    await harness.process(capture_id, attempt=2, tenant_id=org)
+    # O job leva só o id: o tenant que paga e recebe o estorno vem da linha da captura (#109)
+    await harness.process(capture_id, attempt=2)
 
     assert credits.debit_tenants == {str(capture_id): org}
     assert credits.debit_actors == {str(capture_id): 7}
@@ -199,16 +198,23 @@ async def test_failure_refunds_the_organization_wallet_that_paid(
     assert credits.balance == 10
 
 
-async def test_job_without_tenant_from_before_108_refunds_the_personal_wallet(
-    harness: Harness, credits: Any
-) -> None:
-    harness.strategy.fail_times = 5
-    capture_id = await harness.request()
+async def test_worker_events_carry_the_tenant_of_the_capture(harness: Harness) -> None:
+    """O worker não tem requisição de onde herdar o tenant: ele vai explícito (#110, #109)"""
+    org = 10**15 + 3
+    capture_id = await harness.request(tenant_id=org)
 
-    await harness.process(capture_id, attempt=2, tenant_id=None)
+    await harness.process(capture_id)
 
-    assert credits.refund_tenants == [7]
-    assert credits.refunds == [str(capture_id)]
+    events = [e for e in harness.audit.events if e.action.startswith("capture.capture.")]
+    assert [e.action for e in events] == [
+        "capture.capture.requested",
+        "capture.capture.started",
+        "capture.capture.completed",
+    ]
+    assert {e.tenant_id for e in events} == {org}
+    assert {e.actor_id for e in events} == {7}
+    stored = await harness.capture(capture_id)
+    assert (stored.tenant_id, stored.created_by_user_id) == (org, 7)
 
 
 async def test_timeout_is_a_failure_with_its_own_code(harness: Harness) -> None:

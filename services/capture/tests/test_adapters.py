@@ -139,7 +139,8 @@ async def test_credits_client_maps_payment_answers() -> None:
 def _capture() -> Capture:
     return Capture(
         id=uuid.uuid4(),
-        user_id=7,
+        tenant_id=7,
+        created_by_user_id=7,
         type=CaptureType.SCREENSHOT,
         title="Post",
         url="https://exemplo.com.br/",
@@ -207,19 +208,18 @@ async def test_arq_queue_uses_the_capture_id_as_job_id() -> None:
     redis = _FakeArq()
     capture_id = uuid.uuid4()
 
-    await ArqCaptureQueue(redis).enqueue(  # type: ignore[arg-type]
-        capture_id, tenant_id=10**15 + 3, notify_email="a@x.com"
-    )
+    await ArqCaptureQueue(redis).enqueue(capture_id, notify_email="a@x.com")  # type: ignore[arg-type]
 
+    # Só o id e o e-mail: o tenant está na linha da captura (#109)
     assert redis.calls == [
         (
-            (JOB_FUNCTION, str(capture_id), "a@x.com", 10**15 + 3),
+            (JOB_FUNCTION, str(capture_id), "a@x.com"),
             {"_job_id": f"capture:{capture_id}", "_queue_name": QUEUE_NAME},
         )
     ]
     down = ArqCaptureQueue(_FakeArq(RedisConnectionError("fora")))  # type: ignore[arg-type]
     with pytest.raises(DependencyUnavailableError):
-        await down.enqueue(capture_id, tenant_id=7, notify_email=None)
+        await down.enqueue(capture_id, notify_email=None)
 
 
 async def test_worker_job_maps_retry_later_to_arq_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -254,10 +254,8 @@ async def test_worker_job_maps_retry_later_to_arq_retry(monkeypatch: pytest.Monk
     with pytest.raises(Retry):
         await worker.process_capture(ctx, str(capture_id), "a@x.com")
     ctx["job_try"] = 2
-    await worker.process_capture(ctx, str(capture_id), None, 10**15 + 3)
+    await worker.process_capture(ctx, str(capture_id), None)
 
     assert [c["attempt"] for c in calls] == [1, 2]
     assert calls[0]["max_tries"] == 2
-    # Job antigo (sem o tenant) segue como None; o caso de uso decide o tenant pessoal
-    assert [c["tenant_id"] for c in calls] == [None, 10**15 + 3]
     assert worker.WorkerSettings.queue_name == QUEUE_NAME

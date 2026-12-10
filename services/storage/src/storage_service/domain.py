@@ -25,9 +25,24 @@ UPLOADABLE: Final = frozenset(CONTENT_TYPES)
 MANIFEST_CONTENT_TYPE: Final = "application/json"
 
 
-def object_key(user_id: int, capture_id: uuid.UUID, kind: EvidenceKind, ext: str) -> str:
-    """{user_id}/{capture_id}/{kind}.{ext} (docs/banco-de-dados.md §8)"""
-    return f"{user_id}/{capture_id}/{kind.value}.{ext}"
+def tenant_prefix(tenant_id: int) -> str:
+    """Prefixo das provas do tenant no bucket (#109, docs/banco-de-dados.md §8)"""
+    return f"tenants/{tenant_id}/"
+
+
+def object_key(tenant_id: int, capture_id: uuid.UUID, kind: EvidenceKind, ext: str) -> str:
+    """tenants/{tenant_id}/{capture_id}/{kind}.{ext}"""
+    return f"{tenant_prefix(tenant_id)}{capture_id}/{kind.value}.{ext}"
+
+
+def manifest_key(tenant_id: int, capture_id: uuid.UUID) -> str:
+    return f"{tenant_prefix(tenant_id)}{capture_id}/manifest.json"
+
+
+def key_belongs_to(tenant_id: int, key: str) -> bool:
+    """A chave é do tenant. Antes da #109 a chave era `{user_id}/…`: o Object Lock não deixa
+    mover, e na conta pessoal o `user_id` é o próprio tenant, então esse prefixo também vale"""
+    return key.startswith((tenant_prefix(tenant_id), f"{tenant_id}/"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +50,9 @@ class CaptureMetadata:
     """O que a captura informa sobre a coleta; vai inteiro para o manifest"""
 
     capture_id: uuid.UUID
-    user_id: int
+    # Dono da prova (conta pessoal ou organização) e quem pediu a captura (#109)
+    tenant_id: int
+    created_by_user_id: int
     url: str
     started_at: datetime
     finished_at: datetime
@@ -61,7 +78,8 @@ class StoredFile:
 class Evidence:
     id: uuid.UUID
     capture_id: uuid.UUID
-    user_id: int
+    tenant_id: int
+    created_by_user_id: int
     manifest_sha256: str
     retention_until: datetime
     files: tuple[StoredFile, ...]
@@ -131,7 +149,7 @@ class ObjectStoreUnavailableError(StorageError):
 
 
 class EvidenceNotFoundError(StorageError):
-    """Inexistente ou de outra pessoa: as duas respostas são iguais (anti-IDOR)"""
+    """Inexistente ou de outro tenant: as duas respostas são iguais (anti-IDOR)"""
 
     code = "evidence_not_found"
     message = "Prova não encontrada."

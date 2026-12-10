@@ -33,7 +33,10 @@ class CaptureStatus(enum.StrEnum):
 @dataclass(frozen=True, slots=True)
 class Capture:
     id: uuid.UUID
-    user_id: int
+    # Dono da captura e da prova: a conta pessoal ou a organização (#109)
+    tenant_id: int
+    # Quem pediu (autor); a prova continua do tenant se a pessoa sair
+    created_by_user_id: int
     type: CaptureType
     title: str
     url: str

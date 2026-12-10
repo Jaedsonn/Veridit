@@ -54,20 +54,23 @@ class ObjectStore(Protocol):
 
 
 class DuplicateEvidenceError(Exception):
-    """A captura já tem prova (UNIQUE de capture_id)"""
+    """A captura já tem prova (UNIQUE de tenant_id + capture_id)"""
 
 
 class EvidenceRepository(Protocol):
-    async def exists_for_capture(self, capture_id: uuid.UUID) -> bool: ...
+    """Toda consulta de prova leva o tenant (RNF09), sem default. A exceção é `find_by_sha256`,
+    a verificação pública, que só lê `evidence_files` e nunca devolve o dono"""
+
+    async def exists_for_capture(self, tenant_id: int, capture_id: uuid.UUID) -> bool: ...
 
     async def save(self, evidence: Evidence) -> None:
         """Grava a prova e os arquivos numa transação; DuplicateEvidenceError se repetir"""
         ...
 
-    async def get(self, evidence_id: uuid.UUID) -> Evidence | None: ...
+    async def get(self, tenant_id: int, evidence_id: uuid.UUID) -> Evidence | None: ...
 
-    async def list_for_user(
-        self, user_id: int, *, cursor: str | None, kind: EvidenceKind | None, limit: int
+    async def list_for_tenant(
+        self, tenant_id: int, *, cursor: str | None, kind: EvidenceKind | None, limit: int
     ) -> EvidencePage:
         """Mais recentes primeiro; o cursor é opaco (created_at e id da última da página)"""
         ...

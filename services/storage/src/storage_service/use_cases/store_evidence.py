@@ -28,6 +28,7 @@ from storage_service.domain import (
     HashMismatchError,
     InvalidEvidenceError,
     StoredFile,
+    manifest_key,
     object_key,
 )
 from storage_service.ports import (
@@ -95,7 +96,7 @@ class StoreEvidence:
 
     async def start(self, capture: CaptureMetadata) -> "EvidenceUpload":
         # Checagem barata antes de mandar bytes; a UNIQUE do banco resolve a corrida
-        if await self.repository.exists_for_capture(capture.capture_id):
+        if await self.repository.exists_for_capture(capture.tenant_id, capture.capture_id):
             raise EvidenceAlreadyStoredError()
         return EvidenceUpload(self, capture)
 
@@ -127,7 +128,7 @@ class EvidenceUpload:
         if ext is None:
             raise InvalidEvidenceError(f"Tipo {content_type!r} não aceito para {parsed.value}.")
 
-        key = object_key(self._capture.user_id, self._capture.capture_id, parsed, ext)
+        key = object_key(self._capture.tenant_id, self._capture.capture_id, parsed, ext)
         upload = await self._owner.store.start_upload(key, content_type)
         self._current = _PendingFile(
             kind=parsed,
@@ -196,12 +197,12 @@ class EvidenceUpload:
         manifest_hasher.update(manifest)
         manifest_sha256 = manifest_hasher.hexdigest()
         capture = self._capture
-        manifest_key = f"{capture.user_id}/{capture.capture_id}/manifest.json"
-        obj = await self._owner.store.put(manifest_key, manifest, MANIFEST_CONTENT_TYPE)
+        manifest_object = manifest_key(capture.tenant_id, capture.capture_id)
+        obj = await self._owner.store.put(manifest_object, manifest, MANIFEST_CONTENT_TYPE)
         stored.append(
             StoredFile(
                 kind=EvidenceKind.MANIFEST,
-                object_key=manifest_key,
+                object_key=manifest_object,
                 version_id=obj.version_id,
                 sha256=manifest_sha256,
                 size_bytes=len(manifest),
@@ -213,7 +214,8 @@ class EvidenceUpload:
         evidence = Evidence(
             id=self._evidence_id,
             capture_id=capture.capture_id,
-            user_id=capture.user_id,
+            tenant_id=capture.tenant_id,
+            created_by_user_id=capture.created_by_user_id,
             manifest_sha256=manifest_sha256,
             retention_until=min(retain_until),
             files=tuple(stored),
@@ -239,7 +241,9 @@ class EvidenceUpload:
                 service="storage",
                 action="storage.evidence.stored",
                 outcome=AuditOutcome.SUCCESS,
-                actor_id=capture.user_id,
+                actor_id=capture.created_by_user_id,
+                # Chamada interna, sem requisição de usuário: o tenant vai explícito (#110)
+                tenant_id=capture.tenant_id,
                 resource_type="evidence",
                 resource_id=str(evidence.id),
                 metadata={
@@ -280,6 +284,9 @@ class EvidenceUpload:
             "manifest_version": MANIFEST_VERSION,
             "evidence_id": str(self._evidence_id),
             "capture_id": str(capture.capture_id),
+            # Dono e autor ficam no manifest, protegidos pelo hash da prova (#109)
+            "tenant_id": capture.tenant_id,
+            "created_by_user_id": capture.created_by_user_id,
             "url": capture.url,
             "title": capture.title,
             "started_at": _utc(capture.started_at),
@@ -307,7 +314,8 @@ class EvidenceUpload:
                 service="storage",
                 action="storage.evidence.stored",
                 outcome=AuditOutcome.FAILURE,
-                actor_id=self._capture.user_id,
+                actor_id=self._capture.created_by_user_id,
+                tenant_id=self._capture.tenant_id,
                 resource_type="capture",
                 resource_id=str(self._capture.capture_id),
                 metadata={"reason": reason, **metadata},

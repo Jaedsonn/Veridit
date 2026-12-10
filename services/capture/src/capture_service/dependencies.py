@@ -12,6 +12,8 @@ from capture_service.domain import CaptureType
 from capture_service.ports import CaptureQueue, CaptureRepository, Clock, Credits, UrlGuard
 from capture_service.use_cases.captures import CaptureQueries, RequestCapture
 from veriditi_common.audit import AuditLoggerDep
+from veriditi_common.security import CurrentUser, require_permission
+from veriditi_common.tenancy import Permission
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -35,6 +37,10 @@ def get_repository(session: SessionDep) -> CaptureRepository:
 
 
 RepositoryDep = Annotated[CaptureRepository, Depends(get_repository)]
+
+# Permissão, nunca papel (ADR-026, #109): 401 sem sessão ou tenant, 403 sem a permissão
+CreatorDep = Annotated[CurrentUser, Depends(require_permission(Permission.EVIDENCE_CREATE))]
+ViewerDep = Annotated[CurrentUser, Depends(require_permission(Permission.EVIDENCE_VIEW))]
 
 
 def prices(settings: Settings) -> dict[CaptureType, int]:

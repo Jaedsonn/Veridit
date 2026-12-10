@@ -24,19 +24,23 @@ MYSQL_DUPLICATE_ENTRY: Final = 1062
 
 
 def _is_duplicate_capture(exc: IntegrityError) -> bool:
-    """Só a UNIQUE de capture_id é repetição; outra violação é bug e sobe"""
+    """Só a UNIQUE de (tenant_id, capture_id) é repetição; outra violação é bug e sobe"""
     args: tuple[object, ...] = getattr(exc.orig, "args", ())
     if len(args) >= 2 and args[0] == MYSQL_DUPLICATE_ENTRY:
         return EVIDENCE_CAPTURE_UNIQUE in str(args[1])
-    return "evidences.capture_id" in str(exc.orig)
+    return "evidences.tenant_id, evidences.capture_id" in str(exc.orig)
 
 
 class SqlAlchemyEvidenceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def exists_for_capture(self, capture_id: uuid.UUID) -> bool:
-        stmt = select(exists().where(EvidenceRecord.capture_id == capture_id))
+    async def exists_for_capture(self, tenant_id: int, capture_id: uuid.UUID) -> bool:
+        stmt = select(
+            exists().where(
+                EvidenceRecord.tenant_id == tenant_id, EvidenceRecord.capture_id == capture_id
+            )
+        )
         return bool(await self._session.scalar(stmt))
 
     async def save(self, evidence: Evidence) -> None:
@@ -44,7 +48,8 @@ class SqlAlchemyEvidenceRepository:
             EvidenceRecord(
                 id=evidence.id,
                 capture_id=evidence.capture_id,
-                user_id=evidence.user_id,
+                tenant_id=evidence.tenant_id,
+                created_by_user_id=evidence.created_by_user_id,
                 manifest_sha256=evidence.manifest_sha256,
                 retention_until=evidence.retention_until,
                 created_at=evidence.created_at,
@@ -54,7 +59,7 @@ class SqlAlchemyEvidenceRepository:
                 finished_at=evidence.finished_at,
             )
         )
-        # O pai primeiro: sem relationship, o flush não sabe a ordem da FK
+        # O pai primeiro: sem FK nem relationship, a ordem vem do flush explícito
         try:
             await self._session.flush()
             self._session.add_all(
@@ -77,18 +82,18 @@ class SqlAlchemyEvidenceRepository:
                 raise DuplicateEvidenceError() from exc
             raise
 
-    async def get(self, evidence_id: uuid.UUID) -> Evidence | None:
-        record = await self._session.get(EvidenceRecord, evidence_id)
+    async def get(self, tenant_id: int, evidence_id: uuid.UUID) -> Evidence | None:
+        record = await self._session.get(EvidenceRecord, (tenant_id, evidence_id))
         if record is None:
             return None
         return (await self._with_files([record]))[0]
 
-    async def list_for_user(
-        self, user_id: int, *, cursor: str | None, kind: EvidenceKind | None, limit: int
+    async def list_for_tenant(
+        self, tenant_id: int, *, cursor: str | None, kind: EvidenceKind | None, limit: int
     ) -> EvidencePage:
         stmt = (
             select(EvidenceRecord)
-            .where(EvidenceRecord.user_id == user_id)
+            .where(EvidenceRecord.tenant_id == tenant_id)
             .order_by(EvidenceRecord.created_at.desc(), EvidenceRecord.id.desc())
             .limit(limit + 1)
         )
@@ -146,7 +151,8 @@ class SqlAlchemyEvidenceRepository:
             Evidence(
                 id=r.id,
                 capture_id=r.capture_id,
-                user_id=r.user_id,
+                tenant_id=r.tenant_id,
+                created_by_user_id=r.created_by_user_id,
                 manifest_sha256=r.manifest_sha256,
                 retention_until=r.retention_until,
                 files=tuple(files[r.id]),

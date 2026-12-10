@@ -706,6 +706,9 @@ Idempotency-Key: <8 a 80 caracteres>
   definitiva a captura fica `failed` com o `error_code`, os créditos voltam e sai o e-mail
   `capture_failed`. Concluída, ela guarda o `evidence_id` e o hash da prova, e sai o
   `capture_receipt`.
+- **Tenant (#109):** a captura é do tenant ativo e debita a carteira dele. Pedir exige
+  `evidence:create`; listar e abrir, `evidence:view`, e a lista traz as capturas de todos
+  os membros, com `created_by_user_id`. Captura de outro tenant dá `404`.
 - **Worker parado** (`docker compose stop capture-worker`): a API continua aceitando
   pedidos, que ficam `queued` no Redis (com AOF) até ele voltar.
 - Auditoria: `capture.capture.requested`, `.started`, `.completed` e `.failed`.
@@ -783,17 +786,20 @@ Content-Type: multipart/form-data; boundary=...
 - Auditoria: `storage.evidence.stored` com os hashes, ou com `outcome=failure` e
   `reason=hash_mismatch`.
 
-As chaves no bucket seguem `{user_id}/{capture_id}/{tipo}.{ext}` e
-`{user_id}/{capture_id}/manifest.json`; o modelo está em
+As chaves no bucket seguem `tenants/{tenant_id}/{capture_id}/{tipo}.{ext}` e
+`tenants/{tenant_id}/{capture_id}/manifest.json` (#109; as provas antigas ficam em
+`{user_id}/…`, que é o tenant pessoal). O `metadata` leva `tenant_id` e `created_by_user_id`,
+que também entram no manifest; o modelo está em
 [`docs/banco-de-dados.md`](docs/banco-de-dados.md) §5.10.
 
-**Consulta pelo dono** (#28, RF16), pelo gateway e com sessão. A prova de outra pessoa
-responde igual à inexistente (`404 evidence_not_found`):
+**Consulta no tenant ativo** (#28, RF16, RF26), pelo gateway, com sessão e `evidence:view`.
+Todos os membros veem as provas do tenant; a de outro tenant responde igual à inexistente
+(`404 evidence_not_found`):
 
 | Rota | O que devolve |
 | --- | --- |
-| `GET /api/evidences?cursor=&kind=&limit=` | Provas do usuário, mais recentes primeiro: título, URL, início, fim, tipos e hash da prova (REQ12) |
-| `GET /api/evidences/{id}` | Detalhe com o número de imagens e vídeos, o e-mail da pessoa responsável, os hashes e o fim da retenção (REQ13) |
+| `GET /api/evidences?cursor=&kind=&limit=` | Provas do tenant, mais recentes primeiro: título, URL, início, fim, tipos, hash da prova e `created_by_user_id` (REQ12) |
+| `GET /api/evidences/{id}` | Detalhe com o número de imagens e vídeos, o autor (`created_by_user_id`; `owner_email` só para o próprio autor, senão `null`), os hashes e o fim da retenção (REQ13) |
 | `GET /api/evidences/{id}/download?file=screenshot\|video\|html\|manifest` | O arquivo, com `X-Content-SHA256` e `Content-Disposition` |
 | `GET /api/evidences/{id}/package` | `.zip` com os arquivos, o `manifest.json`, um `README.txt` de como conferir (`sha256sum`, `Get-FileHash`) e a `linha-do-tempo.json` |
 | `GET /api/evidences/{id}/audit` | Linha do tempo da prova, da trilha de auditoria (#34) |

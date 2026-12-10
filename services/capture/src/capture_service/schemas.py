@@ -70,6 +70,8 @@ class CaptureOut(BaseModel):
     requested_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    # Quem pediu: com o tenant, a lista mostra as capturas de todos os membros (#109)
+    created_by_user_id: int
 
     @classmethod
     def of(cls, capture: Capture) -> "CaptureOut":
@@ -90,6 +92,7 @@ class CaptureOut(BaseModel):
             requested_at=capture.requested_at,
             started_at=capture.started_at,
             finished_at=capture.finished_at,
+            created_by_user_id=capture.created_by_user_id,
         )
 
 

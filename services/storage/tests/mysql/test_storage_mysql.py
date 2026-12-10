@@ -112,7 +112,8 @@ async def test_evidence_rows_and_one_evidence_per_capture(client: AsyncClient) -
     capture_id = uuid.uuid4()
     metadata = {
         "capture_id": str(capture_id),
-        "user_id": 7,
+        "tenant_id": 7,
+        "created_by_user_id": 7,
         "url": "https://exemplo.com.br/",
         "started_at": "2026-12-07T11:59:50Z",
         "finished_at": "2026-12-07T11:59:58Z",
@@ -140,8 +141,8 @@ async def test_evidence_rows_and_one_evidence_per_capture(client: AsyncClient) -
         )
         rows = cur.fetchall()
     assert [(kind, key) for kind, key, _ in rows] == [
-        ("html", f"7/{capture_id}/html.html"),
-        ("manifest", f"7/{capture_id}/manifest.json"),
+        ("html", f"tenants/7/{capture_id}/html.html"),
+        ("manifest", f"tenants/7/{capture_id}/manifest.json"),
     ]
 
 
@@ -151,7 +152,8 @@ async def test_queries_on_mysql_keyset_and_hash_lookup(client: AsyncClient) -> N
     for i in range(3):
         metadata = {
             "capture_id": str(uuid.uuid4()),
-            "user_id": 7,
+            "tenant_id": 7,
+            "created_by_user_id": 7,
             "url": f"https://exemplo.com.br/{i}",
             "started_at": "2026-12-07T11:59:50Z",
             "finished_at": "2026-12-07T11:59:58Z",
@@ -211,3 +213,133 @@ def test_migration_0002_refuses_existing_evidences(migrated: Config) -> None:
         cur.execute("DELETE FROM evidences")
         conn.commit()
     command.upgrade(migrated, "head")
+
+
+# Migration 0003 (#109) sobre dados do esquema anterior
+
+
+def _migrator() -> pymysql.Connection:
+    return pymysql.connect(
+        host=HOST,
+        port=PORT,
+        user="migrator",
+        password=MIGRATOR_PASSWORD,
+        database="veriditi",
+        autocommit=True,
+    )
+
+
+def _legacy_evidence(cur: pymysql.cursors.Cursor, user_id: int) -> str:
+    evidence_id, capture_id = str(uuid.uuid4()), str(uuid.uuid4())
+    cur.execute(
+        "INSERT INTO evidences (id, capture_id, user_id, manifest_sha256, retention_until, url,"
+        " started_at, finished_at) VALUES (%s, %s, %s, REPEAT('a', 64), NOW(6),"
+        " 'https://exemplo.com.br/', NOW(6), NOW(6))",
+        (evidence_id, capture_id, user_id),
+    )
+    cur.execute(
+        "INSERT INTO evidence_files (evidence_id, kind, object_key, version_id, sha256,"
+        " size_bytes, content_type) VALUES (%s, 'manifest', %s, 'v1', REPEAT('b', 64), 10,"
+        " 'application/json')",
+        (evidence_id, f"{user_id}/{capture_id}/manifest.json"),
+    )
+    return evidence_id
+
+
+def _indexes(cur: pymysql.cursors.Cursor, table: str) -> set[str]:
+    cur.execute(
+        "SELECT DISTINCT index_name FROM information_schema.statistics"
+        " WHERE table_schema = 'veriditi' AND table_name = %s",
+        (table,),
+    )
+    return {r[0] for r in cur.fetchall()}
+
+
+def test_0003_backfills_the_personal_tenant_partitions_and_drops_the_fk(
+    migrated: Config,
+) -> None:
+    command.downgrade(migrated, "0002")
+    with _migrator() as conn, conn.cursor() as cur:
+        ids = [_legacy_evidence(cur, u) for u in (7, 7, 8)]
+    command.upgrade(migrated, "head")
+
+    with _migrator() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, tenant_id, created_by_user_id FROM evidences")
+        rows = cur.fetchall()
+        assert sorted(r[0] for r in rows) == sorted(ids)
+        assert all(tenant == author for _, tenant, author in rows)
+        cur.execute("SELECT COUNT(*) FROM evidence_files")
+        assert cur.fetchone()[0] == 3
+        cur.execute(
+            "SELECT table_name, COUNT(*) FROM information_schema.partitions"
+            " WHERE table_schema = 'veriditi' AND partition_name IS NOT NULL"
+            " AND table_name IN ('evidences', 'evidence_files') GROUP BY table_name"
+        )
+        assert dict(cur.fetchall()) == {"evidences": 8}
+        cur.execute(
+            "SELECT COUNT(*) FROM information_schema.referential_constraints"
+            " WHERE constraint_schema = 'veriditi'"
+            " AND table_name IN ('evidences', 'evidence_files')"
+        )
+        assert cur.fetchone()[0] == 0
+        assert _indexes(cur, "evidences") == {
+            "PRIMARY",
+            "uq_evidences_tenant_id_capture_id",
+            "ix_evidences_tenant_id_created_at_id",
+            "ix_evidences_id",
+        }
+        assert "ix_evidence_files_evidence_id" in _indexes(cur, "evidence_files")
+        cur.execute(
+            "EXPLAIN SELECT * FROM evidences WHERE tenant_id = 7"
+            " ORDER BY created_at DESC, id DESC LIMIT 20"
+        )
+        columns = [c[0] for c in cur.description]
+        plan = dict(zip(columns, cur.fetchone(), strict=True))
+        assert len(str(plan["partitions"]).split(",")) == 1, plan
+
+
+def test_0003_downgrade_refuses_organization_evidences(migrated: Config) -> None:
+    with _migrator() as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO evidences (tenant_id, id, capture_id, created_by_user_id,"
+            " manifest_sha256, retention_until, url, started_at, finished_at)"
+            " VALUES (%s, UUID(), UUID(), 7, REPEAT('a', 64), NOW(6), 'https://exemplo.com.br/',"
+            " NOW(6), NOW(6))",
+            (10**15 + 3,),
+        )
+    with pytest.raises(RuntimeError, match="downgrade recusado"):
+        command.downgrade(migrated, "0002")
+    with _migrator() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM evidences")
+
+
+async def test_one_evidence_per_capture_is_per_tenant(client: AsyncClient) -> None:
+    """A UNIQUE é (tenant_id, capture_id): o mesmo id de captura repetido no tenant é 409"""
+    metadata = {
+        "capture_id": str(uuid.uuid4()),
+        "tenant_id": 10**15 + 3,
+        "created_by_user_id": 9,
+        "url": "https://exemplo.com.br/",
+        "started_at": "2026-12-07T11:59:50Z",
+        "finished_at": "2026-12-07T11:59:58Z",
+        "user_agent": "UA",
+        "egress_ip": "203.0.113.20",
+    }
+
+    async def store() -> int:
+        res = await client.post(
+            "/internal/evidences",
+            data={"metadata": json.dumps(metadata)},
+            files={"html": ("p.html", b"<p>x</p>", "text/html")},
+            headers={INTERNAL_TOKEN_HEADER: TOKEN},
+        )
+        return res.status_code
+
+    try:
+        assert await store() == 201
+        assert await store() == 409
+    finally:
+        # Prova de organização faz o downgrade da limpeza recusar (como deve): apaga antes
+        with _migrator() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM evidence_files")
+            cur.execute("DELETE FROM evidences")

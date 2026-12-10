@@ -61,9 +61,8 @@ async def process_capture(
     ctx: dict[str, Any],
     capture_id: str,
     notify_email: str | None,
-    tenant_id: int | None = None,
 ) -> None:
-    """`tenant_id` None: job enfileirado antes do #108, da conta pessoal (tenant = usuário)"""
+    """O job leva só o id: o tenant e o autor estão na linha da captura (#109)"""
     db: Database = ctx["db"]
     async for session in db.session():
         use_case = ProcessCapture(
@@ -86,7 +85,6 @@ async def process_capture(
                 attempt=int(ctx.get("job_try", 1)),
                 max_tries=settings.capture_max_tries,
                 notify_email=notify_email,
-                tenant_id=tenant_id,
             )
         except RetryLater:
             raise Retry(defer=settings.capture_retry_delay_seconds) from None

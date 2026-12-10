@@ -1074,7 +1074,7 @@ captures:       + tenant_id BIGINT NOT NULL, + created_by_user_id BIGINT NOT NUL
                 PRIMARY KEY (tenant_id, id) + INDEX ix_captures_id (id)  -- id UUID; PARTITION BY HASH(tenant_id) PARTITIONS 8
                 UNIQUE uq_captures_tenant_id_idempotency_key (tenant_id, idempotency_key)  -- substitui uq_captures_user_id_idempotency_key
                 INDEX ix_captures_tenant_id_requested_at_id (tenant_id, requested_at, id)  -- substitui ix_captures_user_id_requested_at_id
-                author_oab_* (snapshot do DER): entra com a #109
+                author_oab_* (snapshot do DER): ficou FORA da #109 (§15)
 -- storage (#109), sobre §5.10: storage 0003
 evidences:      + tenant_id BIGINT NOT NULL, + created_by_user_id BIGINT NOT NULL (backfill = user_id)
                 PRIMARY KEY (tenant_id, id) + INDEX ix_evidences_id (id)  -- id UUID; PARTITION BY HASH(tenant_id) PARTITIONS 8
@@ -1153,7 +1153,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `uq_organizations_cnpj` | Criar organização: o INSERT; a violação vira `409 cnpj_already_registered` sem SELECT prévio | #103, #104 |
 | `ix_audit_events_tenant_id_occurred_at` | Trilha do tenant por período: `GET /internal/events?tenant_id=&from=&to=`: `WHERE tenant_id = :t AND occurred_at >= :from AND occurred_at < :to` | #110 |
 | `ix_audit_events_tenant_id_id` | Trilha do tenant paginada (`GET /api/audit/tenant`): `WHERE tenant_id = :t [AND id < :cursor] ORDER BY id DESC LIMIT :n`: o índice atende a página com cursor por varredura reversa, sem filesort (provado no MySQL com `FORCE INDEX`, `test_tenant_trail_cursor_query_is_served_by_the_id_index`). O otimizador escolhe por estatística: com tenant pequeno (centenas de linhas), com ou sem cursor, pode preferir o `(tenant_id, occurred_at)` com filesort das linhas dele (poucas); num tenant grande ele varre a PK ou este índice para trás, medido com 100 mil linhas. Existe ao lado do `(tenant_id, occurred_at)` porque a ordem e o cursor são por `id` (a mesma razão do `ix_audit_events_actor_id_id`, #34); o outro serve ao filtro por janela | #110 |
-| `uq_evidences_capture_id` (hoje; vira `uq_evidences_tenant_id_capture_id` na #109) | Uma prova por captura: `SELECT EXISTS(… WHERE capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409. Com `tenant_id` na chave (1503), a checagem passa a `WHERE tenant_id = :t AND capture_id = :c` | #27, #109 |
+| `uq_evidences_tenant_id_capture_id` (substitui `uq_evidences_capture_id` na #109) | Uma prova por captura: `SELECT EXISTS(… WHERE tenant_id = :t AND capture_id = :c)` antes de enviar os arquivos; a violação no INSERT concorrente vira 409 | #27, #109 |
 | `uq_captures_user_id_idempotency_key` | Pedido idempotente: `SELECT … WHERE user_id = :u AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada (e estorna o 2º débito) | #29 |
 | `ix_captures_user_id_requested_at_id` | Capturas do usuário, mais recentes primeiro, com cursor `(requested_at, id)` | #29 |
 | `ix_evidences_user_id_created_at_id` | "Minhas provas" (REQ12): `WHERE user_id = :u [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n`, com cursor opaco | #28 |
@@ -1171,9 +1171,9 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 |---|---|---|
 | `uq_orders_tenant_id_provider_payment_id` | Confirmação do pagamento pelo id do provedor: `WHERE tenant_id = :t AND provider_payment_id = :p` | #107, #108 |
 | `ix_orders_provider_payment_id` | Webhook do PIX sem tenant: `WHERE provider_payment_id = :p LIMIT 2`, uma sonda por partição. A UNIQUE acima começa por `tenant_id` e não serve a essa busca, que sem este índice leria a tabela inteira | #108 |
-| `uq_captures_tenant_id_idempotency_key` (hoje `uq_captures_user_id_idempotency_key`) | Pedido idempotente no tenant ativo: `SELECT … WHERE tenant_id = :t AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada | #109 |
-| `ix_captures_tenant_id_requested_at_id` (hoje `ix_captures_user_id_requested_at_id`) | Capturas do tenant ativo, mais recentes primeiro, com cursor `(requested_at, id)` | #109 |
-| `ix_evidences_tenant_id_created_at_id` (hoje `ix_evidences_user_id_created_at_id`) | Provas do tenant ativo (RF16, RF26): `WHERE tenant_id = :t [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n` | #109 |
+| `uq_captures_tenant_id_idempotency_key` (substitui `uq_captures_user_id_idempotency_key` na #109) | Pedido idempotente no tenant ativo: `SELECT … WHERE tenant_id = :t AND idempotency_key = :k`; a violação no INSERT concorrente devolve a captura já gravada | #109 |
+| `ix_captures_tenant_id_requested_at_id` (substitui `ix_captures_user_id_requested_at_id` na #109) | Capturas do tenant ativo, mais recentes primeiro, com cursor `(requested_at, id)` | #109 |
+| `ix_evidences_tenant_id_created_at_id` (substitui `ix_evidences_user_id_created_at_id` na #109) | Provas do tenant ativo (RF16, RF26): `WHERE tenant_id = :t [AND (created_at, id) < (:c, :id)] ORDER BY created_at DESC, id DESC LIMIT :n` | #109 |
 | `uq_evidences_tenant_id_capture_id` | Uma prova por captura, por tenant: `WHERE tenant_id = :t AND capture_id = :c`. Substitui `uq_evidences_capture_id` (erro 1503 com `evidences` particionada) | #27, #109 |
 | `ix_evidences_id`, `ix_orders_id`, `ix_captures_id` (comuns, não únicos) | Busca por `id` UUID sem tenant (verificação pública da prova, RF17; confirmação de pedido): uma sonda por partição. O UNIQUE só de `id` é impossível (1503) | #107, #109 |
 | `ix_evidence_files_evidence_id` | Arquivos de uma prova: `WHERE evidence_id = :e`; substitui o índice da FK que sai (`evidences` é particionada) | #109 |
@@ -1453,7 +1453,7 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 - **Revisão do domínio jurídico e dos tenants** (DDL do diagrama testado num MySQL 8.4 descartável). O banco **não** garante, e ficam no código ou pedem decisão:
   - **OAB reivindicada por terceiro:** **resolvido no #64** (`0009`): a unicidade vale só para `verified`, e o número de outra conta entra como reivindicação pendente para o operador (§5.13).
   - **Suspensão e reativação:** **resolvido no #64**: a revisão do operador fecha e abre períodos em `oab_situation_periods` (com `suspended`, `licensed`, `cancelled` e `transferred`), sem DELETE, com a inscrição travada por `FOR UPDATE`.
-  - **Prova × OAB no momento da captura:** o #64 grava `inscribed_at` e os períodos; o snapshot `author_oab_*` em `CAPTURES` fica para a #29/#109, com a mesma regra do selo (`verified` e período `active` no instante da captura).
+  - **Prova × OAB no momento da captura:** o #64 grava `inscribed_at` e os períodos; o snapshot `author_oab_*` em `CAPTURES` **ficou fora da #109** (não está nos critérios dela e exige o capture consultar o auth a cada pedido); segue pendente, com a mesma regra do selo (`verified` e período `active` no instante da captura).
   - **Advogado sem OAB:** o banco não impede `common` com inscrição, `suplementar` sem `principal`, ou `lawyer` sem inscrição ativa. O #64 garante no código (`domain/oab.py`, com testes); `lawyer` sem inscrição continua sem garantia do banco até o *contract* (D-U7).
   - **Reconferência no CNA:** a situação no CNA muda sem aviso; a nossa só muda numa nova revisão do operador (ADR-030).
   - **Organização sem admin:** o banco não impede remover ou rebaixar o último `admin`. **Resolvido no #104:** invariante no caso de uso, com `FOR UPDATE` na organização e nos vínculos (§5.14) e testes `mysql` de remoções, saídas e rebaixamentos concorrentes. Admin com a conta `blocked` **conta** como admin (decisão do usuário): a organização pode ficar sem admin ativo, e o desbloqueio ou a transferência é do operador.
@@ -1481,9 +1481,18 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
   - **Quem vê o quê:** `member` consulta saldo e extrato (`credits:view`); compra, detalhe e confirmação de pedido exigem `credits:purchase` (só `admin`), porque o pedido traz os dados de faturamento.
   - **Faturamento da PJ:** continua só com CPF mascarado; o CNPJ e a razão social no documento fiscal seguem pendentes.
   - **Sem cliente e processo:** não há entidade para o cliente do advogado nem para o número do processo (CNJ), e toda prova do tenant fica visível a todos os membros, mesmo com o sigilo profissional entre clientes de um escritório. Decisão de produto: vale uma `matters` por tenant, com visibilidade por prova?
+- **Provas por tenant (#109):**
+  - **Dono e autor:** `captures` e `evidences` têm `tenant_id` (de quem é) e `created_by_user_id` (quem pediu, antes `user_id`). Todos os membros listam e abrem as provas do tenant ativo (`evidence:view`); prova de outro tenant dá `404` em todas as rotas, inclusive para a própria autora fora daquele contexto.
+  - **Bucket:** prova nova vai para `tenants/<tenant_id>/<capture_id>/…`. As antigas ficam em `<user_id>/…` (o Object Lock não deixa mover) e continuam legíveis porque, na conta pessoal, o `user_id` é o tenant. O storage recusa ler chave fora desses dois prefixos do tenant da prova (`409 integrity_violation`, evento crítico `reason=key_outside_tenant`).
+  - **Manifest:** passa a registrar `tenant_id` e `created_by_user_id`, protegidos pelo hash da prova. A verificação pública continua devolvendo só `found`, `registered_at` e `kind`.
+  - **E-mail do responsável:** o detalhe traz `created_by_user_id`; `owner_email` só vem quando quem vê é o autor (o storage não conhece o e-mail dos outros membros). A web precisa tratar o `null`.
+  - **Job da fila:** leva só o id da captura; o tenant vem da linha (a #108 tinha posto o tenant no job, e um worker antigo quebraria com 3 argumentos durante o deploy).
+  - **Rollout:** o storage aceita o `metadata` antigo (só `user_id`, conta pessoal) enviado por um worker de captura ainda não atualizado. As migrations `capture 0004` e `storage 0003` copiam a tabela (escrita bloqueada) e, como a `payment 0004`, falham se um pod antigo gravar entre o backfill e o `NOT NULL`.
+  - **Downgrade:** recusado se houver captura ou prova de organização.
+  - **Fora do escopo:** o snapshot `author_oab_*` e as permissões finas por prova (toda prova do tenant é visível a todos os membros).
 - **Tenant nos eventos de auditoria (#110):**
   - **Rollout:** um produtor novo que envia `tenant_id` a um monitoring ainda antigo recebe `422` (`extra="forbid"`) e o evento cai no log de fallback (`audit_fallback=true`) durante o deploy. Aceito; subir o monitoring (migration `0003`) antes dos produtores evita a janela.
-  - **Fora de requisição:** o worker de captura e o webhook do PIX não têm `CurrentUser`, então os eventos deles saem com `tenant_id` nulo até passarem o tenant explicitamente. O webhook do PIX já passa (#108: o tenant da linha do pedido); o worker de captura recebe o tenant no job para o estorno, e os eventos dele ganham o tenant na #109.
+  - **Fora de requisição:** o worker de captura e o webhook do PIX não têm `CurrentUser`, então os eventos deles saem com `tenant_id` nulo até passarem o tenant explicitamente. O webhook do PIX já passa (#108: o tenant da linha do pedido); o worker de captura passa o tenant da linha da captura (#109).
   - **Recusas não entram na trilha alheia:** `auth.organization.access_denied` e a recusa do `auth.session.context_switched` (`not_a_member`) usam um id vindo da URL ou do corpo de quem não é membro; gravá-lo como tenant deixaria qualquer pessoa escrever na trilha de outra organização. Esses eventos herdam o tenant ativo do ator. Consequência: o admin não vê as tentativas de acesso de estranhos.
   - **Eventos antigos:** ficam com `tenant_id` nulo e não aparecem na trilha de nenhuma organização (não há backfill: mudaria o hash).
   - **Defasagem do token:** o tenant do evento vem do access token (até 900 s), como o papel (#104, #105).

@@ -23,6 +23,7 @@ from storage_service.domain import (
     HashMatch,
     IntegrityViolationError,
     StoredFile,
+    key_belongs_to,
 )
 from storage_service.ports import (
     Clock,
@@ -85,6 +86,8 @@ class VerifiedFile:
 @dataclass(frozen=True, slots=True)
 class Actor:
     user_id: int
+    # Tenant ativo da requisição: só as provas dele são visíveis (#109)
+    tenant_id: int
     ip: str | None
 
 
@@ -112,11 +115,12 @@ class EvidenceQueries:
         self._timeline = timeline
         self._web_url = web_url
 
-    async def list_owned(
+    async def list_for_tenant(
         self, actor: Actor, *, cursor: str | None, kind: EvidenceKind | None, limit: int
     ) -> EvidencePage:
-        return await self._repository.list_for_user(
-            actor.user_id, cursor=cursor, kind=kind, limit=limit
+        """Provas do tenant ativo, de qualquer membro (RF16 com o RF26)"""
+        return await self._repository.list_for_tenant(
+            actor.tenant_id, cursor=cursor, kind=kind, limit=limit
         )
 
     async def get(self, actor: Actor, evidence_id: uuid.UUID) -> Evidence:
@@ -201,13 +205,25 @@ class EvidenceQueries:
         )
 
     async def _owned(self, actor: Actor, evidence_id: uuid.UUID) -> Evidence:
-        evidence = await self._repository.get(evidence_id)
-        # Prova de outra pessoa responde igual à inexistente: não revela que o id existe
-        if evidence is None or evidence.user_id != actor.user_id:
+        # A busca já filtra pelo tenant: prova de outro tenant responde igual à inexistente
+        evidence = await self._repository.get(actor.tenant_id, evidence_id)
+        if evidence is None:
             raise EvidenceNotFoundError()
         return evidence
 
     async def _verified(self, actor: Actor, evidence: Evidence, file: StoredFile) -> VerifiedFile:
+        if not key_belongs_to(evidence.tenant_id, file.object_key):
+            # Chave fora do prefixo do tenant: só um registro adulterado chega aqui. Nada é lido
+            await self._record(
+                actor,
+                evidence,
+                "storage.evidence.integrity_violation",
+                outcome=AuditOutcome.FAILURE,
+                severity="critical",
+                file=file.kind.value,
+                reason="key_outside_tenant",
+            )
+            raise IntegrityViolationError()
         spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES)  # noqa: SIM115
         hasher = self._hasher()
         try:
@@ -250,6 +266,7 @@ class EvidenceQueries:
                 outcome=outcome,
                 actor_id=actor.user_id,
                 actor_ip=ip_address(actor.ip) if actor.ip else None,
+                tenant_id=evidence.tenant_id,
                 resource_type="evidence",
                 resource_id=str(evidence.id),
                 metadata=dict(metadata),
