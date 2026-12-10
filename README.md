@@ -177,6 +177,31 @@ http://127.0.0.1:8080):
    `payment.order.paid`, `payment.credits.credited` e os demais eventos do fluxo (Ctrl-C para sair;
    `n=30` mostra mais histórico).
 
+### Pagamento real com o Mercado Pago (#23)
+
+Com `PAYMENT_PROVIDER=mercadopago` o PIX é cobrado pelo Mercado Pago e confirmado por um webhook
+assinado ([ADR-025](docs/adr/0025-provedor-pix-sandbox-e-faturamento.md)). O sandbox continua sendo o
+padrão e não precisa de nada disto.
+
+1. No painel do Mercado Pago, crie uma aplicação e use as **credenciais de teste** (e um usuário
+   comprador de teste) até validar o fluxo. Copie o *Access Token* de teste.
+2. Em "Webhooks" da aplicação, cadastre a URL `https://<origem pública>/api/webhooks/payments/mercadopago`,
+   marque só o evento **Pagamentos** e copie a **assinatura secreta** gerada.
+3. No `.env`: `PAYMENT_PROVIDER=mercadopago`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET`,
+   `PUBLIC_BASE_URL` (a origem do passo 2) e `ORDER_TTL_MINUTES` de 30 ou mais (validade mínima do PIX
+   deles). Sem qualquer um destes o payment **não sobe**, com a mensagem do que falta. No minikube, as
+   mesmas chaves vão no Secret `veriditi-env`; nunca em arquivo versionado.
+4. O `simulate-payment` deixa de existir (404) com o provedor real. Pague o PIX pelo app de teste do
+   Mercado Pago; o aviso chega ao gateway, o payment consulta o pagamento e credita uma vez só.
+
+Como funciona, em uma linha: o aviso só diz **qual** pagamento mudou; o status e o valor vêm de uma
+consulta autenticada, o pedido é achado pelo `external_reference` (`<tenant>:<pedido>`) e uma tabela de
+avisos (`payment_webhook_events`) mais um reconciliador a cada 30 s cobrem quedas do processo e do
+provedor. Pagamento aprovado de pedido já vencido **é creditado** (o dinheiro entrou) e deixa o evento
+`payment.order.paid_after_expiry` na auditoria; valor diferente do pedido falha o pedido sem creditar
+(`payment.order.amount_mismatch`). Estorno de crédito por devolução no provedor fica fora do escopo:
+só gera auditoria e log de erro para o operador.
+
 ## Variáveis de ambiente
 
 Todas vêm do `.env`, criado pelo `make install` a partir do `.env.example`, que traz os
@@ -205,7 +230,11 @@ comentários completos e as regras de formato. Esta tabela é o índice:
 | `CAPTURE_EGRESS_IP` | IP público de saída registrado no manifest; vazio usa o da interface | [Captura de provas](#captura-de-provas) |
 | `MAX_VIDEO_MB` | Tamanho máximo do vídeo gravado (100 MB); acima, a captura falha e estorna | [Captura de provas](#captura-de-provas) |
 | `AUDIT_ADMIN_EMAILS` | E-mails que recebem a âncora diária da trilha (`make audit-anchor`), separados por vírgula | [Trilha de auditoria](#trilha-de-auditoria) |
-| `PAYMENT_PROVIDER` | Provedor PIX; na Sprint 1 só `sandbox` (ADR-025) | [ADR-025](docs/adr/0025-provedor-pix-sandbox-e-faturamento.md) |
+| `PAYMENT_PROVIDER` | Provedor PIX: `sandbox` (padrão) ou `mercadopago` (#23) | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
+| `ORDER_TTL_MINUTES` | Validade do pedido e do PIX em minutos (30); com o Mercado Pago, no mínimo 30 | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
+| `MERCADOPAGO_ACCESS_TOKEN` | Access Token da aplicação (de teste até validar); só com `mercadopago` | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
+| `MERCADOPAGO_WEBHOOK_SECRET` | Assinatura secreta de "Webhooks" da aplicação; só com `mercadopago` | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
+| `PUBLIC_BASE_URL` | Origem pública do gateway, que monta a URL do webhook; só com `mercadopago` | [Pagamento real](#pagamento-real-com-o-mercado-pago-23) |
 | `INTERNAL_API_TOKEN` | Token das chamadas internas (mínimo de 16 caracteres) | [Logs](#logs-e-x-request-id) |
 | `LOG_LEVEL` | Nível dos logs JSON | [Logs](#logs-e-x-request-id) |
 | `JWT_PRIVATE_KEY` | Chave privada RS256 do auth, gerada por `make keys` | [Setup](#setup) |

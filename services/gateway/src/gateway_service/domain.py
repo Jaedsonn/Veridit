@@ -44,6 +44,9 @@ class Route:
     prefix: bool = field(default=False, kw_only=True)
     # Headers do cliente além da allowlist do proxy (ex.: assinatura de webhook)
     extra_request_headers: frozenset[str] = field(default=frozenset(), kw_only=True)
+    # (header do cliente, header para o upstream): repassa com outro nome o que o gateway
+    # sobrescreve (ex.: o x-request-id do provedor, que entra no manifesto assinado do webhook)
+    renamed_request_headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

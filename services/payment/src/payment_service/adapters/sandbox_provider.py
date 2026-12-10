@@ -5,9 +5,16 @@ EMV do BR Code do Banco Central, para a tela e o QR Code ficarem idênticos aos 
 """
 
 import unicodedata
+from collections.abc import Mapping
 from typing import Final
 
-from payment_service.domain import PixCharge, PixChargeRequest
+from payment_service.domain import (
+    PixCharge,
+    PixChargeRequest,
+    ProviderError,
+    ProviderPayment,
+    WebhookNotice,
+)
 
 _GUI: Final = "br.gov.bcb.pix"
 
@@ -75,3 +82,12 @@ class SandboxPixProvider:
         return PixCharge(
             provider_payment_id=f"sandbox-{request.order_id.hex}", copy_paste=copy_paste
         )
+
+    def verify_webhook(
+        self, headers: Mapping[str, str], query: Mapping[str, str]
+    ) -> WebhookNotice | None:
+        # O sandbox não avisa ninguém: a confirmação é o `simulate-payment`, direto no caso de uso
+        return None
+
+    async def fetch_payment(self, provider_payment_id: str) -> ProviderPayment:
+        raise ProviderError("o sandbox não tem pagamentos para consultar")

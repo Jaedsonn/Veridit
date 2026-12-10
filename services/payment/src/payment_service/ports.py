@@ -1,7 +1,7 @@
 """Portas do pagamento: os casos de uso só conhecem estas interfaces (DIP)"""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -15,6 +15,8 @@ from payment_service.domain import (
     OrderStatus,
     PixCharge,
     PixChargeRequest,
+    ProviderPayment,
+    WebhookNotice,
 )
 
 Clock = Callable[[], datetime]
@@ -139,12 +141,48 @@ class WalletRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class WebhookEvent:
+    id: int
+    provider: str
+    provider_payment_id: str
+    received_at: datetime
+    attempts: int
+
+
+class WebhookEventRepository(Protocol):
+    """Fila durável dos avisos do provedor; a linha não tem dado de cliente (sem tenant)"""
+
+    async def record(self, provider: str, provider_payment_id: str, *, now: datetime) -> int:
+        """Grava o aviso e devolve o id da linha; um aviso novo do mesmo pagamento reabre a linha"""
+        ...
+
+    async def claim(self, event_id: int) -> WebhookEvent | None:
+        """Trava a linha pendente (SKIP LOCKED); None se já processada ou travada por outro"""
+        ...
+
+    async def pending_ids(
+        self, *, received_before: datetime, limit: int, max_attempts: int
+    ) -> list[int]:
+        """Avisos por processar, do mais antigo; os que esgotaram as tentativas ficam de fora"""
+        ...
+
+    async def mark_processed(self, event: WebhookEvent, *, now: datetime) -> None:
+        """Só fecha se nenhum aviso novo reabriu a linha desde o `claim` (compara received_at)"""
+        ...
+
+    async def mark_failed(self, event_id: int, error: str) -> int:
+        """Conta a tentativa e guarda o erro; devolve o total de tentativas"""
+        ...
+
+
 class UnitOfWork(Protocol):
     """Pedidos, carteira e catálogo na mesma sessão: a confirmação é uma transação só"""
 
     packages: PackageRepository
     orders: OrderRepository
     wallets: WalletRepository
+    webhooks: WebhookEventRepository
 
     async def commit(self) -> None: ...
 
@@ -158,6 +196,16 @@ class PaymentProvider(Protocol):
 
     async def create_pix_charge(self, request: PixChargeRequest) -> PixCharge:
         """Levanta ProviderError quando o provedor falha"""
+        ...
+
+    def verify_webhook(
+        self, headers: Mapping[str, str], query: Mapping[str, str]
+    ) -> WebhookNotice | None:
+        """None quando a assinatura não confere (o sandbox não recebe webhook: sempre None)"""
+        ...
+
+    async def fetch_payment(self, provider_payment_id: str) -> ProviderPayment:
+        """Estado atual do pagamento no provedor; ProviderError se ele não responde"""
         ...
 
 

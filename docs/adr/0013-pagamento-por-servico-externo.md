@@ -19,4 +19,4 @@ Utilizaremos um checkout transparente, com as informações aparecendo diretamen
 ## Implementação
 
 - Sprint 1 (REQ05): serviço `services/payment` com catálogo (#21), pedido PIX (#22), carteira (#73) e telas (#25). O provedor PIX fica atrás da porta `PaymentProvider`; na Sprint 1 o adapter é o sandbox ([ADR-025](0025-provedor-pix-sandbox-e-faturamento.md)).
-- Sprint 2: provedor real e webhook assinado (#23); débito e estorno da captura (#24).
+- Sprint 2: provedor real (Mercado Pago) e webhook assinado (#23, [ADR-025](0025-provedor-pix-sandbox-e-faturamento.md#atualização-2026-12-10-23-mercado-pago-ao-lado-do-sandbox)); débito e estorno da captura (#24).

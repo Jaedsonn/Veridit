@@ -721,6 +721,8 @@ CREATE TABLE credit_ledger (
 
 A confirmação do pagamento é uma transação só: `UPDATE orders SET status = 'paid' … WHERE id = :id AND status = 'pending'`, `UPDATE credit_wallets SET balance = balance + :n WHERE user_id = :uid` e o `INSERT` no ledger com `reason = 'purchase'` e `reference_id` = id do pedido. A transição condicional e o `UNIQUE (reason, reference_id)` garantem um crédito por pedido, mesmo com confirmações concorrentes (teste com MySQL real em `services/payment/tests/mysql`). O débito da captura (#24) é o espelho: `UPDATE credit_wallets SET balance = balance - :n WHERE user_id = :uid AND balance >= :n` e o `INSERT` com `reason = 'capture'` e `reference_id` = id da captura. O `UPDATE` condicional é atômico no InnoDB: dois débitos simultâneos nunca deixam o saldo negativo, sem `SELECT … FOR UPDATE`, e 0 linhas afetadas é saldo insuficiente. O estorno (`reason = 'refund'`) usa o mesmo `reference_id` do débito e devolve exatamente o valor dele; o `UNIQUE (reason, reference_id)` garante um débito e um estorno por captura. Os dois sem migration nova: o `payment_svc` já tinha `UPDATE` na carteira e `INSERT` no ledger. O saldo da carteira é só um cache do `SUM(delta)` do ledger, e os testes com MySQL conferem os dois.
 
+`payment_webhook_events` (migration `0006`, #23) é a fila durável dos avisos do provedor de pagamento: `id` BIGINT AUTO_INCREMENT, `provider` e `provider_payment_id` (ascii_bin), `received_at` e `processed_at` (`DATETIME(6)`, esta nula enquanto pendente), `attempts` e `last_error` (200). `UNIQUE (provider, provider_payment_id)` e `INDEX (processed_at, id)` para o reconciliador. A gravação é um upsert que **reabre** a linha (`processed_at = NULL`, `received_at` novo, `attempts = 0`) quando chega outro aviso do mesmo pagamento; a idempotência do crédito continua no ledger. **Sem `tenant_id` e sem partição:** a linha não tem dado de cliente, só o id do pagamento no provedor e o estado da fila. O `payment_svc` tem `SELECT, INSERT, UPDATE` (sem `DELETE`: a limpeza de linhas antigas é do operador).
+
 ### 5.10 `veriditi.evidences` e `veriditi.evidence_files` (dono: storage, #27)
 
 Migration `0001` do storage. Uma prova por captura; cada arquivo dela, inclusive o `manifest.json`, é uma linha em `evidence_files` com a chave, a versão e o hash do objeto no bucket `evidences` (§8). O `storage_svc` só tem `SELECT, INSERT` nas duas: prova nunca muda nem sai do banco.
@@ -1197,6 +1199,7 @@ Regra: **nenhum índice sem uma consulta real**. A chave primária e as FKs não
 | `credit_packages` | veriditi | payment | `payment_svc` | SELECT (o catálogo muda por migration) | 1 (REQ05) |
 | `orders`, `credit_wallets` | veriditi | payment | `payment_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: pedido muda de status) | 1 (REQ05) |
 | `credit_ledger` | veriditi | payment | `payment_svc` | SELECT, INSERT (**append-only**) | 1 (REQ05) |
+| `payment_webhook_events` | veriditi | payment | `payment_svc` | SELECT, INSERT, UPDATE (**sem DELETE**; fila dos avisos do provedor, sem dado de cliente) | 2 (#23) |
 | `captures` | veriditi | capture | `capture_svc` | SELECT, INSERT, UPDATE (**sem DELETE**: muda de status) | 2 |
 | `evidences`, `evidence_files` | veriditi | storage | `storage_svc` | SELECT, INSERT (provas nunca mudam) | 2 |
 | `<serviço>_outbox` | veriditi | cada produtor | o do serviço | SELECT, INSERT, UPDATE (o relay marca `published_at`) | 2 |
@@ -1440,6 +1443,8 @@ Conferido contra o texto das issues em 2026-11-12. Vale o que está neste docume
 | #98, #100, #102, #108, #109, #112, #113, #114 | Papel `viewer` | Só `admin` e `member` (ENUM de dois valores) | Decisão do usuário de 2026-12-06 (ADR-026 literal) |
 
 ## 15. Riscos e perguntas em aberto
+
+- **Estorno no provedor (#23):** quando o Mercado Pago devolve um PIX de pedido já pago (`refunded`), o sistema só audita (`payment.order.refunded_by_provider`) e registra `log.error`; **não** debita os créditos já concedidos. O operador decide caso a caso. Estorno automático de crédito exigiria definir o que fazer com crédito já gasto (saldo negativo) e fica fora do escopo.
 
 - **Volume de desenvolvimento**: os scripts de init só rodam com o volume vazio. Todo mundo precisa de `docker compose down -v` no #3 (troca de usuários e rebaseline).
 - **`utf8mb4_0900_ai_ci` em `users.email`**: o UNIQUE ignora caixa (desejável) e acentos (`joão@` = `joao@`). E-mails com acento são raros. **Pergunta ao time**: vale usar `utf8mb4_0900_as_cs` só nessa coluna?

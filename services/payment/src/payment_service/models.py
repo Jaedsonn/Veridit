@@ -175,3 +175,24 @@ def _sqlite_ledger_id(
     """O SQLite dos testes não numera `id` numa PK composta (só o MySQL tem AUTO_INCREMENT assim)"""
     if connection.dialect.name == "sqlite" and target.id is None:
         target.id = connection.scalar(select(func.coalesce(func.max(CreditLedgerRecord.id), 0) + 1))
+
+
+class WebhookEventRecord(Base):
+    """Fila durável dos avisos do provedor: uma linha por pagamento, reaberta a cada aviso novo.
+
+    Sem `tenant_id`: só o id do pagamento no provedor e o estado da fila, nenhum dado de cliente.
+    """
+
+    __tablename__ = "payment_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_payment_id"),
+        Index(None, "processed_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(ascii_string(20))
+    provider_payment_id: Mapped[str] = mapped_column(ascii_string(64))
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    attempts: Mapped[int] = mapped_column(Integer(), server_default="0")
+    last_error: Mapped[str | None] = mapped_column(String(200))
