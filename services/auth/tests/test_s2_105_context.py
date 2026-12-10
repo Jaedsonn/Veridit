@@ -641,6 +641,44 @@ async def test_context_switch_during_refresh_is_not_lost(
     ]
 
 
+async def test_token_rotated_between_check_and_switch_does_not_switch_the_successor(
+    client: AsyncClient, db: Database, world: World, token_issuer: PyJwtTokenIssuer
+) -> None:
+    """Revisão do PR 142: a troca valida o token e só depois grava o tenant. Se um refresh o
+    rotaciona nesse meio, a troca não pode cair no sucessor (mesma família) e responder 200"""
+    bruno = await _login(client, token_issuer, world.bruno)
+
+    class RotatedMidway(SqlAlchemyRefreshTokenRepository):
+        async def switch_tenant(self, **kwargs: Any) -> bool:
+            async with db.session_factory() as other:
+                current = await other.get(RefreshToken, kwargs["token_id"])
+                assert current is not None
+                other.add(
+                    RefreshToken(
+                        user_id=current.user_id,
+                        tenant_id=current.tenant_id,
+                        token_hash="0" * 64,
+                        family_id=current.family_id,
+                        expires_at=current.expires_at,
+                        created_at=current.created_at,
+                    )
+                )
+                current.revoked_at = current.created_at
+                current.revoke_reason = RevokeReason.ROTATED
+                await other.commit()
+            return await super().switch_tenant(**kwargs)
+
+    _override_refresh_repository(client, RotatedMidway)
+
+    res = await bruno.switch(client, world.org)
+
+    assert (res.status_code, res.json()["detail"]["code"]) == (401, "invalid_refresh")
+    assert await _tokens(db, world.bruno.id) == [
+        (world.bruno.id, RevokeReason.ROTATED),
+        (world.bruno.id, None),
+    ]
+
+
 async def test_tenant_that_never_settles_is_503(
     client: AsyncClient, world: World, token_issuer: PyJwtTokenIssuer
 ) -> None:
