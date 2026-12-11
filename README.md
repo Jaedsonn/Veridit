@@ -87,11 +87,12 @@ veriditi/
 
 | Documento | Conteúdo |
 | --------- | -------- |
-| [Requisitos e escopo](docs/requisitos.md) | RF01–RF21, RNF01–RNF08, escopo da Sprint 1 (30%) e rastreabilidade |
+| [Requisitos e escopo](docs/requisitos.md) | RF01–RF27, RNF01–RNF09, escopo das sprints e rastreabilidade |
+| [Novos requisitos](docs/novos-requisitos.md) | Demanda de organizações, papéis, isolamento por tenant (RF23–RF26, RNF09), decisões das ADRs 026–028 e fechamento de ~90% dos requisitos |
 | [ADRs](docs/adr/README.md) | Decisões de arquitetura e desvios em relação ao documento original |
-| [Banco de dados](docs/banco-de-dados.md) | Modelo de dados, posse por serviço e privilégios |
-| [SOLID e arquitetura](docs/solid.md) | Onde e por que cada princípio SOLID foi aplicado, com links para o código |
-| [Uso de IA](docs/uso-de-ia.md) | Declaração do autor sobre as ferramentas de IA usadas |
+| [Banco de dados](docs/banco-de-dados.md) | Modelo de dados, posse por serviço, particionamento por tenant, outbox e 36 migrations ativas |
+| [SOLID e arquitetura](docs/solid.md) | Onde e por que cada princípio SOLID e a arquitetura SBA foram aplicados em todos os serviços, com links para o código |
+| [Uso de IA](docs/uso-de-ia.md) | Declaração de transparência sobre ferramentas de IA (Antigravity, Claude Code e Codex) e autoria humana das ADRs 026–028 |
 
 Sistema publicado: **pendente** (entrega via VM no #17).
 
